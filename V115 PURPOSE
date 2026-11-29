@@ -1,0 +1,1543 @@
+==============================================================================
+V115 PURPOSE
+==============================================================================
+Determine the exact allocation sizes reaching the FIRST and SECOND
+builtin_new calls and model heap consumption after the first success.
+Correlate the second allocation failure with the runtime heap limits.
+READ-ONLY. No source/build/runner actions.
+
+==============================================================================
+1. KNOWN V114 TRACE FACTS
+==============================================================================
+FIRST malloc:  0x37FF2C -> 0x381970 at event 13876 = SUCCESS.
+SECOND malloc: 0x37FF2C -> 0x381970 at event 13879 = FAILURE.
+Second failure enters __eh_alloc / bad_alloc / cp_push_exception.
+
+Known memInitTempBuffer first request: 0x7FFF0 bytes.
+Known first request decimal: 524272
+
+==============================================================================
+2. memInitTempBuffer CALL-SITE ANALYSIS
+==============================================================================
+
+--- CONTEXT AROUND LINE 67 ---
+    47:         WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 31));
+    48:         ctx->in_delay_slot = false;
+    49:         if (branch_taken_0x3451d0) {
+    50:             ctx->pc = 0x3451E0u;
+    51:             goto label_3451e0;
+    52:         }
+    53:     }
+    54:     ctx->pc = 0x3451D8u;
+    55:     // 0x3451d8: 0xc0d145e  jal         func_345178
+    56:     ctx->pc = 0x3451D8u;
+    57:     SET_GPR_U32(ctx, 31, 0x3451E0u);
+    58:     ctx->pc = 0x345178u;
+    59:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x345178u, 0x3451D8u, 0x3451E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    60:         return;
+    61:     }
+    62:     ctx->pc = 0x3451E0u;
+    63: label_3451e0:
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    65:     ctx->pc = 0x3451e0u;
+    66:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)7 << 16));
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    69:     SET_GPR_U32(ctx, 31, 0x3451ECu);
+    70:     ctx->pc = 0x3451E8u;
+    71:     ctx->in_delay_slot = true;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    74:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)65520);
+    75:     ctx->in_delay_slot = false;
+    76:     ctx->pc = 0x3800B0u;
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    78:         return;
+    79:     }
+    80:     ctx->pc = 0x3451ECu;
+    81: label_3451ec:
+    82:     // 0x3451ec: 0x14400009  bnez        $v0, . + 4 + (0x9 << 2)
+    83:     ctx->pc = 0x3451ECu;
+    84:     {
+    85:         const bool branch_taken_0x3451ec = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+    86:         ctx->pc = 0x3451F0u;
+    87:         ctx->in_delay_slot = true;
+    88:         ctx->branch_pc = 0x3451ECu;
+    89:         // 0x3451f0: 0xaf82df10  sw          $v0, -0x20F0($gp) (Delay Slot)
+    90:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958864), GPR_U32(ctx, 2));
+    91:         ctx->in_delay_slot = false;
+    92:         if (branch_taken_0x3451ec) {
+    93:             ctx->pc = 0x345214u;
+    94:             goto label_345214;
+    95:         }
+
+--- CONTEXT AROUND LINE 68 ---
+    48:         ctx->in_delay_slot = false;
+    49:         if (branch_taken_0x3451d0) {
+    50:             ctx->pc = 0x3451E0u;
+    51:             goto label_3451e0;
+    52:         }
+    53:     }
+    54:     ctx->pc = 0x3451D8u;
+    55:     // 0x3451d8: 0xc0d145e  jal         func_345178
+    56:     ctx->pc = 0x3451D8u;
+    57:     SET_GPR_U32(ctx, 31, 0x3451E0u);
+    58:     ctx->pc = 0x345178u;
+    59:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x345178u, 0x3451D8u, 0x3451E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    60:         return;
+    61:     }
+    62:     ctx->pc = 0x3451E0u;
+    63: label_3451e0:
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    65:     ctx->pc = 0x3451e0u;
+    66:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)7 << 16));
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    69:     SET_GPR_U32(ctx, 31, 0x3451ECu);
+    70:     ctx->pc = 0x3451E8u;
+    71:     ctx->in_delay_slot = true;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    74:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)65520);
+    75:     ctx->in_delay_slot = false;
+    76:     ctx->pc = 0x3800B0u;
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    78:         return;
+    79:     }
+    80:     ctx->pc = 0x3451ECu;
+    81: label_3451ec:
+    82:     // 0x3451ec: 0x14400009  bnez        $v0, . + 4 + (0x9 << 2)
+    83:     ctx->pc = 0x3451ECu;
+    84:     {
+    85:         const bool branch_taken_0x3451ec = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+    86:         ctx->pc = 0x3451F0u;
+    87:         ctx->in_delay_slot = true;
+    88:         ctx->branch_pc = 0x3451ECu;
+    89:         // 0x3451f0: 0xaf82df10  sw          $v0, -0x20F0($gp) (Delay Slot)
+    90:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958864), GPR_U32(ctx, 2));
+    91:         ctx->in_delay_slot = false;
+    92:         if (branch_taken_0x3451ec) {
+    93:             ctx->pc = 0x345214u;
+    94:             goto label_345214;
+    95:         }
+    96:     }
+
+--- CONTEXT AROUND LINE 72 ---
+    52:         }
+    53:     }
+    54:     ctx->pc = 0x3451D8u;
+    55:     // 0x3451d8: 0xc0d145e  jal         func_345178
+    56:     ctx->pc = 0x3451D8u;
+    57:     SET_GPR_U32(ctx, 31, 0x3451E0u);
+    58:     ctx->pc = 0x345178u;
+    59:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x345178u, 0x3451D8u, 0x3451E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    60:         return;
+    61:     }
+    62:     ctx->pc = 0x3451E0u;
+    63: label_3451e0:
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    65:     ctx->pc = 0x3451e0u;
+    66:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)7 << 16));
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    69:     SET_GPR_U32(ctx, 31, 0x3451ECu);
+    70:     ctx->pc = 0x3451E8u;
+    71:     ctx->in_delay_slot = true;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    74:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)65520);
+    75:     ctx->in_delay_slot = false;
+    76:     ctx->pc = 0x3800B0u;
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    78:         return;
+    79:     }
+    80:     ctx->pc = 0x3451ECu;
+    81: label_3451ec:
+    82:     // 0x3451ec: 0x14400009  bnez        $v0, . + 4 + (0x9 << 2)
+    83:     ctx->pc = 0x3451ECu;
+    84:     {
+    85:         const bool branch_taken_0x3451ec = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+    86:         ctx->pc = 0x3451F0u;
+    87:         ctx->in_delay_slot = true;
+    88:         ctx->branch_pc = 0x3451ECu;
+    89:         // 0x3451f0: 0xaf82df10  sw          $v0, -0x20F0($gp) (Delay Slot)
+    90:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958864), GPR_U32(ctx, 2));
+    91:         ctx->in_delay_slot = false;
+    92:         if (branch_taken_0x3451ec) {
+    93:             ctx->pc = 0x345214u;
+    94:             goto label_345214;
+    95:         }
+    96:     }
+    97:     ctx->pc = 0x3451F4u;
+    98:     // 0x3451f4: 0xc0d4bd4  jal         func_352F50
+    99:     ctx->pc = 0x3451F4u;
+   100:     SET_GPR_U32(ctx, 31, 0x3451FCu);
+
+--- CONTEXT AROUND LINE 76 ---
+    56:     ctx->pc = 0x3451D8u;
+    57:     SET_GPR_U32(ctx, 31, 0x3451E0u);
+    58:     ctx->pc = 0x345178u;
+    59:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x345178u, 0x3451D8u, 0x3451E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    60:         return;
+    61:     }
+    62:     ctx->pc = 0x3451E0u;
+    63: label_3451e0:
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    65:     ctx->pc = 0x3451e0u;
+    66:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)7 << 16));
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    69:     SET_GPR_U32(ctx, 31, 0x3451ECu);
+    70:     ctx->pc = 0x3451E8u;
+    71:     ctx->in_delay_slot = true;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    74:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)65520);
+    75:     ctx->in_delay_slot = false;
+    76:     ctx->pc = 0x3800B0u;
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    78:         return;
+    79:     }
+    80:     ctx->pc = 0x3451ECu;
+    81: label_3451ec:
+    82:     // 0x3451ec: 0x14400009  bnez        $v0, . + 4 + (0x9 << 2)
+    83:     ctx->pc = 0x3451ECu;
+    84:     {
+    85:         const bool branch_taken_0x3451ec = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+    86:         ctx->pc = 0x3451F0u;
+    87:         ctx->in_delay_slot = true;
+    88:         ctx->branch_pc = 0x3451ECu;
+    89:         // 0x3451f0: 0xaf82df10  sw          $v0, -0x20F0($gp) (Delay Slot)
+    90:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958864), GPR_U32(ctx, 2));
+    91:         ctx->in_delay_slot = false;
+    92:         if (branch_taken_0x3451ec) {
+    93:             ctx->pc = 0x345214u;
+    94:             goto label_345214;
+    95:         }
+    96:     }
+    97:     ctx->pc = 0x3451F4u;
+    98:     // 0x3451f4: 0xc0d4bd4  jal         func_352F50
+    99:     ctx->pc = 0x3451F4u;
+   100:     SET_GPR_U32(ctx, 31, 0x3451FCu);
+   101:     ctx->pc = 0x352F50u;
+   102:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352F50u, 0x3451F4u, 0x3451FCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   103:         return;
+   104:     }
+
+--- CONTEXT AROUND LINE 77 ---
+    57:     SET_GPR_U32(ctx, 31, 0x3451E0u);
+    58:     ctx->pc = 0x345178u;
+    59:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x345178u, 0x3451D8u, 0x3451E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    60:         return;
+    61:     }
+    62:     ctx->pc = 0x3451E0u;
+    63: label_3451e0:
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    65:     ctx->pc = 0x3451e0u;
+    66:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)7 << 16));
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    69:     SET_GPR_U32(ctx, 31, 0x3451ECu);
+    70:     ctx->pc = 0x3451E8u;
+    71:     ctx->in_delay_slot = true;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    74:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)65520);
+    75:     ctx->in_delay_slot = false;
+    76:     ctx->pc = 0x3800B0u;
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    78:         return;
+    79:     }
+    80:     ctx->pc = 0x3451ECu;
+    81: label_3451ec:
+    82:     // 0x3451ec: 0x14400009  bnez        $v0, . + 4 + (0x9 << 2)
+    83:     ctx->pc = 0x3451ECu;
+    84:     {
+    85:         const bool branch_taken_0x3451ec = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+    86:         ctx->pc = 0x3451F0u;
+    87:         ctx->in_delay_slot = true;
+    88:         ctx->branch_pc = 0x3451ECu;
+    89:         // 0x3451f0: 0xaf82df10  sw          $v0, -0x20F0($gp) (Delay Slot)
+    90:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958864), GPR_U32(ctx, 2));
+    91:         ctx->in_delay_slot = false;
+    92:         if (branch_taken_0x3451ec) {
+    93:             ctx->pc = 0x345214u;
+    94:             goto label_345214;
+    95:         }
+    96:     }
+    97:     ctx->pc = 0x3451F4u;
+    98:     // 0x3451f4: 0xc0d4bd4  jal         func_352F50
+    99:     ctx->pc = 0x3451F4u;
+   100:     SET_GPR_U32(ctx, 31, 0x3451FCu);
+   101:     ctx->pc = 0x352F50u;
+   102:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352F50u, 0x3451F4u, 0x3451FCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   103:         return;
+   104:     }
+   105:     ctx->pc = 0x3451FCu;
+
+--- CONTEXT AROUND LINE 169 ---
+   149:             goto label_34522c;
+   150:         }
+   151:     }
+   152:     ctx->pc = 0x345220u;
+   153:     // 0x345220: 0xc0e000e  jal         func_380038
+   154:     ctx->pc = 0x345220u;
+   155:     SET_GPR_U32(ctx, 31, 0x345228u);
+   156:     ctx->pc = 0x380038u;
+   157:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x345220u, 0x345228u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   158:         return;
+   159:     }
+   160:     ctx->pc = 0x345228u;
+   161: label_345228:
+   162:     // 0x345228: 0xaf80df18  sw          $zero, -0x20E8($gp)
+   163:     ctx->pc = 0x345228u;
+   164:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 0));
+   165: label_34522c:
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   167:     ctx->pc = 0x34522cu;
+   168:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)3 << 16));
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   171:     SET_GPR_U32(ctx, 31, 0x345238u);
+   172:     ctx->pc = 0x345234u;
+   173:     ctx->in_delay_slot = true;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   176:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)3392);
+   177:     ctx->in_delay_slot = false;
+   178:     ctx->pc = 0x3800B0u;
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   180:         return;
+   181:     }
+   182:     ctx->pc = 0x345238u;
+   183: label_345238:
+   184:     // 0x345238: 0xdfbf0000  ld          $ra, 0x0($sp)
+   185:     ctx->pc = 0x345238u;
+   186:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+   187:     // 0x34523c: 0xaf82df18  sw          $v0, -0x20E8($gp)
+   188:     ctx->pc = 0x34523cu;
+   189:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 2));
+   190:     // 0x345240: 0x3e00008  jr          $ra
+   191:     ctx->pc = 0x345240u;
+   192:     {
+   193:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+   194:         ctx->pc = 0x345244u;
+   195:         ctx->in_delay_slot = true;
+   196:         ctx->branch_pc = 0x345240u;
+   197:         // 0x345244: 0x27bd0010  addiu       $sp, $sp, 0x10 (Delay Slot)
+
+--- CONTEXT AROUND LINE 170 ---
+   150:         }
+   151:     }
+   152:     ctx->pc = 0x345220u;
+   153:     // 0x345220: 0xc0e000e  jal         func_380038
+   154:     ctx->pc = 0x345220u;
+   155:     SET_GPR_U32(ctx, 31, 0x345228u);
+   156:     ctx->pc = 0x380038u;
+   157:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x345220u, 0x345228u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   158:         return;
+   159:     }
+   160:     ctx->pc = 0x345228u;
+   161: label_345228:
+   162:     // 0x345228: 0xaf80df18  sw          $zero, -0x20E8($gp)
+   163:     ctx->pc = 0x345228u;
+   164:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 0));
+   165: label_34522c:
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   167:     ctx->pc = 0x34522cu;
+   168:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)3 << 16));
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   171:     SET_GPR_U32(ctx, 31, 0x345238u);
+   172:     ctx->pc = 0x345234u;
+   173:     ctx->in_delay_slot = true;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   176:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)3392);
+   177:     ctx->in_delay_slot = false;
+   178:     ctx->pc = 0x3800B0u;
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   180:         return;
+   181:     }
+   182:     ctx->pc = 0x345238u;
+   183: label_345238:
+   184:     // 0x345238: 0xdfbf0000  ld          $ra, 0x0($sp)
+   185:     ctx->pc = 0x345238u;
+   186:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+   187:     // 0x34523c: 0xaf82df18  sw          $v0, -0x20E8($gp)
+   188:     ctx->pc = 0x34523cu;
+   189:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 2));
+   190:     // 0x345240: 0x3e00008  jr          $ra
+   191:     ctx->pc = 0x345240u;
+   192:     {
+   193:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+   194:         ctx->pc = 0x345244u;
+   195:         ctx->in_delay_slot = true;
+   196:         ctx->branch_pc = 0x345240u;
+   197:         // 0x345244: 0x27bd0010  addiu       $sp, $sp, 0x10 (Delay Slot)
+   198:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 16));
+
+--- CONTEXT AROUND LINE 174 ---
+   154:     ctx->pc = 0x345220u;
+   155:     SET_GPR_U32(ctx, 31, 0x345228u);
+   156:     ctx->pc = 0x380038u;
+   157:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x345220u, 0x345228u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   158:         return;
+   159:     }
+   160:     ctx->pc = 0x345228u;
+   161: label_345228:
+   162:     // 0x345228: 0xaf80df18  sw          $zero, -0x20E8($gp)
+   163:     ctx->pc = 0x345228u;
+   164:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 0));
+   165: label_34522c:
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   167:     ctx->pc = 0x34522cu;
+   168:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)3 << 16));
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   171:     SET_GPR_U32(ctx, 31, 0x345238u);
+   172:     ctx->pc = 0x345234u;
+   173:     ctx->in_delay_slot = true;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   176:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)3392);
+   177:     ctx->in_delay_slot = false;
+   178:     ctx->pc = 0x3800B0u;
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   180:         return;
+   181:     }
+   182:     ctx->pc = 0x345238u;
+   183: label_345238:
+   184:     // 0x345238: 0xdfbf0000  ld          $ra, 0x0($sp)
+   185:     ctx->pc = 0x345238u;
+   186:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+   187:     // 0x34523c: 0xaf82df18  sw          $v0, -0x20E8($gp)
+   188:     ctx->pc = 0x34523cu;
+   189:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 2));
+   190:     // 0x345240: 0x3e00008  jr          $ra
+   191:     ctx->pc = 0x345240u;
+   192:     {
+   193:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+   194:         ctx->pc = 0x345244u;
+   195:         ctx->in_delay_slot = true;
+   196:         ctx->branch_pc = 0x345240u;
+   197:         // 0x345244: 0x27bd0010  addiu       $sp, $sp, 0x10 (Delay Slot)
+   198:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 16));
+   199:         ctx->in_delay_slot = false;
+   200:         ctx->pc = jumpTarget;
+   201:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+   202:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x345240u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+
+--- CONTEXT AROUND LINE 178 ---
+   158:         return;
+   159:     }
+   160:     ctx->pc = 0x345228u;
+   161: label_345228:
+   162:     // 0x345228: 0xaf80df18  sw          $zero, -0x20E8($gp)
+   163:     ctx->pc = 0x345228u;
+   164:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 0));
+   165: label_34522c:
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   167:     ctx->pc = 0x34522cu;
+   168:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)3 << 16));
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   171:     SET_GPR_U32(ctx, 31, 0x345238u);
+   172:     ctx->pc = 0x345234u;
+   173:     ctx->in_delay_slot = true;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   176:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)3392);
+   177:     ctx->in_delay_slot = false;
+   178:     ctx->pc = 0x3800B0u;
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   180:         return;
+   181:     }
+   182:     ctx->pc = 0x345238u;
+   183: label_345238:
+   184:     // 0x345238: 0xdfbf0000  ld          $ra, 0x0($sp)
+   185:     ctx->pc = 0x345238u;
+   186:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+   187:     // 0x34523c: 0xaf82df18  sw          $v0, -0x20E8($gp)
+   188:     ctx->pc = 0x34523cu;
+   189:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 2));
+   190:     // 0x345240: 0x3e00008  jr          $ra
+   191:     ctx->pc = 0x345240u;
+   192:     {
+   193:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+   194:         ctx->pc = 0x345244u;
+   195:         ctx->in_delay_slot = true;
+   196:         ctx->branch_pc = 0x345240u;
+   197:         // 0x345244: 0x27bd0010  addiu       $sp, $sp, 0x10 (Delay Slot)
+   198:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 16));
+   199:         ctx->in_delay_slot = false;
+   200:         ctx->pc = jumpTarget;
+   201:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+   202:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x345240u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+   203:         return;
+   204:         #else
+   205:         ctx->pc = jumpTarget;
+   206:         return;
+
+--- CONTEXT AROUND LINE 179 ---
+   159:     }
+   160:     ctx->pc = 0x345228u;
+   161: label_345228:
+   162:     // 0x345228: 0xaf80df18  sw          $zero, -0x20E8($gp)
+   163:     ctx->pc = 0x345228u;
+   164:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 0));
+   165: label_34522c:
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   167:     ctx->pc = 0x34522cu;
+   168:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)3 << 16));
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   171:     SET_GPR_U32(ctx, 31, 0x345238u);
+   172:     ctx->pc = 0x345234u;
+   173:     ctx->in_delay_slot = true;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   176:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)3392);
+   177:     ctx->in_delay_slot = false;
+   178:     ctx->pc = 0x3800B0u;
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   180:         return;
+   181:     }
+   182:     ctx->pc = 0x345238u;
+   183: label_345238:
+   184:     // 0x345238: 0xdfbf0000  ld          $ra, 0x0($sp)
+   185:     ctx->pc = 0x345238u;
+   186:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+   187:     // 0x34523c: 0xaf82df18  sw          $v0, -0x20E8($gp)
+   188:     ctx->pc = 0x34523cu;
+   189:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 2));
+   190:     // 0x345240: 0x3e00008  jr          $ra
+   191:     ctx->pc = 0x345240u;
+   192:     {
+   193:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+   194:         ctx->pc = 0x345244u;
+   195:         ctx->in_delay_slot = true;
+   196:         ctx->branch_pc = 0x345240u;
+   197:         // 0x345244: 0x27bd0010  addiu       $sp, $sp, 0x10 (Delay Slot)
+   198:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 16));
+   199:         ctx->in_delay_slot = false;
+   200:         ctx->pc = jumpTarget;
+   201:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+   202:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x345240u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+   203:         return;
+   204:         #else
+   205:         ctx->pc = jumpTarget;
+   206:         return;
+   207:         #endif
+
+==============================================================================
+3. SEARCH FOR SIZE-PRODUCING OPERATIONS BEFORE 0x3451E4 / 0x345230
+==============================================================================
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memInitTempBuffer__Fv_0x3451c8.cpp
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   113:     // 0x345204: 0x40202d  daddu       $a0, $v0, $zero
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+
+==============================================================================
+4. VEC_NEW ARGUMENT PROPAGATION
+==============================================================================
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_vec_new_0x3800b0.cpp
+    15: // Address: 0x3800b0 - 0x380124
+    16: void ps2___builtin_vec_new_0x3800b0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+    18:     PS_LOG_ENTRY("ps2___builtin_vec_new_0x3800b0");
+    36:     ctx->pc = 0x3800b0u;
+    38:     // 0x3800b0: 0x27bdffd0  addiu       $sp, $sp, -0x30
+    39:     ctx->pc = 0x3800b0u;
+    44:     // 0x3800b8: 0xc0dffc4  jal         func_37FF10
+    45:     ctx->pc = 0x3800B8u;
+    49:     ctx->branch_pc = 0x3800B8u;
+    54:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x37FF10u, 0x3800B8u, 0x3800C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   112:     // 0x3800e4: 0x24040001  addiu       $a0, $zero, 0x1
+   145:     // 0x3800fc: 0x200202d  daddu       $a0, $s0, $zero (Delay Slot)
+
+==============================================================================
+5. BUILTIN_NEW ENTRY / ARGUMENT PRESERVATION
+==============================================================================
+Entry and early argument-handling region:
+     1: #include <stdexcept>
+     2: #include "ps2_runtime_macros.h"
+     3: #include "ps2_runtime.h"
+     4: #include <ps2_recompiled_functions.h>
+     5: #include <ps2_recompiled_stubs.h>
+     6: 
+     7: #include "ps2_syscalls.h"
+     8: #include "ps2_stubs.h"
+     9: 
+    10: #ifdef PS2_FUNCTION_LOG_TRACKER
+    11: #include "ps2_log.h"
+    12: #endif
+    13: 
+    14: // Function: __builtin_new
+    15: // Address: 0x37ff10 - 0x380038
+    16: void ps2___builtin_new_0x37ff10(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+    17: #ifdef PS2_FUNCTION_LOG_TRACKER
+    18:     PS_LOG_ENTRY("ps2___builtin_new_0x37ff10");
+    19: #endif
+    20: 
+    21:     switch (ctx->pc) {
+    22:         case 0x37ff10u: goto label_37ff10;
+    23:         case 0x37ff14u: goto label_37ff14;
+    24:         case 0x37ff18u: goto label_37ff18;
+    25:         case 0x37ff1cu: goto label_37ff1c;
+    26:         case 0x37ff20u: goto label_37ff20;
+    27:         case 0x37ff24u: goto label_37ff24;
+    28:         case 0x37ff28u: goto label_37ff28;
+    29:         case 0x37ff2cu: goto label_37ff2c;
+    30:         case 0x37ff30u: goto label_37ff30;
+    31:         case 0x37ff34u: goto label_37ff34;
+    32:         case 0x37ff38u: goto label_37ff38;
+    33:         case 0x37ff3cu: goto label_37ff3c;
+    34:         case 0x37ff40u: goto label_37ff40;
+    35:         case 0x37ff44u: goto label_37ff44;
+    36:         case 0x37ff48u: goto label_37ff48;
+    37:         case 0x37ff4cu: goto label_37ff4c;
+    38:         case 0x37ff50u: goto label_37ff50;
+    39:         case 0x37ff54u: goto label_37ff54;
+    40:         case 0x37ff58u: goto label_37ff58;
+    41:         case 0x37ff5cu: goto label_37ff5c;
+    42:         case 0x37ff60u: goto label_37ff60;
+    43:         case 0x37ff64u: goto label_37ff64;
+    44:         case 0x37ff68u: goto label_37ff68;
+    45:         case 0x37ff6cu: goto label_37ff6c;
+    46:         case 0x37ff70u: goto label_37ff70;
+    47:         case 0x37ff74u: goto label_37ff74;
+    48:         case 0x37ff78u: goto label_37ff78;
+    49:         case 0x37ff7cu: goto label_37ff7c;
+    50:         case 0x37ff80u: goto label_37ff80;
+    51:         case 0x37ff84u: goto label_37ff84;
+    52:         case 0x37ff88u: goto label_37ff88;
+    53:         case 0x37ff8cu: goto label_37ff8c;
+    54:         case 0x37ff90u: goto label_37ff90;
+    55:         case 0x37ff94u: goto label_37ff94;
+    56:         case 0x37ff98u: goto label_37ff98;
+    57:         case 0x37ff9cu: goto label_37ff9c;
+    58:         case 0x37ffa0u: goto label_37ffa0;
+    59:         case 0x37ffa4u: goto label_37ffa4;
+    60:         case 0x37ffa8u: goto label_37ffa8;
+    61:         case 0x37ffacu: goto label_37ffac;
+    62:         case 0x37ffb0u: goto label_37ffb0;
+    63:         case 0x37ffb4u: goto label_37ffb4;
+    64:         case 0x37ffb8u: goto label_37ffb8;
+    65:         case 0x37ffbcu: goto label_37ffbc;
+    66:         case 0x37ffc0u: goto label_37ffc0;
+    67:         case 0x37ffc4u: goto label_37ffc4;
+    68:         case 0x37ffc8u: goto label_37ffc8;
+    69:         case 0x37ffccu: goto label_37ffcc;
+    70:         case 0x37ffd0u: goto label_37ffd0;
+    71:         case 0x37ffd4u: goto label_37ffd4;
+    72:         case 0x37ffd8u: goto label_37ffd8;
+    73:         case 0x37ffdcu: goto label_37ffdc;
+    74:         case 0x37ffe0u: goto label_37ffe0;
+    75:         case 0x37ffe4u: goto label_37ffe4;
+    76:         case 0x37ffe8u: goto label_37ffe8;
+    77:         case 0x37ffecu: goto label_37ffec;
+    78:         case 0x37fff0u: goto label_37fff0;
+    79:         case 0x37fff4u: goto label_37fff4;
+    80:         case 0x37fff8u: goto label_37fff8;
+    81:         case 0x37fffcu: goto label_37fffc;
+    82:         case 0x380000u: goto label_380000;
+    83:         case 0x380004u: goto label_380004;
+    84:         case 0x380008u: goto label_380008;
+    85:         case 0x38000cu: goto label_38000c;
+    86:         case 0x380010u: goto label_380010;
+    87:         case 0x380014u: goto label_380014;
+    88:         case 0x380018u: goto label_380018;
+    89:         case 0x38001cu: goto label_38001c;
+    90:         case 0x380020u: goto label_380020;
+    91:         case 0x380024u: goto label_380024;
+    92:         case 0x380028u: goto label_380028;
+    93:         case 0x38002cu: goto label_38002c;
+    94:         case 0x380030u: goto label_380030;
+    95:         case 0x380034u: goto label_380034;
+    96:         default: break;
+    97:     }
+    98: 
+    99:     ctx->pc = 0x37ff10u;
+   100: 
+   101: label_37ff10:
+   102:     // 0x37ff10: 0x27bdffa0  addiu       $sp, $sp, -0x60
+   103:     ctx->pc = 0x37ff10u;
+   104:     SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 4294967200));
+   105: label_37ff14:
+   106:     // 0x37ff14: 0xffb10030  sd          $s1, 0x30($sp)
+   107:     ctx->pc = 0x37ff14u;
+   108:     WRITE64(ADD32(GPR_U32(ctx, 29), 48), GPR_U64(ctx, 17));
+   109: label_37ff18:
+   110:     // 0x37ff18: 0x24110001  addiu       $s1, $zero, 0x1
+   111:     ctx->pc = 0x37ff18u;
+   112:     SET_GPR_S32(ctx, 17, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+   113: label_37ff1c:
+   114:     // 0x37ff1c: 0xffbf0050  sd          $ra, 0x50($sp)
+   115:     ctx->pc = 0x37ff1cu;
+   116:     WRITE64(ADD32(GPR_U32(ctx, 29), 80), GPR_U64(ctx, 31));
+   117: label_37ff20:
+   118:     // 0x37ff20: 0x84880b  movn        $s1, $a0, $a0
+   119:     ctx->pc = 0x37ff20u;
+   120:     if (GPR_U64(ctx, 4) != 0) SET_GPR_VEC(ctx, 17, GPR_VEC(ctx, 4));
+   121: label_37ff24:
+   122:     // 0x37ff24: 0xffb20040  sd          $s2, 0x40($sp)
+   123:     ctx->pc = 0x37ff24u;
+   124:     WRITE64(ADD32(GPR_U32(ctx, 29), 64), GPR_U64(ctx, 18));
+   125: label_37ff28:
+
+All early $a0/$s1 transformations:
+    26:         case 0x37ff20u: goto label_37ff20;
+    29:         case 0x37ff2cu: goto label_37ff2c;
+    62:         case 0x37ffb0u: goto label_37ffb0;
+   106:     // 0x37ff14: 0xffb10030  sd          $s1, 0x30($sp)
+   110:     // 0x37ff18: 0x24110001  addiu       $s1, $zero, 0x1
+   117: label_37ff20:
+   118:     // 0x37ff20: 0x84880b  movn        $s1, $a0, $a0
+   119:     ctx->pc = 0x37ff20u;
+   129: label_37ff2c:
+   130:     // 0x37ff2c: 0xc0e065c  jal         func_381970
+   135:         ctx->branch_pc = 0x37FF2Cu;
+   136:         // 0x37ff30: 0x220202d  daddu       $a0, $s1, $zero (Delay Slot)
+   142:     ctx->pc = 0x37FF2Cu;
+   146:     ctx->branch_pc = 0x37FF2Cu;
+   147:     // 0x37ff30: 0x220202d  daddu       $a0, $s1, $zero (Delay Slot)
+   151:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x381970u, 0x37FF2Cu, 0x37FF34u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   224:     // 0x37ff50: 0x24510898  addiu       $s1, $v0, 0x898
+   228:     // 0x37ff54: 0x24040004  addiu       $a0, $zero, 0x4
+   238:         // 0x37ff5c: 0xafb10000  sw          $s1, 0x0($sp) (Delay Slot)
+   249:     // 0x37ff5c: 0xafb10000  sw          $s1, 0x0($sp) (Delay Slot)
+   268:         // 0x37ff68: 0xae110000  sw          $s1, 0x0($s0) (Delay Slot)
+   280:         // 0x37ff68: 0xae110000  sw          $s1, 0x0($s0) (Delay Slot)
+   341:     // 0x37ff90: 0x200202d  daddu       $a0, $s0, $zero
+   392:         ctx->pc = 0x37FFB0u;
+   393:         goto label_37ffb0;
+   398:         SET_GPR_U32(ctx, 31, 0x37FFB0u);
+   400:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x37FFA8u, 0x37FFB0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+   404:     ctx->pc = 0x37FFB0u;
+   405: label_37ffb0:
+   406:     // 0x37ffb0: 0xc0e065c  jal         func_381970
+   411:         ctx->branch_pc = 0x37FFB0u;
+   412:         // 0x37ffb4: 0x220202d  daddu       $a0, $s1, $zero (Delay Slot)
+   418:     ctx->pc = 0x37FFB0u;
+   422:     ctx->branch_pc = 0x37FFB0u;
+   423:     // 0x37ffb4: 0x220202d  daddu       $a0, $s1, $zero (Delay Slot)
+   427:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x381970u, 0x37FFB0u, 0x37FFB8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   584:     // 0x37fff0: 0x24040001  addiu       $a0, $zero, 0x1
+   634:         // 0x380008: 0x200202d  daddu       $a0, $s0, $zero (Delay Slot)
+   645:     // 0x380008: 0x200202d  daddu       $a0, $s0, $zero (Delay Slot)
+   710:     // 0x380028: 0xdfb10030  ld          $s1, 0x30($sp)
+
+==============================================================================
+6. EXACT MALLOC CALL-SITE ARGUMENTS
+==============================================================================
+FIRST malloc call site: 0x37FF2C
+Argument setup: delay slot 0x37FF30 performs daddu $a0,$s1,$zero.
+Therefore FIRST malloc size = value of $s1 at 0x37FF2C.
+
+SECOND malloc call site: 0x37FFB0
+Argument setup: delay slot 0x37FFB4 performs daddu $a0,$s1,$zero.
+Therefore SECOND malloc size = value of $s1 at 0x37FFB0.
+
+Important: the second malloc does NOT automatically mean the second
+allocation has the same size as the first. $s1 must be reconstructed
+from the caller state and any writes to $s1 between the two calls.
+
+==============================================================================
+7. HEAP IMPLEMENTATION
+==============================================================================
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+    81:     void malloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    84:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size) : 0u;
+    92:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1871:         m_guestHeapEnd = std::max(m_guestHeapEnd, static_cast<uint32_t>(allocEnd));
+  1913: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1963:         return guestMalloc(newSize, alignment);
+  1980:     ensureGuestHeapInitializedLocked();
+  2028:                 m_guestHeapEnd = std::max(m_guestHeapEnd, oldAddr + requestedSize);
+  2034:     const uint32_t newAddr = allocateGuestBlockLocked(newSize, normalizedAlignment);
+  2062:     ensureGuestHeapInitializedLocked();
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+
+==============================================================================
+8. ALLOCATOR CORE CONTEXT
+==============================================================================
+
+--- SEARCH: allocateGuestBlockLocked ---
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+  1815:     }
+  1816: 
+  1817:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  1818:     if (allocSize == 0u)
+  1819:     {
+  1820:         return 0u;
+  1821:     }
+  1822: 
+  1823:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1824:     {
+  1825:         const GuestHeapBlock block = m_guestHeapBlocks[i];
+  1826:         if (!block.free)
+  1827:         {
+  1828:             continue;
+  1829:         }
+  1830: 
+  1831:         const uint64_t blockStart = block.addr;
+  1832:         const uint64_t blockEnd = blockStart + static_cast<uint64_t>(block.size);
+  1833:         const uint32_t alignedAddr = alignGuestHeapValue(block.addr, normalizedAlignment);
+  1834:         if (alignedAddr < block.addr)
+  1835:         {
+  1836:             continue;
+  1837:         }
+  1838: 
+  1839:         const uint64_t alignedStart = alignedAddr;
+
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1945:     if (guestAddr != 0u)
+  1946:     {
+  1947:         uint8_t *rdram = m_memory.getRDRAM();
+  1948:         if (rdram)
+  1949:         {
+  1950:             uint32_t physAddr = guestAddr & PS2_RAM_MASK;
+  1951:             if (physAddr + totalSize <= PS2_RAM_SIZE)
+  1952:                 std::memset(rdram + physAddr, 0, totalSize);
+  1953:         }
+  1954:     }
+  1955: 
+  1956:     return guestAddr;
+  1957: }
+  1958: 
+  1959: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+  1960: {
+  1961:     if (guestAddr == 0u)
+  1962:     {
+  1963:         return guestMalloc(newSize, alignment);
+  1964:     }
+
+  2026:                     next.size -= extraNeeded;
+  2027:                 }
+  2028:                 m_guestHeapEnd = std::max(m_guestHeapEnd, oldAddr + requestedSize);
+  2029:                 return oldAddr;
+  2030:             }
+  2031:         }
+  2032:     }
+  2033: 
+  2034:     const uint32_t newAddr = allocateGuestBlockLocked(newSize, normalizedAlignment);
+  2035:     if (newAddr == 0u)
+  2036:     {
+  2037:         return 0u;
+  2038:     }
+  2039: 
+  2040:     uint8_t *rdram = m_memory.getRDRAM();
+  2041:     if (rdram)
+  2042:     {
+  2043:         const uint32_t copyBytes = std::min(oldSize, newSize);
+  2044:         uint32_t dstPhys = newAddr & PS2_RAM_MASK;
+  2045:         uint32_t srcPhys = oldAddr & PS2_RAM_MASK;
+  2046:         if (dstPhys + copyBytes <= PS2_RAM_SIZE && srcPhys + copyBytes <= PS2_RAM_SIZE)
+  2047:             std::memmove(rdram + dstPhys, rdram + srcPhys, copyBytes);
+  2048:     }
+  2049: 
+  2050:     freeGuestBlockLocked(oldAddr);
+  2051:     return newAddr;
+  2052: }
+  2053: 
+  2054: void PS2Runtime::guestFree(uint32_t guestAddr)
+  2055: {
+  2056:     if (guestAddr == 0u)
+  2057:     {
+  2058:         return;
+  2059:     }
+  2060: 
+  2061:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2062:     ensureGuestHeapInitializedLocked();
+  2063:     freeGuestBlockLocked(guestAddr);
+  2064: }
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+
+
+--- SEARCH: guestMalloc ---
+  1917:     if (normalizedBase == 0u)
+  1918:     {
+  1919:         normalizedBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1945:     if (guestAddr != 0u)
+  1946:     {
+  1947:         uint8_t *rdram = m_memory.getRDRAM();
+  1948:         if (rdram)
+  1949:         {
+  1950:             uint32_t physAddr = guestAddr & PS2_RAM_MASK;
+  1951:             if (physAddr + totalSize <= PS2_RAM_SIZE)
+  1952:                 std::memset(rdram + physAddr, 0, totalSize);
+  1953:         }
+  1954:     }
+  1955: 
+  1956:     return guestAddr;
+  1957: }
+  1958: 
+  1959: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+  1960: {
+
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1945:     if (guestAddr != 0u)
+  1946:     {
+  1947:         uint8_t *rdram = m_memory.getRDRAM();
+  1948:         if (rdram)
+  1949:         {
+  1950:             uint32_t physAddr = guestAddr & PS2_RAM_MASK;
+  1951:             if (physAddr + totalSize <= PS2_RAM_SIZE)
+  1952:                 std::memset(rdram + physAddr, 0, totalSize);
+  1953:         }
+  1954:     }
+  1955: 
+  1956:     return guestAddr;
+  1957: }
+  1958: 
+  1959: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+  1960: {
+  1961:     if (guestAddr == 0u)
+  1962:     {
+  1963:         return guestMalloc(newSize, alignment);
+  1964:     }
+  1965:     if (newSize == 0u)
+  1966:     {
+  1967:         guestFree(guestAddr);
+  1968:         return 0u;
+  1969:     }
+  1970: 
+  1971:     if (newSize > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1972:     {
+  1973:         return 0u;
+  1974:     }
+  1975: 
+  1976:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1977:     const uint32_t requestedSize = alignGuestHeapValue(newSize, kGuestHeapDefaultAlignment);
+  1978: 
+  1979:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+
+  1955: 
+  1956:     return guestAddr;
+  1957: }
+  1958: 
+  1959: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+  1960: {
+  1961:     if (guestAddr == 0u)
+  1962:     {
+  1963:         return guestMalloc(newSize, alignment);
+  1964:     }
+  1965:     if (newSize == 0u)
+  1966:     {
+  1967:         guestFree(guestAddr);
+  1968:         return 0u;
+  1969:     }
+  1970: 
+  1971:     if (newSize > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1972:     {
+  1973:         return 0u;
+  1974:     }
+  1975: 
+  1976:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1977:     const uint32_t requestedSize = alignGuestHeapValue(newSize, kGuestHeapDefaultAlignment);
+  1978: 
+  1979:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1980:     ensureGuestHeapInitializedLocked();
+  1981: 
+  1982:     const int32_t index = findGuestHeapBlockIndexLocked(guestAddr);
+  1983:     if (index < 0)
+  1984:     {
+  1985:         return 0u;
+  1986:     }
+  1987: 
+  1988:     const size_t blockIndex = static_cast<size_t>(index);
+  1989:     const uint32_t oldAddr = m_guestHeapBlocks[blockIndex].addr;
+  1990:     const uint32_t oldSize = m_guestHeapBlocks[blockIndex].size;
+  1991: 
+  1992:     if (requestedSize <= oldSize)
+  1993:     {
+  1994:         if (requestedSize < oldSize)
+  1995:         {
+  1996:             const uint32_t tailAddr = oldAddr + requestedSize;
+  1997:             const uint32_t tailSize = oldSize - requestedSize;
+  1998:             m_guestHeapBlocks[blockIndex].size = requestedSize;
+
+
+--- SEARCH: resetGuestHeapLocked ---
+  1737:     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1738:     if (guestLimit == 0u || guestLimit > hardLimit)
+  1739:     {
+  1740:         return hardLimit;
+  1741:     }
+  1742:     return guestLimit;
+  1743: }
+  1744: 
+  1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+  1746: {
+  1747:     uint32_t base = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1748:     uint32_t limit = clampGuestHeapLimit(guestLimit);
+  1749:     if (base == 0u)
+  1750:     {
+  1751:         const uint32_t fallbackBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1752:         base = alignGuestHeapValue(clampGuestHeapBase(fallbackBase), kGuestHeapDefaultAlignment);
+  1753:     }
+  1754: 
+  1755:     if (limit <= base)
+  1756:     {
+  1757:         base = alignGuestHeapValue(clampGuestHeapBase(m_guestHeapSuggestedBase), kGuestHeapDefaultAlignment);
+  1758:         limit = clampGuestHeapLimit(0u);
+  1759:     }
+  1760: 
+  1761:     if (limit <= base)
+  1762:     {
+  1763:         base = 0u;
+  1764:         limit = 0u;
+  1765:     }
+  1766: 
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+  1815:     }
+  1816: 
+  1817:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  1818:     if (allocSize == 0u)
+  1819:     {
+  1820:         return 0u;
+  1821:     }
+  1822: 
+
+  1914: {
+  1915:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1916:     uint32_t normalizedBase = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1917:     if (normalizedBase == 0u)
+  1918:     {
+  1919:         normalizedBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1945:     if (guestAddr != 0u)
+  1946:     {
+  1947:         uint8_t *rdram = m_memory.getRDRAM();
+  1948:         if (rdram)
+  1949:         {
+  1950:             uint32_t physAddr = guestAddr & PS2_RAM_MASK;
+  1951:             if (physAddr + totalSize <= PS2_RAM_SIZE)
+  1952:                 std::memset(rdram + physAddr, 0, totalSize);
+  1953:         }
+  1954:     }
+  1955: 
+  1956:     return guestAddr;
+  1957: }
+
+
+--- SEARCH: ensureGuestHeapInitializedLocked ---
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1945:     if (guestAddr != 0u)
+  1946:     {
+  1947:         uint8_t *rdram = m_memory.getRDRAM();
+  1948:         if (rdram)
+  1949:         {
+  1950:             uint32_t physAddr = guestAddr & PS2_RAM_MASK;
+  1951:             if (physAddr + totalSize <= PS2_RAM_SIZE)
+  1952:                 std::memset(rdram + physAddr, 0, totalSize);
+  1953:         }
+  1954:     }
+  1955: 
+  1956:     return guestAddr;
+  1957: }
+  1958: 
+  1959: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+  1960: {
+  1961:     if (guestAddr == 0u)
+  1962:     {
+  1963:         return guestMalloc(newSize, alignment);
+
+  1972:     {
+  1973:         return 0u;
+  1974:     }
+  1975: 
+  1976:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1977:     const uint32_t requestedSize = alignGuestHeapValue(newSize, kGuestHeapDefaultAlignment);
+  1978: 
+  1979:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1980:     ensureGuestHeapInitializedLocked();
+  1981: 
+  1982:     const int32_t index = findGuestHeapBlockIndexLocked(guestAddr);
+  1983:     if (index < 0)
+  1984:     {
+  1985:         return 0u;
+  1986:     }
+  1987: 
+  1988:     const size_t blockIndex = static_cast<size_t>(index);
+  1989:     const uint32_t oldAddr = m_guestHeapBlocks[blockIndex].addr;
+  1990:     const uint32_t oldSize = m_guestHeapBlocks[blockIndex].size;
+  1991: 
+  1992:     if (requestedSize <= oldSize)
+  1993:     {
+  1994:         if (requestedSize < oldSize)
+  1995:         {
+  1996:             const uint32_t tailAddr = oldAddr + requestedSize;
+  1997:             const uint32_t tailSize = oldSize - requestedSize;
+  1998:             m_guestHeapBlocks[blockIndex].size = requestedSize;
+  1999:             m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u),
+  2000:                                      GuestHeapBlock{tailAddr, tailSize, true});
+  2001:             coalesceGuestHeapLocked();
+  2002:         }
+  2003:         return oldAddr;
+  2004:     }
+  2005: 
+  2006:     if (blockIndex + 1u < m_guestHeapBlocks.size())
+  2007:     {
+  2008:         GuestHeapBlock &next = m_guestHeapBlocks[blockIndex + 1u];
+  2009:         const uint64_t blockEnd = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].addr) +
+  2010:                                   static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size);
+  2011:         if (next.free && blockEnd == next.addr)
+  2012:         {
+  2013:             const uint64_t combined = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size) +
+  2014:                                       static_cast<uint64_t>(next.size);
+  2015:             if (combined >= requestedSize)
+
+  2054: void PS2Runtime::guestFree(uint32_t guestAddr)
+  2055: {
+  2056:     if (guestAddr == 0u)
+  2057:     {
+  2058:         return;
+  2059:     }
+  2060: 
+  2061:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2062:     ensureGuestHeapInitializedLocked();
+  2063:     freeGuestBlockLocked(guestAddr);
+  2064: }
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2070: }
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         return 0u;
+  2089:     }
+  2090: 
+  2091:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  2092:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  2093:     if (allocSize == 0u)
+  2094:     {
+  2095:         return 0u;
+  2096:     }
+  2097: 
+
+
+==============================================================================
+9. HEAP CAPACITY MATH
+==============================================================================
+Historical aligned heap base: 0x01E5D150
+Hard heap limit:             0x01F00000
+Initial capacity:            0xA2EB0 (667,312 bytes)
+Known first request:         0x7FFF0 (524,272 bytes)
+Remaining after first:       0x22EC0 (143,040 bytes)
+RESULT: Historical heap capacity can accommodate the known first request.
+
+NOTE: This is only a capacity model. It does not prove the actual
+runtime heap block state at event 13876/13879.
+
+==============================================================================
+10. SEARCH FOR OTHER PRECEDING GUEST ALLOCATIONS
+==============================================================================
+Searching runtime and generated sources for allocator call sites that
+could consume heap space before memInitTempBuffer.
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+   380:     uint32_t guestMalloc(uint32_t size, uint32_t alignment = 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+   381:     uint32_t guestCalloc(uint32_t count, uint32_t size, uint32_t alignment = 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+   382:     uint32_t guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment = 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Compatibility.cpp
+    11:         const uint32_t guestAddr = runtime ? runtime->guestCalloc(count, size) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Compatibility.cpp
+    46:         const uint32_t guestAddr = runtime ? runtime->guestRealloc(oldGuestAddr, newSize) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Compatibility.cpp
+    54:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Compatibility.cpp
+    61:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp
+    44:                 uint32_t pktAddr = runtime->guestMalloc(kTotalQwc * 16u, 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp
+   125:         uint32_t glyphAlloc = runtime->guestMalloc(0x2010u, 0x40u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp
+   143:             uint32_t kernAlloc = runtime->guestMalloc(0xc400u, 0x40u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp
+   183:             uint32_t pktAddr = runtime->guestMalloc(totalQwc * 16u, 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp
+   668:         uint32_t pktAddr = runtime->guestMalloc(totalQwc * 16u, 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp
+   763:         uint32_t pktAddr = runtime->guestMalloc(80u, 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+    84:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+    92:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+   109:         const uint32_t guestAddr = runtime ? runtime->guestCalloc(count, size) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+   117:         const uint32_t newGuestAddr = runtime ? runtime->guestRealloc(oldGuestAddr, newSize) : 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp
+  1593:             const uint32_t cbDataAddr = runtime->guestMalloc(kMpegCallbackDataSize, 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp
+  2017:         const uint32_t allocResult = runtime ? runtime->guestMalloc(0x600, 8u) : (uVar3 + 0x200u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.cpp
+   250:         const uint32_t packetAddress = runtime->guestMalloc(static_cast<uint32_t>(packetSize), 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+   277:             target->stack = runtime->guestMalloc(target->stackSize, 16u);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+   239:     return m_runtime.guestMalloc(size, alignment);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1959: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1963:         return guestMalloc(newSize, alignment);
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\malloc_0x381970.cpp
+    13:     ps2_stubs::malloc(rdram, ctx, runtime); 
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\malloc_0x381970.cpp
+    13:     ps2_stubs::malloc(rdram, ctx, runtime); 
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\malloc_0x381970.cpp
+    13:     ps2_stubs::malloc(rdram, ctx, runtime); 
+
+Allocator call-site hits found: 30
+
+==============================================================================
+11. V92 TRACE ALLOCATION CORRELATION
+==============================================================================
+Known trace:
+13874  0x3451E4 -> 0x3800B0
+13875  0x3800B8 -> 0x37FF10
+13876  0x37FF2C -> 0x381970     FIRST malloc
+13877  0x345230 -> 0x3800B0
+13878  0x3800B8 -> 0x37FF10
+13879  0x37FF2C -> 0x381970     SECOND malloc
+13880  0x37FF58 -> 0x37DB60
+13881  0x37DB68 -> 0x381970
+13882  0x37FF84 -> 0x37FE18
+13886  0x37FF98 -> 0x37DC18
+13887  0x37DC3C -> 0x37DB60
+13888  0x37DB68 -> 0x381970
+13893  0x37FFA0 -> 0x37C678
+
+==============================================================================
+12. V115 DECISION GATE
+==============================================================================
+The audit must distinguish three possibilities:
+
+A) SECOND REQUEST IS TOO LARGE
+   First allocation succeeds; remaining contiguous block is smaller
+   than the second requested size.
+
+B) FIRST ALLOCATION LEAVES ENOUGH TOTAL SPACE BUT FRAGMENTATION
+   prevents the second allocation.
+
+C) HEAP LIMIT / ALIGNMENT / ACCOUNTING ERROR
+   The runtime allocator reports failure despite apparently sufficient
+   guest memory.
+
+PRIMARY REQUIRED RESULT: exact first and second $s1 values.
+SECONDARY REQUIRED RESULT: allocator block initialization and split logic.
+
+==============================================================================
+EXECUTION
+==============================================================================
+Estimated execution time: 3–15 seconds
+Actual elapsed time: 154.577 seconds
+Report: D:\Downloads\MarkOfKri_Audits\V115_SECOND_ALLOCATION_SIZE_HEAP_CONSUMPTION_AUDIT_20261129_160317.txt
