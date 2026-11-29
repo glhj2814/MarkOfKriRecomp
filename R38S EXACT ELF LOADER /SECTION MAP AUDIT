@@ -1,0 +1,765 @@
+MARK OF KRI — R38S EXACT ELF LOADER / SECTION MAP AUDIT
+Generated: 2026-11-29 11:16:19
+READ-ONLY AUDIT — NO PRODUCTION SOURCE MODIFICATION
+NO RUNNER LAUNCHED OR TERMINATED
+
+Project root: D:\Games\MarkOfKriRecomp
+Runtime source: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+Runtime header: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+ELF: D:\Downloads\Mark of Kri, The (USA)\Mark of Kri, The (USA)\SCUS_971.40
+
+Target A: 0x003DCA68  [doSavedLevel index source]
+Target B: 0x0053C8C8  [aSummaries]
+
+
+==============================================================================
+1. INPUT VALIDATION
+==============================================================================
+FOUND: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp  size=88,902 bytes  modified=11/24/2026 3:56:08 PM
+FOUND: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h  size=22,121 bytes  modified=11/24/2026 3:56:08 PM
+FOUND: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp  size=8,500 bytes  modified=11/26/2026 8:46:28 PM
+FOUND: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\runner\register_functions.cpp  size=444 bytes  modified=11/24/2026 3:56:08 PM
+FOUND: D:\Downloads\Mark of Kri, The (USA)\Mark of Kri, The (USA)\SCUS_971.40  size=5,442,946 bytes  modified=6/24/2002 10:49:43 AM
+
+==============================================================================
+2. EXACT PS2Runtime::loadELF() EXTRACTION
+==============================================================================
+loadELF() source lines: 844-1098
+Function character span: 9,685 bytes
+
+   844: bool PS2Runtime::loadELF(const std::string &elfPath)
+   845: {
+   846:     configureIoPathsFromElf(elfPath);
+   847: 
+   848:     std::ifstream file(elfPath, std::ios::binary);
+   849:     if (!file)
+   850:     {
+   851:         std::cerr << "Failed to open ELF file: " << elfPath << std::endl;
+   852:         return false;
+   853:     }
+   854: 
+   855:     file.seekg(0, std::ios::end);
+   856:     const std::streamoff fileSize = file.tellg();
+   857:     if (fileSize < static_cast<std::streamoff>(sizeof(ElfHeader)))
+   858:     {
+   859:         std::cerr << "ELF file is too small: " << elfPath << std::endl;
+   860:         return false;
+   861:     }
+   862:     file.seekg(0, std::ios::beg);
+   863: 
+   864:     ElfHeader header{};
+   865:     if (!file.read(reinterpret_cast<char *>(&header), sizeof(header)))
+   866:     {
+   867:         std::cerr << "Failed to read ELF header from: " << elfPath << std::endl;
+   868:         return false;
+   869:     }
+   870: 
+   871:     if (header.magic != ELF_MAGIC)
+   872:     {
+   873:         std::cerr << "Invalid ELF magic number" << std::endl;
+   874:         return false;
+   875:     }
+   876: 
+   877:     if (header.elf_class != 1u || header.endianness != 1u)
+   878:     {
+   879:         std::cerr << "Unsupported ELF format (expected 32-bit little-endian)." << std::endl;
+   880:         return false;
+   881:     }
+   882: 
+   883:     if (header.machine != EM_MIPS || header.type != ET_EXEC)
+   884:     {
+   885:         std::cerr << "Not a MIPS executable ELF file" << std::endl;
+   886:         return false;
+   887:     }
+   888: 
+   889:     if (header.phnum != 0u && header.phentsize < sizeof(ProgramHeader))
+   890:     {
+   891:         std::cerr << "Unsupported ELF program-header entry size: " << header.phentsize << std::endl;
+   892:         return false;
+   893:     }
+   894: 
+   895:     const uint64_t programHeaderTableEnd =
+   896:         static_cast<uint64_t>(header.phoff) +
+   897:         static_cast<uint64_t>(header.phnum) * static_cast<uint64_t>(header.phentsize);
+   898:     if (programHeaderTableEnd > static_cast<uint64_t>(fileSize))
+   899:     {
+   900:         std::cerr << "ELF program-header table is out of range." << std::endl;
+   901:         return false;
+   902:     }
+   903: 
+   904:     m_cpuContext.pc = header.entry;
+   905:     m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
+   906: 
+   907:     uint32_t maxLoadedRdramEnd = kGuestHeapDefaultBase;
+   908:     uint32_t moduleBase = std::numeric_limits<uint32_t>::max();
+   909:     uint32_t moduleEnd = 0u;
+   910:     bool loadedAnySegment = false;
+   911: 
+   912:     for (uint16_t i = 0; i < header.phnum; i++)
+   913:     {
+   914:         const uint64_t phOffset =
+   915:             static_cast<uint64_t>(header.phoff) +
+   916:             static_cast<uint64_t>(i) * static_cast<uint64_t>(header.phentsize);
+   917:         if (phOffset + sizeof(ProgramHeader) > static_cast<uint64_t>(fileSize))
+   918:         {
+   919:             std::cerr << "ELF program header " << i << " is out of range." << std::endl;
+   920:             return false;
+   921:         }
+   922: 
+   923:         ProgramHeader ph{};
+   924:         file.seekg(static_cast<std::streamoff>(phOffset), std::ios::beg);
+   925:         if (!file.read(reinterpret_cast<char *>(&ph), sizeof(ph)))
+   926:         {
+   927:             std::cerr << "Failed to read ELF program header " << i << std::endl;
+   928:             return false;
+   929:         }
+   930: 
+   931:         if (ph.type != PT_LOAD || ph.memsz == 0u)
+   932:         {
+   933:             continue;
+   934:         }
+   935: 
+   936:         if (ph.filesz > ph.memsz)
+   937:         {
+   938:             std::cerr << "ELF segment " << i << " has filesz > memsz." << std::endl;
+   939:             return false;
+   940:         }
+   941: 
+   942:         const uint64_t segmentFileEnd = static_cast<uint64_t>(ph.offset) + static_cast<uint64_t>(ph.filesz);
+   943:         if (segmentFileEnd > static_cast<uint64_t>(fileSize))
+   944:         {
+   945:             std::cerr << "ELF segment " << i << " exceeds file bounds." << std::endl;
+   946:             return false;
+   947:         }
+   948: 
+   949:         const bool scratch =
+   950:             ph.vaddr >= PS2_SCRATCHPAD_BASE &&
+   951:             ph.vaddr < (PS2_SCRATCHPAD_BASE + PS2_SCRATCHPAD_SIZE);
+   952: 
+   953:         uint32_t physAddr = 0u;
+   954:         try
+   955:         {
+   956:             physAddr = m_memory.translateAddress(ph.vaddr);
+   957:         }
+   958:         catch (const std::exception &e)
+   959:         {
+   960:             std::cerr << "Failed to translate ELF segment " << i
+   961:                       << " virtual address 0x" << std::hex << ph.vaddr
+   962:                       << std::dec << ": " << e.what() << std::endl;
+   963:             return false;
+   964:         }
+   965:         const uint64_t regionSize = scratch ? static_cast<uint64_t>(PS2_SCRATCHPAD_SIZE)
+   966:                                             : static_cast<uint64_t>(PS2_RAM_SIZE);
+   967:         const uint64_t segmentMemEnd = static_cast<uint64_t>(physAddr) + static_cast<uint64_t>(ph.memsz);
+   968:         if (segmentMemEnd > regionSize)
+   969:         {
+   970:             std::cerr << "ELF segment " << i << " exceeds "
+   971:                       << (scratch ? "scratchpad" : "RDRAM")
+   972:                       << " bounds (vaddr=0x" << std::hex << ph.vaddr
+   973:                       << " memsz=0x" << ph.memsz << std::dec << ")." << std::endl;
+   974:             return false;
+   975:         }
+   976: 
+   977:         uint8_t *destBase = scratch ? m_memory.getScratchpad() : m_memory.getRDRAM();
+   978:         if (!destBase)
+   979:         {
+   980:             std::cerr << "ELF segment " << i << " has no destination memory backing." << std::endl;
+   981:             return false;
+   982:         }
+   983: 
+   984:         uint8_t *dest = destBase + physAddr;
+   985:         if (ph.filesz > 0u)
+   986:         {
+   987:             file.seekg(static_cast<std::streamoff>(ph.offset), std::ios::beg);
+   988:             if (!file.read(reinterpret_cast<char *>(dest), ph.filesz))
+   989:             {
+   990:                 std::cerr << "Failed to read ELF segment " << i << " payload." << std::endl;
+   991:                 return false;
+   992:             }
+   993:         }
+   994: 
+   995:         if (ph.memsz > ph.filesz)
+   996:         {
+   997:             std::memset(dest + ph.filesz, 0, ph.memsz - ph.filesz);
+   998:         }
+   999: 
+  1000:         RUNTIME_LOG("Loading segment: 0x" << std::hex << ph.vaddr
+  1001:                                           << " - 0x" << (static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.memsz))
+  1002:                                           << " (filesz: 0x" << ph.filesz
+  1003:                                           << ", memsz: 0x" << ph.memsz << ")"
+  1004:                                           << std::dec << std::endl);
+  1005: 
+  1006:         if (!scratch)
+  1007:         {
+  1008:             maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
+  1009:         }
+  1010: 
+  1011:         if (ph.flags & 0x1u) // PF_X
+  1012:         {
+  1013:             const uint64_t execEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.filesz);
+  1014:             if (execEnd <= std::numeric_limits<uint32_t>::max())
+  1015:             {
+  1016:                 m_memory.registerCodeRegion(ph.vaddr, static_cast<uint32_t>(execEnd));
+  1017:             }
+  1018:         }
+  1019: 
+  1020:         loadedAnySegment = true;
+  1021:         moduleBase = std::min(moduleBase, ph.vaddr);
+  1022:         const uint64_t segmentVirtualEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.memsz);
+  1023:         const uint32_t clampedVirtualEnd =
+  1024:             (segmentVirtualEnd > std::numeric_limits<uint32_t>::max())
+  1025:                 ? std::numeric_limits<uint32_t>::max()
+  1026:                 : static_cast<uint32_t>(segmentVirtualEnd);
+  1027:         moduleEnd = std::max(moduleEnd, clampedVirtualEnd);
+  1028:     }
+  1029: 
+  1030:     if (!loadedAnySegment)
+  1031:     {
+  1032:         std::cerr << "ELF contains no loadable PT_LOAD segments." << std::endl;
+  1033:         return false;
+  1034:     }
+  1035: 
+  1036:     if (maxLoadedRdramEnd > PS2_RAM_SIZE)
+  1037:     {
+  1038:         maxLoadedRdramEnd = PS2_RAM_SIZE;
+  1039:     }
+  1040: 
+  1041:     const uint32_t paddedEnd = (maxLoadedRdramEnd > (PS2_RAM_SIZE - kGuestHeapSafetyPad))
+  1042:                                    ? PS2_RAM_SIZE
+  1043:                                    : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+  1044:     const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+  1045:     {
+  1046:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1047:         if (!m_guestHeapConfigured)
+  1048:         {
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1076:     }
+  1077:     ps2x::iop::GameIdentity identity;
+  1078:     identity.elfName = module.name;
+  1079:     identity.entryPoint = m_cpuContext.pc;
+  1080:     identity.crc32 = elfCrc32;
+  1081:     std::string romError;
+  1082:     if (!m_romDevice.configure(identity, &romError))
+  1083:     {
+  1084:         std::cerr << "[ROM0] failed to configure profile: " << romError << std::endl;
+  1085:         return false;
+  1086:     }
+  1087: 
+  1088:     m_iopSubsystem->reset();
+  1089: 
+  1090:     ps2_game_overrides::applyMatching(*this,
+  1091:                                       elfPath,
+  1092:                                       m_cpuContext.pc,
+  1093:                                       elfCrc32,
+  1094:                                       elfCrc32Valid);
+  1095: 
+  1096:     RUNTIME_LOG("ELF file loaded successfully. Entry point: 0x" << std::hex << m_cpuContext.pc << std::dec);
+  1097:     return true;
+  1098: }
+
+==============================================================================
+3. LOAD-ELF MEMORY-WRITE / RDRAM DESTINATION AUDIT
+==============================================================================
+Potential memory-write / RDRAM-related lines: 9
+   907: uint32_t maxLoadedRdramEnd = kGuestHeapDefaultBase;
+   971: << (scratch ? "scratchpad" : "RDRAM")
+   977: uint8_t *destBase = scratch ? m_memory.getScratchpad() : m_memory.getRDRAM();
+   997: std::memset(dest + ph.filesz, 0, ph.memsz - ph.filesz);
+  1008: maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
+  1036: if (maxLoadedRdramEnd > PS2_RAM_SIZE)
+  1038: maxLoadedRdramEnd = PS2_RAM_SIZE;
+  1041: const uint32_t paddedEnd = (maxLoadedRdramEnd > (PS2_RAM_SIZE - kGuestHeapSafetyPad))
+  1043: : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+
+Potential helper calls inside loadELF():
+   846: configureIoPathsFromElf(elfPath);
+   848: std::ifstream file(elfPath, std::ios::binary);
+   855: file.seekg(0, std::ios::end);
+   856: const std::streamoff fileSize = file.tellg();
+   862: file.seekg(0, std::ios::beg);
+   879: std::cerr << "Unsupported ELF format (expected 32-bit little-endian)." << std::endl;
+   896: static_cast<uint64_t>(header.phoff) +
+   897: static_cast<uint64_t>(header.phnum) * static_cast<uint64_t>(header.phentsize);
+   905: m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
+   908: uint32_t moduleBase = std::numeric_limits<uint32_t>::max();
+   915: static_cast<uint64_t>(header.phoff) +
+   916: static_cast<uint64_t>(i) * static_cast<uint64_t>(header.phentsize);
+   924: file.seekg(static_cast<std::streamoff>(phOffset), std::ios::beg);
+   942: const uint64_t segmentFileEnd = static_cast<uint64_t>(ph.offset) + static_cast<uint64_t>(ph.filesz);
+   956: physAddr = m_memory.translateAddress(ph.vaddr);
+   962: << std::dec << ": " << e.what() << std::endl;
+   965: const uint64_t regionSize = scratch ? static_cast<uint64_t>(PS2_SCRATCHPAD_SIZE)
+   966: : static_cast<uint64_t>(PS2_RAM_SIZE);
+   967: const uint64_t segmentMemEnd = static_cast<uint64_t>(physAddr) + static_cast<uint64_t>(ph.memsz);
+   972: << " bounds (vaddr=0x" << std::hex << ph.vaddr
+   977: uint8_t *destBase = scratch ? m_memory.getScratchpad() : m_memory.getRDRAM();
+   987: file.seekg(static_cast<std::streamoff>(ph.offset), std::ios::beg);
+  1000: RUNTIME_LOG("Loading segment: 0x" << std::hex << ph.vaddr
+  1001: << " - 0x" << (static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.memsz))
+  1008: maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
+  1013: const uint64_t execEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.filesz);
+  1016: m_memory.registerCodeRegion(ph.vaddr, static_cast<uint32_t>(execEnd));
+  1021: moduleBase = std::min(moduleBase, ph.vaddr);
+  1022: const uint64_t segmentVirtualEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.memsz);
+  1024: (segmentVirtualEnd > std::numeric_limits<uint32_t>::max())
+  1025: ? std::numeric_limits<uint32_t>::max()
+  1026: : static_cast<uint32_t>(segmentVirtualEnd);
+  1027: moduleEnd = std::max(moduleEnd, clampedVirtualEnd);
+  1044: const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+  1046: std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1049: const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050: m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1057: std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058: const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059: m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1064: module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065: module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066: module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1069: m_loadedModules.push_back(module);
+  1072: const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1088: m_iopSubsystem->reset();
+  1090: ps2_game_overrides::applyMatching(*this,
+  1096: RUNTIME_LOG("ELF file loaded successfully. Entry point: 0x" << std::hex << m_cpuContext.pc << std::dec);
+
+==============================================================================
+4. CALL SITE / ELF LOADING ENTRY PATH
+==============================================================================
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+     152: #if defined(PS2X_DEFAULT_BOOT_ELF)
+     154: const std::filesystem::path configuredPath = std::filesystem::path(PS2X_DEFAULT_BOOT_ELF);
+     164: throw std::runtime_error("Unable to determine executable path. Pass the guest ELF as argv[1] or define PS2X_DEFAULT_BOOT_ELF.");
+     181: std::string elfName = pathObj.filename().string();
+     182: std::string normalizedId = normalizeGameId(elfName);
+     190: windowTitle += std::string(gameName) + " | " + elfName;
+     195: windowTitle += elfName;
+     225: if (!runtime.loadELF(filePathStr))
+     227: std::cerr << "Failed to load ELF file: " << filePathStr << std::endl;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+     277: std::filesystem::path elfPath;
+     278: std::filesystem::path elfDirectory;
+     290: bool loadELF(const std::string &elfPath);
+     361: static void configureIoPathsFromElf(const std::string &elfPath);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\runner\register_functions.cpp
+  No matching ELF/loadELF references.
+
+==============================================================================
+5. ORIGINAL ELF HEADER / PROGRAM HEADER PARSE
+==============================================================================
+ELF byte length: 5,442,946
+EI_CLASS      = 0x01
+EI_DATA       = 0x01
+EI_VERSION    = 0x01
+e_entry       = 0x00100008
+e_phoff       = 0x00000034
+e_phentsize   = 32
+e_phnum       = 2
+e_shoff       = 0x004C5490
+e_shentsize   = 40
+e_shnum       = 49
+e_shstrndx    = 46
+
+PROGRAM HEADERS:
+PH[0] type=0x00000001 off=0x00001000 vaddr=0x00100000 paddr=0x00100000 filesz=0x002A1000 memsz=0x002A1000 flags=0x5 align=0x1000
+    PT_LOAD memory target A: False
+    PT_LOAD memory target B: False
+    PT_LOAD file-backed target A: False
+    PT_LOAD file-backed target B: False
+PH[1] type=0x00000001 off=0x002A2080 vaddr=0x003A1080 paddr=0x003A1080 filesz=0x00096CE0 memsz=0x01ABC0CC flags=0x6 align=0x1000
+    PT_LOAD memory target A: True
+    PT_LOAD memory target B: True
+    PT_LOAD file-backed target A: True
+    PT_LOAD file-backed target B: False
+    Standard target A file offset: 0x002DDA68
+
+==============================================================================
+6. ALL ELF SECTION HEADERS / ADDRESS MAPPING
+==============================================================================
+Section-name string table: index=46 offset=0x004C5038 size=0x00000458
+
+IDX  NAME                         TYPE       FLAGS      SH_ADDR      OFFSET       SIZE         LINK INFO ALIGN ENT
+  0                                0x00000000  0x00000000  0x00000000  0x00000000  0x00000000     0    0     0 0x00000000
+  1  .text                         0x00000001  0x00000006  0x00100000  0x00001000  0x00294FA8     0    0    64 0x00000000
+  2  .vutext                       0x00000001  0x00000006  0x00394FB0  0x00295FB0  0x0000C050     0    0    16 0x00000000
+  3  .reginfo                      0x70000006  0x00000000  0x003A1000  0x00338DCC  0x00000018     0    0     4 0x00000001
+  4  .data                         0x00000001  0x00000003  0x003A1080  0x002A2080  0x0005D97C     0    0   128 0x00000000
+  5  .vudata                       0x00000001  0x00000003  0x003FE9FC  0x002FF9FC  0x00000000     0    0     1 0x00000000
+  6  .rodata                       0x00000001  0x00000002  0x003FEA00  0x002FFA00  0x00032FC0     0    0    16 0x00000000
+  7  .gcc_except_table             0x00000001  0x00000003  0x00431A00  0x00332A00  0x00000148     0    0     4 0x00000000
+  8  .lit4                         0x00000001  0x10000003  0x00431B80  0x00332B80  0x00003400     0    0     4 0x00000000
+  9  .sdata                        0x00000001  0x10000003  0x00434F80  0x00335F80  0x00002DE0     0    0     8 0x00000000
+ 10  .sbss                         0x00000008  0x10000003  0x00437D80  0x00338D80  0x000000B4     0    0     8 0x00000000
+ 11  .bss                          0x00000008  0x00000003  0x00437E80  0x00338DCC  0x01A252CC     0    0    64 0x00000000
+ 12  .vubss                        0x00000008  0x00000003  0x01E5D14C  0x00338DCC  0x00000000     0    0     1 0x00000000
+ 13  .mdebug                       0x70000005  0x00000000  0x01E5D14C  0x00338DE4  0x0016DD68     0    0     4 0x00000001
+ 14  .DVP.ovlytab                  0x7FFFF420  0x00000001  0x01E5D14C  0x004A6B4C  0x00000150    15    0     4 0x0000000C
+ 15  .DVP.ovlystrtab               0x00000003  0x00000001  0x01E5D14C  0x004A6C9C  0x000003B2     0    0     1 0x00000000
+ 16  .stab                         0x00000001  0x00000000  0x01E5D14C  0x004A7050  0x000120D8    19    0     4 0x0000000C
+ 17  .DVP.overlay..0x0.25699.29.0  0x7FFFF421  0x00000005  0x00000000  0x004B9128  0x00000800     0    0     1 0x00000000
+ 18  .DVP.overlay..unknvma.31051.  0x7FFFF421  0x00000005  0x00000000  0x004B9928  0x00000470     0    0     1 0x00000000
+ 19  .stabstr                      0x00000003  0x00000000  0x01E5D14C  0x004B9D98  0x000000C0     0    0     1 0x00000000
+ 20  .DVP.overlay..0x0.25699.17.0  0x7FFFF421  0x00000005  0x00000000  0x004B9E58  0x00000800     0    0     1 0x00000000
+ 21  .DVP.overlay..unknvma.124507  0x7FFFF421  0x00000005  0x00000000  0x004BA658  0x00000800     0    0     1 0x00000000
+ 22  .DVP.overlay..unknvma.124507  0x7FFFF421  0x00000005  0x00000000  0x004BAE58  0x00000600     0    0     1 0x00000000
+ 23  .DVP.overlay..0x0.443299.24.  0x7FFFF421  0x00000005  0x00000000  0x004BB458  0x00000800     0    0     1 0x00000000
+ 24  .DVP.overlay..unknvma.405116  0x7FFFF421  0x00000005  0x00000000  0x004BBC58  0x00000800     0    0     1 0x00000000
+ 25  .DVP.overlay..unknvma.405116  0x7FFFF421  0x00000005  0x00000000  0x004BC458  0x00000800     0    0     1 0x00000000
+ 26  .DVP.overlay..unknvma.405116  0x7FFFF421  0x00000005  0x00000000  0x004BCC58  0x00000800     0    0     1 0x00000000
+ 27  .DVP.overlay..unknvma.405116  0x7FFFF421  0x00000005  0x00000000  0x004BD458  0x00000800     0    0     1 0x00000000
+ 28  .DVP.overlay..unknvma.405116  0x7FFFF421  0x00000005  0x00000000  0x004BDC58  0x00000640     0    0     1 0x00000000
+ 29  .DVP.overlay..0x0.13187.31.0  0x7FFFF421  0x00000005  0x00000000  0x004BE298  0x00000800     0    0     1 0x00000000
+ 30  .DVP.overlay..unknvma.257707  0x7FFFF421  0x00000005  0x00000000  0x004BEA98  0x00000798     0    0     1 0x00000000
+ 31  .DVP.overlay..0x0.211555.24.  0x7FFFF421  0x00000005  0x00000000  0x004BF230  0x00000800     0    0     1 0x00000000
+ 32  .DVP.overlay..unknvma.992187  0x7FFFF421  0x00000005  0x00000000  0x004BFA30  0x00000800     0    0     1 0x00000000
+ 33  .DVP.overlay..unknvma.992187  0x7FFFF421  0x00000005  0x00000000  0x004C0230  0x00000800     0    0     1 0x00000000
+ 34  .DVP.overlay..unknvma.992187  0x7FFFF421  0x00000005  0x00000000  0x004C0A30  0x00000098     0    0     1 0x00000000
+ 35  .DVP.overlay..0x0.211555.35.  0x7FFFF421  0x00000005  0x00000000  0x004C0AC8  0x00000458     0    0     1 0x00000000
+ 36  .DVP.overlay..0x0.211555.46.  0x7FFFF421  0x00000005  0x00000000  0x004C0F20  0x00000800     0    0     1 0x00000000
+ 37  .DVP.overlay..unknvma.496363  0x7FFFF421  0x00000005  0x00000000  0x004C1720  0x00000790     0    0     1 0x00000000
+ 38  .DVP.overlay..0x0.211555.57.  0x7FFFF421  0x00000005  0x00000000  0x004C1EB0  0x00000800     0    0     1 0x00000000
+ 39  .DVP.overlay..unknvma.992875  0x7FFFF421  0x00000005  0x00000000  0x004C26B0  0x000007D8     0    0     1 0x00000000
+ 40  .DVP.overlay..0x0.846547.18.  0x7FFFF421  0x00000005  0x00000000  0x004C2E88  0x00000800     0    0     1 0x00000000
+ 41  .DVP.overlay..unknvma.992187  0x7FFFF421  0x00000005  0x00000000  0x004C3688  0x00000800     0    0     1 0x00000000
+ 42  .DVP.overlay..unknvma.992187  0x7FFFF421  0x00000005  0x00000000  0x004C3E88  0x00000800     0    0     1 0x00000000
+ 43  .DVP.overlay..unknvma.992187  0x7FFFF421  0x00000005  0x00000000  0x004C4688  0x00000170     0    0     1 0x00000000
+ 44  .DVP.overlay..0x0.108083.11.  0x7FFFF421  0x00000005  0x00000000  0x004C47F8  0x00000800     0    0     1 0x00000000
+ 45  .DVP.overlay..unknvma.250491  0x7FFFF421  0x00000005  0x00000000  0x004C4FF8  0x00000040     0    0     1 0x00000000
+ 46  .shstrtab                     0x00000003  0x00000000  0x00000000  0x004C5038  0x00000458     0    0     1 0x00000000
+ 47  .symtab                       0x00000002  0x00000000  0x00000000  0x004C5C38  0x0002C140    48 3694     4 0x00000010
+ 48  .strtab                       0x00000003  0x00000000  0x00000000  0x004F1D78  0x0003F00A     0    0     1 0x00000000
+
+==============================================================================
+7. TARGET ADDRESS SECTION RESIDENCY
+==============================================================================
+
+TARGET 0x003DCA68
+  SECTION [4] .data addr=0x003A1080 size=0x0005D97C fileoff=0x002A2080
+    Section-relative candidate file offset: 0x002DDA68
+
+TARGET 0x0053C8C8
+  SECTION [11] .bss addr=0x00437E80 size=0x01A252CC fileoff=0x00338DCC
+    Section-relative candidate file offset: 0x0043D814
+
+==============================================================================
+8. RAW ELF BYTE WINDOWS AROUND CANDIDATE FILE OFFSETS
+==============================================================================
+
+Candidate file offset: 0x002DDA68
+Window: 0x002DDA48 - 0x002DDAA7
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+
+Candidate file offset: 0x0043D814
+Window: 0x0043D7F4 - 0x0043D853
+  69 50 76 50 43 39 74 79 70 65 5F 69 6E 66 6F 54 33 00 64 63 61 73 74 5F 5F 43 31 36 5F 5F 75 73 65 72 5F 74 79 70 65 5F 69 6E 66 6F 52 43 39 74 79 70 65 5F 69 6E 66 6F 69 50 76 50 43 39 74 79 70 65 5F 69 6E 66 6F 54 33 3A 46 32 35 00 74 68 69 73 3A 50 37 39 00 74 6F 3A 50 39 36 00 64 63
+
+==============================================================================
+9. TARGETED SEARCH FOR ALTERNATE ELF / DATA LOADING PATHS
+==============================================================================
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+      21: #include <fstream>
+      39: #define ELF_MAGIC 0x464C457F // "\x7FELF" in little endian
+      42: #define PT_LOAD 1            // Loadable segment
+      56: struct ElfHeader
+      59: uint8_t elf_class;
+     118: std::ifstream file(path, std::ios::binary);
+     143: file.read(reinterpret_cast<char *>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+     221: std::memset(&state, 0, sizeof(state));
+     341: defaults.elfDirectory = ec ? std::filesystem::path(".") : cwd.lexically_normal();
+     342: defaults.hostRoot = defaults.elfDirectory;
+     343: defaults.cdRoot = defaults.elfDirectory;
+     344: defaults.mcRoot = defaults.elfDirectory / "mc0";
+     351: std::string readGuestPrintableString(const uint8_t *rdram, uint32_t addr, size_t maxLen)
+     354: if (!rdram || maxLen == 0)
+     362: const char ch = static_cast<char>(rdram[(addr + static_cast<uint32_t>(i)) & PS2_RAM_MASK]);
+     469: Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
+     471: UnloadImage(blank);
+     549: std::memcpy(s_uploadBuffer.data() + dstOffset, s_scratch.data() + srcOffset, copyRowBytes);
+     553: UpdateTexture(tex, s_uploadBuffer.data());
+     566: // Assign rather than memset: R5900Context's constructor zeroes itself and
+     567: // then applies the COP0 reset values, which a memset here would discard.
+     576: // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+     648: auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+     654: auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+     660: auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+     679: ps2x::iop::RpcResult PS2Runtime::handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request)
+     681: auto scope = m_iopHost->enterCall(ctx, rdram);
+     686: void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransfer &transfer)
+     688: auto scope = m_iopHost->enterCall(nullptr, rdram);
+     739: uint8_t *const rdram = m_memory.getRDRAM();
+     741: if (!rdram || !gsVram)
+     746: if (m_boundRdram == rdram && m_boundGSVram == gsVram)
+     795: m_boundRdram = rdram;
+     844: bool PS2Runtime::loadELF(const std::string &elfPath)
+     846: configureIoPathsFromElf(elfPath);
+     848: std::ifstream file(elfPath, std::ios::binary);
+     851: std::cerr << "Failed to open ELF file: " << elfPath << std::endl;
+     857: if (fileSize < static_cast<std::streamoff>(sizeof(ElfHeader)))
+     859: std::cerr << "ELF file is too small: " << elfPath << std::endl;
+     864: ElfHeader header{};
+     865: if (!file.read(reinterpret_cast<char *>(&header), sizeof(header)))
+     867: std::cerr << "Failed to read ELF header from: " << elfPath << std::endl;
+     871: if (header.magic != ELF_MAGIC)
+     873: std::cerr << "Invalid ELF magic number" << std::endl;
+     877: if (header.elf_class != 1u || header.endianness != 1u)
+     879: std::cerr << "Unsupported ELF format (expected 32-bit little-endian)." << std::endl;
+     885: std::cerr << "Not a MIPS executable ELF file" << std::endl;
+     891: std::cerr << "Unsupported ELF program-header entry size: " << header.phentsize << std::endl;
+     900: std::cerr << "ELF program-header table is out of range." << std::endl;
+     907: uint32_t maxLoadedRdramEnd = kGuestHeapDefaultBase;
+     910: bool loadedAnySegment = false;
+     919: std::cerr << "ELF program header " << i << " is out of range." << std::endl;
+     925: if (!file.read(reinterpret_cast<char *>(&ph), sizeof(ph)))
+     927: std::cerr << "Failed to read ELF program header " << i << std::endl;
+     931: if (ph.type != PT_LOAD || ph.memsz == 0u)
+     938: std::cerr << "ELF segment " << i << " has filesz > memsz." << std::endl;
+     942: const uint64_t segmentFileEnd = static_cast<uint64_t>(ph.offset) + static_cast<uint64_t>(ph.filesz);
+     943: if (segmentFileEnd > static_cast<uint64_t>(fileSize))
+     945: std::cerr << "ELF segment " << i << " exceeds file bounds." << std::endl;
+     960: std::cerr << "Failed to translate ELF segment " << i
+     967: const uint64_t segmentMemEnd = static_cast<uint64_t>(physAddr) + static_cast<uint64_t>(ph.memsz);
+     968: if (segmentMemEnd > regionSize)
+     970: std::cerr << "ELF segment " << i << " exceeds "
+     971: << (scratch ? "scratchpad" : "RDRAM")
+     977: uint8_t *destBase = scratch ? m_memory.getScratchpad() : m_memory.getRDRAM();
+     980: std::cerr << "ELF segment " << i << " has no destination memory backing." << std::endl;
+     988: if (!file.read(reinterpret_cast<char *>(dest), ph.filesz))
+     990: std::cerr << "Failed to read ELF segment " << i << " payload." << std::endl;
+     997: std::memset(dest + ph.filesz, 0, ph.memsz - ph.filesz);
+    1000: RUNTIME_LOG("Loading segment: 0x" << std::hex << ph.vaddr
+    1008: maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
+    1020: loadedAnySegment = true;
+    1022: const uint64_t segmentVirtualEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.memsz);
+    1024: (segmentVirtualEnd > std::numeric_limits<uint32_t>::max())
+    1026: : static_cast<uint32_t>(segmentVirtualEnd);
+    1030: if (!loadedAnySegment)
+    1032: std::cerr << "ELF contains no loadable PT_LOAD segments." << std::endl;
+    1036: if (maxLoadedRdramEnd > PS2_RAM_SIZE)
+    1038: maxLoadedRdramEnd = PS2_RAM_SIZE;
+    1041: const uint32_t paddedEnd = (maxLoadedRdramEnd > (PS2_RAM_SIZE - kGuestHeapSafetyPad))
+    1043: : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+    1064: module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+    1071: uint32_t elfCrc32 = 0u;
+    1072: const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+    1073: if (!elfCrc32Valid)
+    1075: std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+    1078: identity.elfName = module.name;
+    1080: identity.crc32 = elfCrc32;
+    1091: elfPath,
+    1093: elfCrc32,
+    1094: elfCrc32Valid);
+    1096: RUNTIME_LOG("ELF file loaded successfully. Entry point: 0x" << std::hex << m_cpuContext.pc << std::dec);
+    1108: normalized.elfPath = normalizeAbsolutePath(normalized.elfPath);
+    1109: normalized.elfDirectory = normalizeAbsolutePath(normalized.elfDirectory);
+    1113: normalized.cdImage = normalizeAbsolutePath(normalized.cdImage);
+    1115: if (normalized.elfDirectory.empty() && !normalized.elfPath.empty())
+    1117: normalized.elfDirectory = normalized.elfPath.parent_path();
+    1122: normalized.hostRoot = normalized.elfDirectory;
+    1126: normalized.cdRoot = normalized.elfDirectory;
+    1130: normalized.mcRoot = normalized.elfDirectory / "mc0";
+    1136: void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+    1139: paths.elfPath = normalizeAbsolutePath(std::filesystem::path(elfPath));
+    1140: if (!paths.elfPath.empty())
+    1142: paths.elfDirectory = paths.elfPath.parent_path();
+    1145: if (!paths.elfDirectory.empty())
+    1147: paths.hostRoot = paths.elfDirectory;
+    1148: paths.cdRoot = paths.elfDirectory;
+    1149: paths.mcRoot = paths.elfDirectory / "mc0";
+    1242: static RecompiledFunction missingFunction = [](uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    1245: runtime->reportMissingFunction(rdram,
+    1271: void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+    1299: auto readGuestU32At = [rdram](uint32_t addr, uint32_t &out) -> bool
+    1301: // TODO this !rdram exist only because of test fix those test later
+    1302: if (!rdram || addr > PS2_RAM_SIZE - sizeof(uint32_t))
+    1308: std::memcpy(&out, rdram + addr, sizeof(uint32_t));
+    1434: bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+    1457: reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
+    1466: reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
+    1488: targetFn(rdram, ctx, this);
+    1515: void PS2Runtime::executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address)
+    1517: (void)rdram;
+    1538: void PS2Runtime::vu0StartMicroProgram(uint8_t *rdram, R5900Context *ctx, uint32_t address)
+    1541: executeVU0Microprogram(rdram, ctx, address);
+    1544: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
+    1546: handleSyscall(rdram, ctx, 0);
+    1549: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+    1561: if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+    1567: ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+    1570: void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+    1575: void PS2Runtime::drainCompletedDmacHandlers(uint8_t *rdram)
+    1579: ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
+    1583: void PS2Runtime::handleTrap(uint8_t *rdram, R5900Context *ctx)
+    1588: void PS2Runtime::handleTLBR(uint8_t *rdram, R5900Context *ctx)
+    1596: if (!m_memory.tlbRead(index, vpn, pfn, mask, valid))
+    1610: void PS2Runtime::handleTLBWI(uint8_t *rdram, R5900Context *ctx)
+    1624: void PS2Runtime::handleTLBWR(uint8_t *rdram, R5900Context *ctx)
+    1656: void PS2Runtime::handleTLBP(uint8_t *rdram, R5900Context *ctx)
+    1930: uint8_t *rdram = m_memory.getRDRAM();
+    1931: if (rdram)
+    1935: std::memset(rdram + physAddr, 0, totalSize);
+    2023: uint8_t *rdram = m_memory.getRDRAM();
+    2024: if (rdram)
+    2030: std::memmove(rdram + dstPhys, rdram + srcPhys, copyBytes);
+    2122: uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+    2135: uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+    2148: uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+    2161: uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+    2174: __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+    2187: void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
+    2189: ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
+    2200: void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
+    2202: ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
+    2213: void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value)
+    2215: ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
+    2219: drainCompletedDmacHandlers(rdram);
+    2227: void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
+    2229: ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
+    2240: void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
+    2244: ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
+    2255: void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+    2267: ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
+    2269: ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+    2271: ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+    2273: ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
+    2274: if (m_memory.tryProcessNativeGifImageUploadChain(m_gs, tadr, chcr))
+    2276: drainCompletedDmacHandlers(rdram);
+    2281: drainCompletedDmacHandlers(rdram);
+    2286: drainCompletedDmacHandlers(rdram);
+    2372: void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+    2388: if (!rdram || address < 0 || address + 4 > kMirrorLimit)
+    2393: std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+    2404: void PS2Runtime::initializeEeKernelState(uint8_t *rdram)
+    2406: if (!rdram)
+    2419: std::memcpy(rdram + address, &zero, sizeof(zero));
+    2424: std::memcpy(rdram + kProbeBase, &high, sizeof(high));
+    2425: std::memcpy(rdram + kProbeBase + 8u, &low, sizeof(low));
+    2438: std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+    2455: initializeEeKernelState(m_memory.getRDRAM());
+    2466: // A blank image to use as a framebuffer
+    2467: Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, BLANK);
+    2468: Texture2D frameTex = LoadTextureFromImage(blank);
+    2469: UnloadImage(blank);
+    2486: std::thread gameThread([&]()
+    2491: m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+     149: std::memset(this, 0, sizeof(*this));
+     240: inline void ps2TraceGuestWrite(uint8_t *rdram,
+     248: (void)rdram;
+     258: inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+     264: (void)rdram;
+     277: std::filesystem::path elfPath;
+     278: std::filesystem::path elfDirectory;
+     282: std::filesystem::path cdImage;
+     290: bool loadELF(const std::string &elfPath);
+     342: bool dispatchGuestBranch(uint8_t *rdram,
+     349: void reportMissingFunction(uint8_t *rdram,
+     361: static void configureIoPathsFromElf(const std::string &elfPath);
+     365: void executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address);
+     366: void vu0StartMicroProgram(uint8_t *rdram, R5900Context *ctx, uint32_t address);
+     369: void handleSyscall(uint8_t *rdram, R5900Context *ctx);
+     370: void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId);
+     371: void handleBreak(uint8_t *rdram, R5900Context *ctx);
+     373: void handleTrap(uint8_t *rdram, R5900Context *ctx);
+     374: void handleTLBR(uint8_t *rdram, R5900Context *ctx);
+     375: void handleTLBWI(uint8_t *rdram, R5900Context *ctx);
+     376: void handleTLBWR(uint8_t *rdram, R5900Context *ctx);
+     377: void handleTLBP(uint8_t *rdram, R5900Context *ctx);
+     391: void drainCompletedDmacHandlers(uint8_t *rdram);
+     411: void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+     412: void initializeEeKernelState(uint8_t *rdram);
+     414: uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     415: uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     416: uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     417: uint64_t Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     418: __m128i Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     420: void Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value);
+     421: void Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value);
+     422: void Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value);
+     423: void Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value);
+     424: void Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value);
+     425: void kickGifDmaChainFromMMIO(uint8_t *rdram,
+     485: [[nodiscard]] ps2x::iop::RpcResult handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request);
+     486: void notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransfer &transfer);
+     547: uint8_t *m_boundRdram = nullptr;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+      63: g_logcatThread = std::thread([]()
+     152: #if defined(PS2X_DEFAULT_BOOT_ELF)
+     154: const std::filesystem::path configuredPath = std::filesystem::path(PS2X_DEFAULT_BOOT_ELF);
+     164: throw std::runtime_error("Unable to determine executable path. Pass the guest ELF as argv[1] or define PS2X_DEFAULT_BOOT_ELF.");
+     181: std::string elfName = pathObj.filename().string();
+     182: std::string normalizedId = normalizeGameId(elfName);
+     190: windowTitle += std::string(gameName) + " | " + elfName;
+     195: windowTitle += elfName;
+     225: if (!runtime.loadELF(filePathStr))
+     227: std::cerr << "Failed to load ELF file: " << filePathStr << std::endl;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\runner\register_functions.cpp
+  No targeted alternate-loader references.
+
+==============================================================================
+10. RUNTIME SOURCE REFERENCES TO TARGET ADDRESSES
+==============================================================================
+
+==============================================================================
+11. PRECISE LOADER CONCLUSION FLAGS
+==============================================================================
+Target A 0x003DCA68:
+  Inside any PT_LOAD memory range: True
+  Inside any ELF section range:     True
+
+Target B 0x0053C8C8:
+  Inside any PT_LOAD memory range: True
+  Inside any ELF section range:     True
+
+IMPORTANT: These flags describe ELF address residency only.
+They do NOT by themselves prove what PS2Runtime actually initializes.
+The exact loadELF() source above is the authoritative next check.
+
+==============================================================================
+12. CONTROLLED BUILD / RUNNER STATE
+==============================================================================
+Controlled runner: D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_controlled_20261127_211522\ps2xRuntime\Release\ps2EntryRunner.exe
+Size: 86,643,712 bytes
+Modified: 11/29/2026 03:06:18
+SHA256: 72BEDFA9E6F90147EB59DAB78FFA4B13B3195B691F2F5DD43AAA5453A93B7BDF
+No ps2EntryRunner.exe process currently detected.
+
+==============================================================================
+13. AUDIT COMPLETE
+==============================================================================
+Estimated runtime: 5–30 seconds
+Actual execution time: 0.65 seconds
+Report: D:\Downloads\MarkOfKri_Audits\V89_10R38S_ELF_LOADER_EXACT_PATH_20261129_111619.txt
+NO PRODUCTION SOURCE MODIFIED.
+NO RUNNER LAUNCHED.
+NO RUNNER TERMINATED.
