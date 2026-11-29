@@ -1,0 +1,769 @@
+MARK OF KRI — V112 ACTUAL HEAP STATE / ALLOCATION CAPACITY AUDIT
+Generated: 2026-11-29 15:57:03
+Project root: D:\Games\MarkOfKriRecomp
+Runtime root: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime
+Purpose: determine whether the reconstructed heap can actually satisfy the 0x7FFF0 allocation and identify every runtime path that can alter heap state before the request.
+READ-ONLY: no source edits, build, or runner launch.
+
+==============================================================================
+1. RECONSTRUCTED POST-ELF HEAP CAPACITY
+==============================================================================
+maxLoadedRdramEnd       = 0x1E5D14C
+safety pad               = 0x1000
+padded end               = 0x1E5E14C
+suggested heap base     = 0x1E5E150
+hard heap limit          = 0x1F00000
+available heap capacity = 0xA1EB0 (663,216 bytes)
+requested allocation     = 0x7FFF0 (524,272 bytes)
+16-byte aligned request  = 0x7FFF0 (524,272 bytes)
+remaining after request  = 0x21EC0 (138,944 bytes)
+RESULT: RECONSTRUCTED POST-ELF HEAP HAS SUFFICIENT CAPACITY.
+
+==============================================================================
+2. ALL configureGuestHeap CALL SITES
+==============================================================================
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1913 ---
+  1908: 
+  1909:     m_guestHeapBlocks[static_cast<size_t>(index)].free = true;
+  1910:     coalesceGuestHeapLocked();
+  1911: }
+  1912: 
+  1913: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+  1914: {
+  1915:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1916:     uint32_t normalizedBase = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1917:     if (normalizedBase == 0u)
+  1918:     {
+  1919:         normalizedBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:568 ---
+   563:             heapLimit = kDefaultGuestHeapEnd;
+   564:         }
+   565: 
+   566:         if (runtime)
+   567:         {
+   568:             runtime->configureGuestHeap(heapBase, heapLimit);
+   569: 
+   570:             PS2_IF_AGRESSIVE_LOGS({
+   571:                 std::cerr << "[SetupHeap]"
+   572:                           << " base=0x" << std::hex << heapBaseRaw
+   573:                           << " alignedBase=0x" << heapBase
+   574:                           << " size=0x" << heapSize
+   575:                           << " runtimeBase=0x" << runtime->guestHeapBase()
+   576:                           << " runtimeEnd=0x" << runtime->guestHeapEnd()
+
+==============================================================================
+3. SETUPHEAP REGISTRATION / CALL PATH
+==============================================================================
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:543 ---
+   538:             runtime->excludeAsyncCallbackStackRange(stackBase, stackBase + stackSize);
+   539:         }
+   540:         setReturnU32(ctx, sp);
+   541:     }
+   542: 
+   543:     // 0x3D SetupHeap: returns heap base/start pointer
+   544:     void SetupHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   545:     {
+   546:         const uint32_t heapBaseRaw = getRegU32(ctx, 4); // $a0
+   547:         const uint32_t heapSize = getRegU32(ctx, 5);    // $a1 (optional size)
+   548: 
+   549:         const uint32_t heapBase = (heapBaseRaw + 0xFu) & ~0xFu;
+   550: 
+   551:         // Silent Hill and other games often pass -1 (0xFFFFFFFF) to mean "rest of RAM".
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:544 ---
+   539:         }
+   540:         setReturnU32(ctx, sp);
+   541:     }
+   542: 
+   543:     // 0x3D SetupHeap: returns heap base/start pointer
+   544:     void SetupHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   545:     {
+   546:         const uint32_t heapBaseRaw = getRegU32(ctx, 4); // $a0
+   547:         const uint32_t heapSize = getRegU32(ctx, 5);    // $a1 (optional size)
+   548: 
+   549:         const uint32_t heapBase = (heapBaseRaw + 0xFu) & ~0xFu;
+   550: 
+   551:         // Silent Hill and other games often pass -1 (0xFFFFFFFF) to mean "rest of RAM".
+   552:         static constexpr uint32_t kDefaultGuestHeapEnd = 0x01F00000u;
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:571 ---
+   566:         if (runtime)
+   567:         {
+   568:             runtime->configureGuestHeap(heapBase, heapLimit);
+   569: 
+   570:             PS2_IF_AGRESSIVE_LOGS({
+   571:                 std::cerr << "[SetupHeap]"
+   572:                           << " base=0x" << std::hex << heapBaseRaw
+   573:                           << " alignedBase=0x" << heapBase
+   574:                           << " size=0x" << heapSize
+   575:                           << " runtimeBase=0x" << runtime->guestHeapBase()
+   576:                           << " runtimeEnd=0x" << runtime->guestHeapEnd()
+   577:                           << std::dec << std::endl;
+   578:             });
+   579: 
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:587 ---
+   582:         }
+   583: 
+   584:         setReturnU32(ctx, heapBase);
+   585:     }
+   586: 
+   587:     // 0x3E EndOfHeap: commonly returns current heap end; keep it stable for now.
+   588:     void EndOfHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   589:     {
+   590:         (void)rdram;
+   591: 
+   592:         static constexpr uint32_t kDefaultGuestHeapEnd = 0x01F00000u;
+   593: 
+   594:         const uint32_t ret = runtime
+   595:                                  ? runtime->guestHeapLimit()
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:588 ---
+   583: 
+   584:         setReturnU32(ctx, heapBase);
+   585:     }
+   586: 
+   587:     // 0x3E EndOfHeap: commonly returns current heap end; keep it stable for now.
+   588:     void EndOfHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   589:     {
+   590:         (void)rdram;
+   591: 
+   592:         static constexpr uint32_t kDefaultGuestHeapEnd = 0x01F00000u;
+   593: 
+   594:         const uint32_t ret = runtime
+   595:                                  ? runtime->guestHeapLimit()
+   596:                                  : kDefaultGuestHeapEnd;
+
+==============================================================================
+4. malloc -> guestMalloc PATH
+==============================================================================
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:81 ---
+    76:             return writeGuestBytes(rdram, runtime, file + kOffsetP, reinterpret_cast<const uint8_t *>(&nextCursor), 4u) &&
+    77:                    writeGuestBytes(rdram, runtime, file + kOffsetW, reinterpret_cast<const uint8_t *>(&nextRoom), 4u);
+    78:         }
+    79:     }
+    80: 
+    81:     void malloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    82:     {
+    83:         const uint32_t size = getRegU32(ctx, 4); // $a0
+    84:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size) : 0u;
+    85:         setReturnU32(ctx, guestAddr);
+    86:     }
+    87: 
+    88:     void memalign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    89:     {
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:84 ---
+    79:     }
+    80: 
+    81:     void malloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    82:     {
+    83:         const uint32_t size = getRegU32(ctx, 4); // $a0
+    84:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size) : 0u;
+    85:         setReturnU32(ctx, guestAddr);
+    86:     }
+    87: 
+    88:     void memalign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    89:     {
+    90:         const uint32_t alignment = getRegU32(ctx, 4); // $a0
+    91:         const uint32_t size = getRegU32(ctx, 5);      // $a1
+    92:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:85 ---
+    80: 
+    81:     void malloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    82:     {
+    83:         const uint32_t size = getRegU32(ctx, 4); // $a0
+    84:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size) : 0u;
+    85:         setReturnU32(ctx, guestAddr);
+    86:     }
+    87: 
+    88:     void memalign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    89:     {
+    90:         const uint32_t alignment = getRegU32(ctx, 4); // $a0
+    91:         const uint32_t size = getRegU32(ctx, 5);      // $a1
+    92:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+    93:         setReturnU32(ctx, guestAddr);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:92 ---
+    87: 
+    88:     void memalign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    89:     {
+    90:         const uint32_t alignment = getRegU32(ctx, 4); // $a0
+    91:         const uint32_t size = getRegU32(ctx, 5);      // $a1
+    92:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+    93:         setReturnU32(ctx, guestAddr);
+    94:     }
+    95: 
+    96:     void free(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    97:     {
+    98:         const uint32_t guestAddr = getRegU32(ctx, 4); // $a0
+    99:         if (runtime && guestAddr != 0u)
+   100:         {
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:93 ---
+    88:     void memalign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    89:     {
+    90:         const uint32_t alignment = getRegU32(ctx, 4); // $a0
+    91:         const uint32_t size = getRegU32(ctx, 5);      // $a1
+    92:         const uint32_t guestAddr = runtime ? runtime->guestMalloc(size, alignment) : 0u;
+    93:         setReturnU32(ctx, guestAddr);
+    94:     }
+    95: 
+    96:     void free(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    97:     {
+    98:         const uint32_t guestAddr = getRegU32(ctx, 4); // $a0
+    99:         if (runtime && guestAddr != 0u)
+   100:         {
+   101:             runtime->guestFree(guestAddr);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:110 ---
+   105:     void calloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   106:     {
+   107:         const uint32_t count = getRegU32(ctx, 4); // $a0
+   108:         const uint32_t size = getRegU32(ctx, 5);  // $a1
+   109:         const uint32_t guestAddr = runtime ? runtime->guestCalloc(count, size) : 0u;
+   110:         setReturnU32(ctx, guestAddr);
+   111:     }
+   112: 
+   113:     void realloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   114:     {
+   115:         const uint32_t oldGuestAddr = getRegU32(ctx, 4); // $a0
+   116:         const uint32_t newSize = getRegU32(ctx, 5);      // $a1
+   117:         const uint32_t newGuestAddr = runtime ? runtime->guestRealloc(oldGuestAddr, newSize) : 0u;
+   118:         setReturnU32(ctx, newGuestAddr);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:118 ---
+   113:     void realloc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   114:     {
+   115:         const uint32_t oldGuestAddr = getRegU32(ctx, 4); // $a0
+   116:         const uint32_t newSize = getRegU32(ctx, 5);      // $a1
+   117:         const uint32_t newGuestAddr = runtime ? runtime->guestRealloc(oldGuestAddr, newSize) : 0u;
+   118:         setReturnU32(ctx, newGuestAddr);
+   119:     }
+   120: 
+   121:     void memcpy(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   122:     {
+   123:         uint32_t destAddr = getRegU32(ctx, 4); // $a0
+   124:         uint32_t srcAddr = getRegU32(ctx, 5);  // $a1
+   125:         uint32_t size = getRegU32(ctx, 6);     // $a2
+   126:         size = sanitizeMemTransferSize(size, "memcpy");
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:367 ---
+   362:         }
+   363:         else
+   364:         {
+   365:             std::cerr << "strlen error: Invalid address provided: 0x" << std::hex << strAddr << std::dec << std::endl;
+   366:         }
+   367:         setReturnU32(ctx, (uint32_t)len);
+   368:     }
+   369: 
+   370:     void strcmp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   371:     {
+   372:         uint32_t str1Addr = getRegU32(ctx, 4); // $a0
+   373:         uint32_t str2Addr = getRegU32(ctx, 5); // $a1
+   374: 
+   375:         const char *hostStr1 = reinterpret_cast<const char *>(getConstMemPtr(rdram, str1Addr));
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:496 ---
+   491:         {
+   492:             std::cerr << "strchr error: Invalid address provided: 0x" << std::hex << strAddr << std::dec << std::endl;
+   493:         }
+   494: 
+   495:         // returns PS2 address or 0 (NULL)
+   496:         setReturnU32(ctx, resultAddr);
+   497:     }
+   498: 
+   499:     void strrchr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   500:     {
+   501:         uint32_t strAddr = getRegU32(ctx, 4);            // $a0
+   502:         int char_code = (int)(getRegU32(ctx, 5) & 0xFF); // $a1 (char value)
+   503: 
+   504:         const char *hostStr = reinterpret_cast<const char *>(getConstMemPtr(rdram, strAddr));
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:522 ---
+   517:         {
+   518:             std::cerr << "strrchr error: Invalid address provided: 0x" << std::hex << strAddr << std::dec << std::endl;
+   519:         }
+   520: 
+   521:         // returns PS2 address or 0 (NULL)
+   522:         setReturnU32(ctx, resultAddr);
+   523:     }
+   524: 
+   525:     void strstr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   526:     {
+   527:         uint32_t haystackAddr = getRegU32(ctx, 4); // $a0
+   528:         uint32_t needleAddr = getRegU32(ctx, 5);   // $a1
+   529: 
+   530:         const char *hostHaystack = reinterpret_cast<const char *>(getConstMemPtr(rdram, haystackAddr));
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:552 ---
+   547:                       << ", Needle: 0x" << needleAddr << " (host ptr valid: " << (hostNeedle != nullptr) << ")" << std::dec
+   548:                       << std::endl;
+   549:         }
+   550: 
+   551:         // returns PS2 address or 0 (NULL)
+   552:         setReturnU32(ctx, resultAddr);
+   553:     }
+   554: 
+   555:     void printf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   556:     {
+   557:         uint32_t format_addr = getRegU32(ctx, 4); // $a0
+   558:         const std::string formatOwned = readPs2CStringBounded(rdram, runtime, format_addr, 1024);
+   559:         int ret = -1;
+   560: 
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:757 ---
+   752:                       << " Path: 0x" << std::hex << pathAddr << " (host ptr valid: " << (hostPath != nullptr) << ")"
+   753:                       << ", Mode: 0x" << modeAddr << " (host ptr valid: " << (hostMode != nullptr) << ")" << std::dec
+   754:                       << std::endl;
+   755:         }
+   756:         // returns a file handle (non-zero) on success, or NULL (0) on error.
+   757:         setReturnU32(ctx, file_handle);
+   758:     }
+   759: 
+   760:     void fclose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   761:     {
+   762:         uint32_t file_handle = getRegU32(ctx, 4); // $a0
+   763:         int ret = EOF;                            // Default to error
+   764: 
+   765:         if (file_handle != 0)
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:813 ---
+   808:                       << " Ptr: 0x" << std::hex << ptrAddr << " (host ptr valid: " << (hostPtr != nullptr) << ")"
+   809:                       << ", Handle: 0x" << file_handle << " (file valid: " << (fp != nullptr) << ")" << std::dec
+   810:                       << ", Size: " << size << ", Count: " << count << std::endl;
+   811:         }
+   812:         // returns the number of items successfully read.
+   813:         setReturnU32(ctx, (uint32_t)items_read);
+   814:     }
+   815: 
+   816:     void fwrite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   817:     {
+   818:         uint32_t ptrAddr = getRegU32(ctx, 4);     // $a0 (buffer)
+   819:         uint32_t size = getRegU32(ctx, 5);        // $a1 (element size)
+   820:         uint32_t count = getRegU32(ctx, 6);       // $a2 (number of elements)
+   821:         uint32_t file_handle = getRegU32(ctx, 7); // $a3 (file handle)
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:839 ---
+   834:                       << " Ptr: 0x" << std::hex << ptrAddr << " (host ptr valid: " << (hostPtr != nullptr) << ")"
+   835:                       << ", Handle: 0x" << file_handle << " (file valid: " << (fp != nullptr) << ")" << std::dec
+   836:                       << ", Size: " << size << ", Count: " << count << std::endl;
+   837:         }
+   838:         // returns the number of items successfully written.
+   839:         setReturnU32(ctx, (uint32_t)items_written);
+   840:     }
+   841: 
+   842:     void fprintf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   843:     {
+   844:         uint32_t file_handle = getRegU32(ctx, 4); // $a0
+   845:         uint32_t format_addr = getRegU32(ctx, 5); // $a1
+   846:         FILE *fp = get_file_ptr(file_handle);
+   847:         const std::string formatOwned = readPs2CStringBounded(rdram, runtime, format_addr, 1024);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:920 ---
+   915:         {
+   916:             setReturnS32(ctx, -1);
+   917:         }
+   918:         else
+   919:         {
+   920:             setReturnU32(ctx, (uint32_t)ret);
+   921:         }
+   922:     }
+   923: 
+   924:     void fflush(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   925:     {
+   926:         uint32_t file_handle = getRegU32(ctx, 4); // $a0
+   927:         int ret = EOF;                            // Default error
+   928: 
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:1088 ---
+  1083:             ctx->f[0] = out;
+  1084:         }
+  1085: 
+  1086:         uint32_t outRaw = 0u;
+  1087:         std::memcpy(&outRaw, &out, sizeof(outRaw));
+  1088:         setReturnU32(ctx, outRaw);
+  1089:     }
+  1090: 
+  1091:     void memchr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  1092:     {
+  1093:         const uint32_t srcAddr = getRegU32(ctx, 4);
+  1094:         const uint8_t needle = static_cast<uint8_t>(getRegU32(ctx, 5) & 0xFFu);
+  1095:         const uint32_t size = getRegU32(ctx, 6);
+  1096: 
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:1106 ---
+  1101:             {
+  1102:                 break;
+  1103:             }
+  1104:             if (*src == needle)
+  1105:             {
+  1106:                 setReturnU32(ctx, srcAddr + i);
+  1107:                 return;
+  1108:             }
+  1109:         }
+  1110: 
+  1111:         setReturnU32(ctx, 0u);
+  1112:     }
+  1113: 
+  1114:     // newlib's rand(): a 64-bit LCG seeded with 1 that returns bits 32..62, so RAND_MAX is 0x7FFFFFFF.
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:1111 ---
+  1106:                 setReturnU32(ctx, srcAddr + i);
+  1107:                 return;
+  1108:             }
+  1109:         }
+  1110: 
+  1111:         setReturnU32(ctx, 0u);
+  1112:     }
+  1113: 
+  1114:     // newlib's rand(): a 64-bit LCG seeded with 1 that returns bits 32..62, so RAND_MAX is 0x7FFFFFFF.
+  1115:     // Games scale by that range (Mana Khemia takes rand() >> 8 before every modulo), so a 15-bit host
+  1116:     // rand() collapsed their results to 0..127.
+  1117:     static uint64_t g_newlibRandNext = 1u;
+  1118: 
+  1119:     void rand(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1779 ---
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1804 ---
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1925 ---
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1928 ---
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1929 ---
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1980 ---
+  1975: 
+  1976:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1977:     const uint32_t requestedSize = alignGuestHeapValue(newSize, kGuestHeapDefaultAlignment);
+  1978: 
+  1979:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1980:     ensureGuestHeapInitializedLocked();
+  1981: 
+  1982:     const int32_t index = findGuestHeapBlockIndexLocked(guestAddr);
+  1983:     if (index < 0)
+  1984:     {
+  1985:         return 0u;
+  1986:     }
+  1987: 
+  1988:     const size_t blockIndex = static_cast<size_t>(index);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2034 ---
+  2029:                 return oldAddr;
+  2030:             }
+  2031:         }
+  2032:     }
+  2033: 
+  2034:     const uint32_t newAddr = allocateGuestBlockLocked(newSize, normalizedAlignment);
+  2035:     if (newAddr == 0u)
+  2036:     {
+  2037:         return 0u;
+  2038:     }
+  2039: 
+  2040:     uint8_t *rdram = m_memory.getRDRAM();
+  2041:     if (rdram)
+  2042:     {
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2062 ---
+  2057:     {
+  2058:         return;
+  2059:     }
+  2060: 
+  2061:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2062:     ensureGuestHeapInitializedLocked();
+  2063:     freeGuestBlockLocked(guestAddr);
+  2064: }
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2070: }
+
+==============================================================================
+5. ALL RUNTIME HEAP STATE MUTATION REFERENCES
+==============================================================================
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:379: void configureGuestHeap(uint32_t guestBase, uint32_t guestLimit = PS2_RAM_SIZE);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:475: void resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:513: std::vector<GuestHeapBlock> m_guestHeapBlocks;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:514: uint32_t m_guestHeapBase = 0x00100000u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:515: uint32_t m_guestHeapEnd = 0x00100000u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:516: uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:517: uint32_t m_guestHeapSuggestedBase = 0x00100000u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h:518: bool m_guestHeapConfigured = false;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:579: m_guestHeapBlocks.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:580: m_guestHeapBase = kGuestHeapDefaultBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:581: m_guestHeapEnd = kGuestHeapDefaultBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:582: m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:583: m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:584: m_guestHeapConfigured = false;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1050: m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1051: m_guestHeapBase = m_guestHeapSuggestedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1052: m_guestHeapEnd = m_guestHeapSuggestedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1053: m_guestHeapLimit = hardLimit;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1767: m_guestHeapBlocks.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1770: m_guestHeapBlocks.push_back({base, limit - base, true});
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1773: m_guestHeapBase = base;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1774: m_guestHeapEnd = base;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1775: m_guestHeapLimit = limit;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1776: m_guestHeapConfigured = true;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1786: const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1787: resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1793: for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1795: const GuestHeapBlock &block = m_guestHeapBlocks[i];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1823: for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1825: const GuestHeapBlock block = m_guestHeapBlocks[i];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1866: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1867: m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i),
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1871: m_guestHeapEnd = std::max(m_guestHeapEnd, static_cast<uint32_t>(allocEnd));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1880: if (m_guestHeapBlocks.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1886: while (i < m_guestHeapBlocks.size())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1888: GuestHeapBlock &prev = m_guestHeapBlocks[i - 1];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1889: GuestHeapBlock &curr = m_guestHeapBlocks[i];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1894: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1909: m_guestHeapBlocks[static_cast<size_t>(index)].free = true;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1913: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1921: m_guestHeapSuggestedBase = normalizedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1922: resetGuestHeapLocked(normalizedBase, guestLimit);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1989: const uint32_t oldAddr = m_guestHeapBlocks[blockIndex].addr;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1990: const uint32_t oldSize = m_guestHeapBlocks[blockIndex].size;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1998: m_guestHeapBlocks[blockIndex].size = requestedSize;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1999: m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u),
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2006: if (blockIndex + 1u < m_guestHeapBlocks.size())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2008: GuestHeapBlock &next = m_guestHeapBlocks[blockIndex + 1u];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2009: const uint64_t blockEnd = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].addr) +
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2010: static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2013: const uint64_t combined = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size) +
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2017: const uint32_t extraNeeded = requestedSize - m_guestHeapBlocks[blockIndex].size;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2018: m_guestHeapBlocks[blockIndex].size = requestedSize;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2021: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2028: m_guestHeapEnd = std::max(m_guestHeapEnd, oldAddr + requestedSize);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:579: m_guestHeapBlocks.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:580: m_guestHeapBase = kGuestHeapDefaultBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:581: m_guestHeapEnd = kGuestHeapDefaultBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:582: m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:583: m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:584: m_guestHeapConfigured = false;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1050: m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1051: m_guestHeapBase = m_guestHeapSuggestedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1052: m_guestHeapEnd = m_guestHeapSuggestedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1053: m_guestHeapLimit = hardLimit;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1728: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1750: m_guestHeapBlocks.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1753: m_guestHeapBlocks.push_back({base, limit - base, true});
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1756: m_guestHeapBase = base;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1757: m_guestHeapEnd = base;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1758: m_guestHeapLimit = limit;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1759: m_guestHeapConfigured = true;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1769: const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1770: resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1776: for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1778: const GuestHeapBlock &block = m_guestHeapBlocks[i];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1806: for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1808: const GuestHeapBlock block = m_guestHeapBlocks[i];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1849: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1850: m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i),
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1854: m_guestHeapEnd = std::max(m_guestHeapEnd, static_cast<uint32_t>(allocEnd));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1863: if (m_guestHeapBlocks.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1869: while (i < m_guestHeapBlocks.size())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1871: GuestHeapBlock &prev = m_guestHeapBlocks[i - 1];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1872: GuestHeapBlock &curr = m_guestHeapBlocks[i];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1877: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1892: m_guestHeapBlocks[static_cast<size_t>(index)].free = true;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1896: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1904: m_guestHeapSuggestedBase = normalizedBase;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1905: resetGuestHeapLocked(normalizedBase, guestLimit);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1972: const uint32_t oldAddr = m_guestHeapBlocks[blockIndex].addr;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1973: const uint32_t oldSize = m_guestHeapBlocks[blockIndex].size;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1981: m_guestHeapBlocks[blockIndex].size = requestedSize;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1982: m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u),
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1989: if (blockIndex + 1u < m_guestHeapBlocks.size())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1991: GuestHeapBlock &next = m_guestHeapBlocks[blockIndex + 1u];
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1992: const uint64_t blockEnd = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].addr) +
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1993: static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:1996: const uint64_t combined = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size) +
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:2000: const uint32_t extraNeeded = requestedSize - m_guestHeapBlocks[blockIndex].size;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:2001: m_guestHeapBlocks[blockIndex].size = requestedSize;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:2004: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp.bak_V92_20261129_152629:2011: m_guestHeapEnd = std::max(m_guestHeapEnd, oldAddr + requestedSize);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:568: runtime->configureGuestHeap(heapBase, heapLimit);
+
+Total heap-state mutation/reference lines found: 105
+
+==============================================================================
+6. GENERATED CORPUS ALLOCATOR CALL-SITE SEARCH
+==============================================================================
+
+TARGET: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\startGame__Fv_0x1000c8.cpp
+No matching allocator references found.
+
+TARGET: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memInitTempBuffer__Fv_0x3451c8.cpp
+No matching allocator references found.
+
+TARGET: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_new_0x37ff10.cpp
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_new_0x37ff10.cpp:130 ---
+   125: label_37ff28:
+   126:     // 0x37ff28: 0xffb00020  sd          $s0, 0x20($sp)
+   127:     ctx->pc = 0x37ff28u;
+   128:     WRITE64(ADD32(GPR_U32(ctx, 29), 32), GPR_U64(ctx, 16));
+   129: label_37ff2c:
+   130:     // 0x37ff2c: 0xc0e065c  jal         func_381970
+   131: label_37ff30:
+   132:     if (ctx->pc == 0x37FF30u) {
+   133:         ctx->pc = 0x37FF30u;
+   134:         ctx->in_delay_slot = true;
+   135:         ctx->branch_pc = 0x37FF2Cu;
+   136:         // 0x37ff30: 0x220202d  daddu       $a0, $s1, $zero (Delay Slot)
+   137:         SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+   138:         ctx->in_delay_slot = false;
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_new_0x37ff10.cpp:406 ---
+   401:             return;
+   402:         }
+   403:     }
+   404:     ctx->pc = 0x37FFB0u;
+   405: label_37ffb0:
+   406:     // 0x37ffb0: 0xc0e065c  jal         func_381970
+   407: label_37ffb4:
+   408:     if (ctx->pc == 0x37FFB4u) {
+   409:         ctx->pc = 0x37FFB4u;
+   410:         ctx->in_delay_slot = true;
+   411:         ctx->branch_pc = 0x37FFB0u;
+   412:         // 0x37ffb4: 0x220202d  daddu       $a0, $s1, $zero (Delay Slot)
+   413:         SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+   414:         ctx->in_delay_slot = false;
+
+TARGET: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_vec_new_0x3800b0.cpp
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_vec_new_0x3800b0.cpp:44 ---
+    39:     ctx->pc = 0x3800b0u;
+    40:     SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 4294967248));
+    41:     // 0x3800b4: 0xffbf0020  sd          $ra, 0x20($sp)
+    42:     ctx->pc = 0x3800b4u;
+    43:     WRITE64(ADD32(GPR_U32(ctx, 29), 32), GPR_U64(ctx, 31));
+    44:     // 0x3800b8: 0xc0dffc4  jal         func_37FF10
+    45:     ctx->pc = 0x3800B8u;
+    46:     SET_GPR_U32(ctx, 31, 0x3800C0u);
+    47:     ctx->pc = 0x3800BCu;
+    48:     ctx->in_delay_slot = true;
+    49:     ctx->branch_pc = 0x3800B8u;
+    50:     // 0x3800bc: 0xffb00010  sd          $s0, 0x10($sp) (Delay Slot)
+    51:     WRITE64(ADD32(GPR_U32(ctx, 29), 16), GPR_U64(ctx, 16));
+    52:     ctx->in_delay_slot = false;
+
+==============================================================================
+7. ALLOCATION DECISION MATH
+==============================================================================
+The generated call chain requests 0x7FFF0 through malloc.
+malloc request                 = 0x7FFF0
+guestMalloc default alignment = 0x10
+allocator aligned size        = 0x7FFF0
+Capacity test: PASS
+Therefore a clean, unfragmented post-ELF heap should satisfy this allocation.
+
+==============================================================================
+8. HISTORICAL SETUPHEAP EVIDENCE
+==============================================================================
+D:\Downloads\MarkOfKri_Audits\V111_EXACT_HEAP_STATE_MALLOC_PATH_AUDIT_20261129_155624.txt:    571:                 std::cerr << "[SetupHeap]"
+D:\Downloads\MarkOfKri_Audits\V111_EXACT_HEAP_STATE_MALLOC_PATH_AUDIT_20261129_155624.txt: No [SetupHeap] line found in historical stderr.
+D:\Downloads\MarkOfKri_Audits\V111_HEAP_BASE_LIMIT_FIRST_ALLOCATION_AUDIT_20261129_155444.txt:    571:                 std::cerr << "[SetupHeap]"
+D:\Downloads\MarkOfKri_Audits\V111_HEAP_BASE_LIMIT_FIRST_ALLOCATION_AUDIT_20261129_155444.txt: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\V110_DIRECT_MALLOC_HEAP_CONFIGURATION_AUDIT_20261129_155352.txt: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:571: std::cerr << "[SetupHeap]"
+D:\Downloads\MarkOfKri_Audits\V110_DIRECT_MALLOC_HEAP_CONFIGURATION_AUDIT_20261129_155352.txt: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:571: std::cerr << "[SetupHeap]"
+D:\Downloads\MarkOfKri_Audits\V110_DIRECT_MALLOC_HEAP_CONFIGURATION_AUDIT_20261129_155352.txt: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\V89_10R9_STDERR_20261129_032136.log: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\MARK_OF_KRI_MAIN_PATH_BOOT_STDERR_20261128_043728.log: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\MARK_OF_KRI_POST_INITSYS_BOOT_STDERR_20261128_021509.log: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\MARK_OF_KRI_BOOT19_STDERR_20261128_020231.log: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\MARK_OF_KRI_BOOT_STDERR_20261128_013502.log: [SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+D:\Downloads\MarkOfKri_Audits\COP1_ROUNDING_FULL_TEST_20261126_025534.stderr.log: [SetupHeap] base=0x180010 alignedBase=0x180010 size=0x1000 runtimeBase=0x180010 runtimeEnd=0x180010
+D:\Downloads\MarkOfKri_Audits\COP1_ROUNDING_FULL_TEST_20261126_025534.stderr.log: [SetupHeap] base=0xffffffff alignedBase=0x0 size=0x0 runtimeBase=0x100000 runtimeEnd=0x100000
+SetupHeap evidence lines found: 14
+
+==============================================================================
+9. KNOWN HISTORICAL BOOT DIAGNOSTIC COMPARISON
+==============================================================================
+Known prior diagnostic:
+[SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+
+Historical SetupHeap aligned base = 0x1E5D150
+Historical requested heap size    = 0x192EB4
+Historical computed limit        = 0x1FF0004
+Historical heap capacity         = 0x192EB4 (1,650,356 bytes)
+Historical capacity test: PASS
+Historical remaining after request = 0x112EC4 (1,126,084 bytes)
+
+IMPORTANT: runtimeEnd==runtimeBase in the diagnostic does not represent the configured heap limit.
+resetGuestHeapLocked initializes m_guestHeapEnd to the base and advances it only after successful allocations.
+
+==============================================================================
+10. V112 DECISION GATE
+==============================================================================
+[PASS] Reconstructed post-ELF capacity is sufficient.
+[OPEN] Actual m_guestHeapBlocks state immediately before event 13874/13875 is not observable from the existing V92 trace.
+[OPEN] Existing trace does not prove whether malloc returned 0.
+[OPEN] Existing trace does not prove whether another SetupHeap/configureGuestHeap call occurred before memInitTempBuffer.
+[OPEN] Existing trace does not prove heap fragmentation/consumption before the request.
+
+NEXT REQUIRED EVIDENCE: instrument the allocator path or recover equivalent runtime state from an existing trace/log.
+Specifically required at the 0x381970 malloc call:
+  1. $a0 allocation size
+  2. guestHeapBase
+  3. guestHeapLimit
+  4. guestHeapEnd
+  5. number of heap blocks
+  6. each free block address/size
+  7. guestMalloc return value
+
+No source modification, build, or runner launch was performed by this audit.
+
+==============================================================================
+EXECUTION
+==============================================================================
+Estimated execution time: 3–10 seconds
+Actual elapsed time: 3.858 seconds
