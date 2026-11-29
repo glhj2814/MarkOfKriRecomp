@@ -1,0 +1,1452 @@
+MARK OF KRI — V89.10R12 SYSCALL / RETURN-ADDRESS AUDIT
+Generated: 2026-11-29 03:33:29
+Mode: READ-ONLY
+Guest PC: 0x38AA88
+Return address: 0x38B5B8
+Syscall argument: $v1 = 4
+Runner PID 27992 termination: NOT PERFORMED
+Project modifications: NONE
+
+PASS: Runner PID 27992 active; CPU seconds: 95.6875
+
+=== SYSCALL HANDLER IMPLEMENTATION ===
+--- FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp ---
+Line 4: #include "ps2_syscalls.h"
+  #include "game_overrides.h"
+  #include "ps2_runtime_macros.h"
+  #include "runtime/gs/gs_frontend.h"
+  #include "runtime/gs/gs_cpu_backend.h"
+  #include "runtime/ee_scheduler.h"
+  #include "ThreadNaming.h"
+  #include "Kernel/Stubs/Audio.h"
+  #include "Kernel/Stubs/GS.h"
+  #include "Kernel/Stubs/MPEG.h"
+  #include "ps2_host_backend.h"
+  #include "ps2_iop_host.h"
+  #include "ps2_audio_stream.h"
+Line 1544: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
+  {
+      handleSyscall(rdram, ctx, 0);
+  }
+  
+  void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  {
+      if (ctx->in_delay_slot)
+      {
+          throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+                                   "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+      }
+  
+Line 1546: handleSyscall(rdram, ctx, 0);
+  }
+  
+  void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  {
+      if (ctx->in_delay_slot)
+      {
+          throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+                                   "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+      }
+  
+      const uint32_t syscallId = (encodedSyscallId != 0u)
+                                     ? encodedSyscallId
+Line 1549: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  {
+      if (ctx->in_delay_slot)
+      {
+          throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+                                   "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+      }
+  
+      const uint32_t syscallId = (encodedSyscallId != 0u)
+                                     ? encodedSyscallId
+                                     : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+  
+      if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+Line 1553: throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+                                   "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+      }
+  
+      const uint32_t syscallId = (encodedSyscallId != 0u)
+                                     ? encodedSyscallId
+                                     : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+  
+      if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+      {
+          return;
+      }
+  
+Line 1557: const uint32_t syscallId = (encodedSyscallId != 0u)
+                                     ? encodedSyscallId
+                                     : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+  
+      if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+      {
+          return;
+      }
+  
+      // God help you
+      ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+  }
+  
+Line 1558: ? encodedSyscallId
+                                     : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+  
+      if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+      {
+          return;
+      }
+  
+      // God help you
+      ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+  }
+  
+  void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+Line 1559: : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+  
+      if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+      {
+          return;
+      }
+  
+      // God help you
+      ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+  }
+  
+  void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+  {
+Line 1561: if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+      {
+          return;
+      }
+  
+      // God help you
+      ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+  }
+  
+  void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+  {
+      raiseCop0Exception(ctx, EXCEPTION_BREAKPOINT);
+  }
+Line 1567: ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+  }
+  
+  void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+  {
+      raiseCop0Exception(ctx, EXCEPTION_BREAKPOINT);
+  }
+  
+  void PS2Runtime::drainCompletedDmacHandlers(uint8_t *rdram)
+  {
+      for (uint32_t cause : m_memory.consumeCompletedDmacCauses())
+      {
+          ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
+Line 1579: ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
+      }
+  }
+  
+  void PS2Runtime::handleTrap(uint8_t *rdram, R5900Context *ctx)
+  {
+      raiseCop0Exception(ctx, EXCEPTION_TRAP);
+  }
+  
+  void PS2Runtime::handleTLBR(uint8_t *rdram, R5900Context *ctx)
+  {
+      uint32_t vpn = 0;
+      uint32_t pfn = 0;
+Line 2335: void PS2Runtime::addEeExitHandler(int threadId, uint32_t function, uint32_t argument)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers[threadId].push_back({function, argument});
+  }
+  
+  std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+          return {};
+Line 2338: m_eeExitHandlers[threadId].push_back({function, argument});
+  }
+  
+  std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+      m_eeExitHandlers.erase(it);
+Line 2341: std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+      m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+  
+Line 2344: auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+      m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+  
+  void PS2Runtime::removeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+Line 2345: if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+      m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+  
+  void PS2Runtime::removeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers.erase(threadId);
+Line 2350: m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+  
+  void PS2Runtime::removeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers.erase(threadId);
+  }
+  
+  bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+Line 2354: void PS2Runtime::removeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers.erase(threadId);
+  }
+  
+  bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      const auto it = m_eeSyscallOverrides.find(syscallNumber);
+      if (it == m_eeSyscallOverrides.end())
+      {
+          return false;
+Line 2357: m_eeExitHandlers.erase(threadId);
+  }
+  
+  bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      const auto it = m_eeSyscallOverrides.find(syscallNumber);
+      if (it == m_eeSyscallOverrides.end())
+      {
+          return false;
+      }
+      handler = it->second;
+      return true;
+Line 2360: bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      const auto it = m_eeSyscallOverrides.find(syscallNumber);
+      if (it == m_eeSyscallOverrides.end())
+      {
+          return false;
+      }
+      handler = it->second;
+      return true;
+  }
+  
+  void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+Line 2363: const auto it = m_eeSyscallOverrides.find(syscallNumber);
+      if (it == m_eeSyscallOverrides.end())
+      {
+          return false;
+      }
+      handler = it->second;
+      return true;
+  }
+  
+  void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+  {
+      constexpr uint32_t kTableBase = 0x80011F80u & 0x1FFFFFFFu;
+      constexpr uint32_t kMirrorLimit = 0x00080000u;
+Line 2364: if (it == m_eeSyscallOverrides.end())
+      {
+          return false;
+      }
+      handler = it->second;
+      return true;
+  }
+  
+  void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+  {
+      constexpr uint32_t kTableBase = 0x80011F80u & 0x1FFFFFFFu;
+      constexpr uint32_t kMirrorLimit = 0x00080000u;
+      const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+Line 2372: void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+  {
+      constexpr uint32_t kTableBase = 0x80011F80u & 0x1FFFFFFFu;
+      constexpr uint32_t kMirrorLimit = 0x00080000u;
+      const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+      const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+  
+      std::lock_guard lock(m_eeKernelStateMutex);
+      if (handler == 0u)
+      {
+          m_eeSyscallOverrides.erase(syscallNumber);
+      }
+      else
+Line 2376: const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+      const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+  
+      std::lock_guard lock(m_eeKernelStateMutex);
+      if (handler == 0u)
+      {
+          m_eeSyscallOverrides.erase(syscallNumber);
+      }
+      else
+      {
+          m_eeSyscallOverrides[syscallNumber] = handler;
+      }
+      if (!rdram || address < 0 || address + 4 > kMirrorLimit)
+Line 2382: m_eeSyscallOverrides.erase(syscallNumber);
+      }
+      else
+      {
+          m_eeSyscallOverrides[syscallNumber] = handler;
+      }
+      if (!rdram || address < 0 || address + 4 > kMirrorLimit)
+      {
+          return;
+      }
+      const uint32_t guestAddress = static_cast<uint32_t>(address);
+      std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+      if (handler == 0u)
+Line 2386: m_eeSyscallOverrides[syscallNumber] = handler;
+      }
+      if (!rdram || address < 0 || address + 4 > kMirrorLimit)
+      {
+          return;
+      }
+      const uint32_t guestAddress = static_cast<uint32_t>(address);
+      std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+      if (handler == 0u)
+      {
+          m_eeSyscallMirrorAddresses.erase(guestAddress);
+      }
+      else
+Line 2396: m_eeSyscallMirrorAddresses.erase(guestAddress);
+      }
+      else
+      {
+          m_eeSyscallMirrorAddresses.insert(guestAddress);
+      }
+  }
+  
+  void PS2Runtime::initializeEeKernelState(uint8_t *rdram)
+  {
+      if (!rdram)
+      {
+          return;
+Line 2400: m_eeSyscallMirrorAddresses.insert(guestAddress);
+      }
+  }
+  
+  void PS2Runtime::initializeEeKernelState(uint8_t *rdram)
+  {
+      if (!rdram)
+      {
+          return;
+      }
+      constexpr uint32_t kTableGuestBase = 0x80011F80u;
+      constexpr uint32_t kTableBase = kTableGuestBase & 0x1FFFFFFFu;
+      constexpr uint32_t kMirrorLimit = 0x00080000u;
+Line 2416: for (const uint32_t address : m_eeSyscallMirrorAddresses)
+      {
+          const uint32_t zero = 0u;
+          std::memcpy(rdram + address, &zero, sizeof(zero));
+      }
+      m_eeSyscallMirrorAddresses.clear();
+      const uint32_t high = kTableGuestBase >> 16;
+      const uint32_t low = kTableGuestBase & 0xFFFFu;
+      std::memcpy(rdram + kProbeBase, &high, sizeof(high));
+      std::memcpy(rdram + kProbeBase + 8u, &low, sizeof(low));
+      m_eeSyscallMirrorAddresses.insert(kProbeBase);
+      m_eeSyscallMirrorAddresses.insert(kProbeBase + 8u);
+  
+Line 2421: m_eeSyscallMirrorAddresses.clear();
+      const uint32_t high = kTableGuestBase >> 16;
+      const uint32_t low = kTableGuestBase & 0xFFFFu;
+      std::memcpy(rdram + kProbeBase, &high, sizeof(high));
+      std::memcpy(rdram + kProbeBase + 8u, &low, sizeof(low));
+      m_eeSyscallMirrorAddresses.insert(kProbeBase);
+      m_eeSyscallMirrorAddresses.insert(kProbeBase + 8u);
+  
+      for (const auto &[syscallNumber, handler] : m_eeSyscallOverrides)
+      {
+          const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+          const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+          if (address < 0 || address + 4 > kMirrorLimit)
+--- FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h ---
+Line 53: EXCEPTION_SYSCALL = 0x08,             // SYSCALL instruction
+      EXCEPTION_BREAKPOINT = 0x09,          // BREAK instruction
+      EXCEPTION_RESERVED_INSTRUCTION = 0x0A,
+      EXCEPTION_INTEGER_OVERFLOW = 0x0C, // From MIPS spec
+      EXCEPTION_TRAP = 0x0D,             // Trap instruction condition met
+  };
+  
+  // PS2 CPU context (R5900)
+  struct alignas(16) R5900Context
+  {
+      // General Purpose Registers (128-bit)
+      __m128i r[32]; // Main registers
+  
+Line 369: void handleSyscall(uint8_t *rdram, R5900Context *ctx);
+      void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId);
+      void handleBreak(uint8_t *rdram, R5900Context *ctx);
+  
+      void handleTrap(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBR(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBWI(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBWR(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBP(uint8_t *rdram, R5900Context *ctx);
+      void clearLLBit(R5900Context *ctx);
+      void configureGuestHeap(uint32_t guestBase, uint32_t guestLimit = PS2_RAM_SIZE);
+      uint32_t guestMalloc(uint32_t size, uint32_t alignment = 16u);
+      uint32_t guestCalloc(uint32_t count, uint32_t size, uint32_t alignment = 16u);
+Line 370: void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId);
+      void handleBreak(uint8_t *rdram, R5900Context *ctx);
+  
+      void handleTrap(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBR(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBWI(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBWR(uint8_t *rdram, R5900Context *ctx);
+      void handleTLBP(uint8_t *rdram, R5900Context *ctx);
+      void clearLLBit(R5900Context *ctx);
+      void configureGuestHeap(uint32_t guestBase, uint32_t guestLimit = PS2_RAM_SIZE);
+      uint32_t guestMalloc(uint32_t size, uint32_t alignment = 16u);
+      uint32_t guestCalloc(uint32_t count, uint32_t size, uint32_t alignment = 16u);
+      uint32_t guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment = 16u);
+Line 402: struct EeExitHandlerRegistration
+      {
+          uint32_t function = 0;
+          uint32_t argument = 0;
+      };
+      void addEeExitHandler(int threadId, uint32_t function, uint32_t argument);
+      std::vector<EeExitHandlerRegistration> takeEeExitHandlers(int threadId);
+      void removeEeExitHandlers(int threadId);
+      bool findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const;
+      void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+      void initializeEeKernelState(uint8_t *rdram);
+  
+      uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+Line 407: void addEeExitHandler(int threadId, uint32_t function, uint32_t argument);
+      std::vector<EeExitHandlerRegistration> takeEeExitHandlers(int threadId);
+      void removeEeExitHandlers(int threadId);
+      bool findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const;
+      void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+      void initializeEeKernelState(uint8_t *rdram);
+  
+      uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint64_t Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      __m128i Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+  
+Line 408: std::vector<EeExitHandlerRegistration> takeEeExitHandlers(int threadId);
+      void removeEeExitHandlers(int threadId);
+      bool findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const;
+      void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+      void initializeEeKernelState(uint8_t *rdram);
+  
+      uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint64_t Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      __m128i Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+  
+      void Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value);
+Line 409: void removeEeExitHandlers(int threadId);
+      bool findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const;
+      void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+      void initializeEeKernelState(uint8_t *rdram);
+  
+      uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint64_t Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      __m128i Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+  
+      void Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value);
+      void Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value);
+Line 410: bool findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const;
+      void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+      void initializeEeKernelState(uint8_t *rdram);
+  
+      uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint64_t Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      __m128i Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+  
+      void Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value);
+      void Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value);
+      void Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value);
+Line 411: void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
+      void initializeEeKernelState(uint8_t *rdram);
+  
+      uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      uint64_t Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+      __m128i Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+  
+      void Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value);
+      void Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value);
+      void Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value);
+      void Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value);
+Line 508: std::unordered_map<int, std::vector<EeExitHandlerRegistration>> m_eeExitHandlers;
+      std::unordered_map<uint32_t, uint32_t> m_eeSyscallOverrides;
+      std::unordered_set<uint32_t> m_eeSyscallMirrorAddresses;
+      mutable std::mutex m_guestHeapMutex;
+      mutable std::mutex m_asyncCallbackStackMutex;
+      std::vector<GuestHeapBlock> m_guestHeapBlocks;
+      uint32_t m_guestHeapBase = 0x00100000u;
+      uint32_t m_guestHeapEnd = 0x00100000u;
+      uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
+      uint32_t m_guestHeapSuggestedBase = 0x00100000u;
+      bool m_guestHeapConfigured = false;
+      uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
+      uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+Line 509: std::unordered_map<uint32_t, uint32_t> m_eeSyscallOverrides;
+      std::unordered_set<uint32_t> m_eeSyscallMirrorAddresses;
+      mutable std::mutex m_guestHeapMutex;
+      mutable std::mutex m_asyncCallbackStackMutex;
+      std::vector<GuestHeapBlock> m_guestHeapBlocks;
+      uint32_t m_guestHeapBase = 0x00100000u;
+      uint32_t m_guestHeapEnd = 0x00100000u;
+      uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
+      uint32_t m_guestHeapSuggestedBase = 0x00100000u;
+      bool m_guestHeapConfigured = false;
+      uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
+      uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  
+Line 510: std::unordered_set<uint32_t> m_eeSyscallMirrorAddresses;
+      mutable std::mutex m_guestHeapMutex;
+      mutable std::mutex m_asyncCallbackStackMutex;
+      std::vector<GuestHeapBlock> m_guestHeapBlocks;
+      uint32_t m_guestHeapBase = 0x00100000u;
+      uint32_t m_guestHeapEnd = 0x00100000u;
+      uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
+      uint32_t m_guestHeapSuggestedBase = 0x00100000u;
+      bool m_guestHeapConfigured = false;
+      uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
+      uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  
+      std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+--- FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_syscalls.h ---
+Line 1: #ifndef PS2_SYSCALLS_H
+  #define PS2_SYSCALLS_H
+  
+  #include "ps2_runtime.h"
+  #include "ps2_call_list.h"
+  #include <mutex>
+  #include <atomic>
+  #include <cstdint>
+  #include <cstring>
+  #include <string>
+  
+  std::string translatePs2Path(const char *ps2Path);
+  
+Line 2: #define PS2_SYSCALLS_H
+  
+  #include "ps2_runtime.h"
+  #include "ps2_call_list.h"
+  #include <mutex>
+  #include <atomic>
+  #include <cstdint>
+  #include <cstring>
+  #include <string>
+  
+  std::string translatePs2Path(const char *ps2Path);
+  
+  namespace ps2_syscalls
+Line 14: namespace ps2_syscalls
+  {
+  #define PS2_DECLARE_SYSCALL(name) void name(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      PS2_SYSCALL_LIST(PS2_DECLARE_SYSCALL)
+  #undef PS2_DECLARE_SYSCALL
+  
+      void iDeleteSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+  
+      bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+Line 16: #define PS2_DECLARE_SYSCALL(name) void name(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      PS2_SYSCALL_LIST(PS2_DECLARE_SYSCALL)
+  #undef PS2_DECLARE_SYSCALL
+  
+      void iDeleteSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+  
+      bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void dispatchDmacHandlersForCause(uint8_t *rdram, PS2Runtime *runtime, uint32_t cause);
+      void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime);
+Line 17: PS2_SYSCALL_LIST(PS2_DECLARE_SYSCALL)
+  #undef PS2_DECLARE_SYSCALL
+  
+      void iDeleteSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+  
+      bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void dispatchDmacHandlersForCause(uint8_t *rdram, PS2Runtime *runtime, uint32_t cause);
+      void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime);
+      void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t encodedSyscallId);
+Line 18: #undef PS2_DECLARE_SYSCALL
+  
+      void iDeleteSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableIntcHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void EnableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void DisableDmacHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+  
+      bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void dispatchDmacHandlersForCause(uint8_t *rdram, PS2Runtime *runtime, uint32_t cause);
+      void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime);
+      void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t encodedSyscallId);
+      uint64_t GetCurrentVSyncTick(PS2Runtime *runtime);
+Line 26: bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void dispatchDmacHandlersForCause(uint8_t *rdram, PS2Runtime *runtime, uint32_t cause);
+      void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime);
+      void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t encodedSyscallId);
+      uint64_t GetCurrentVSyncTick(PS2Runtime *runtime);
+      void WaitVSyncTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int fixedResult = -1);
+  }
+  
+  #endif // PS2_SYSCALLS_H
+  
+Line 29: void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t encodedSyscallId);
+      uint64_t GetCurrentVSyncTick(PS2Runtime *runtime);
+      void WaitVSyncTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int fixedResult = -1);
+  }
+  
+  #endif // PS2_SYSCALLS_H
+  
+Line 34: #endif // PS2_SYSCALLS_H
+  
+
+=== RUNTIME SYSCALL DISPATCH SEARCH ===
+Runtime C++ files available: 53
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp ---
+Line 83: if (std::atexit(stopLogcatRedirect) != 0)
+          {
+              close(STDOUT_FILENO);
+              close(STDERR_FILENO);
+              close(g_logcatPipeFds[1]);
+              g_logcatPipeFds[1] = -1;
+              if (g_logcatThread.joinable())
+              {
+                  g_logcatThread.join();
+Line 244: std::_Exit(0);
+      }
+      catch (const std::exception &e)
+      {
+          std::cerr << "[main] fatal exception: " << e.what() << std::endl;
+      }
+      catch (...)
+      {
+          std::cerr << "[main] fatal exception: unknown" << std::endl;
+Line 257: std::_Exit(1);
+  }
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_audio_vag.cpp ---
+Line 97: case 4:
+                      filteredSample = shiftedSample + (122 * old - 60 * older + 32) / 64;
+                      break;
+                  default:
+                      filteredSample = shiftedSample;
+                      break;
+                  }
+  
+                  const int16_t clamped = clamp16(filteredSample);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_memory.cpp ---
+Line 1492: case 4:
+                              dataAddr = addr;
+                              tagAddr = tagAddr + 16;
+                              break;
+                          case 5:
+                              dataAddr = tagAddr + 16;
+                              {
+                                  const uint32_t retAddr = dataAddr + static_cast<uint32_t>(tagQwc) * 16u;
+                                  if (asp == 0u)
+Line 1766: case 4: // refs
+              madr = addr;
+              tadr += 16u;
+              break;
+          case 5: // call
+              madr = tadr + 16u;
+              if (asp < 2u)
+                  asr[asp++] = madr + tagQwc * 16u;
+              tadr = addr;
+Line 1920: case 4: // refs
+                  madr = addr;
+                  tadr += 16u;
+                  break;
+              case 5: // call
+                  madr = tadr + 16u;
+                  if (asp < 2u)
+                      m_ioRegisters[kToIpu + 0x40u + asp++ * 0x10u] = madr + tagQwc * 16u;
+                  tadr = addr;
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp ---
+Line 1544: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
+  {
+      handleSyscall(rdram, ctx, 0);
+  }
+  
+  void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  {
+      if (ctx->in_delay_slot)
+      {
+Line 1546: handleSyscall(rdram, ctx, 0);
+  }
+  
+  void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  {
+      if (ctx->in_delay_slot)
+      {
+          throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+                                   "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+Line 1549: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  {
+      if (ctx->in_delay_slot)
+      {
+          throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+                                   "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+      }
+  
+      const uint32_t syscallId = (encodedSyscallId != 0u)
+Line 2335: void PS2Runtime::addEeExitHandler(int threadId, uint32_t function, uint32_t argument)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers[threadId].push_back({function, argument});
+  }
+  
+  std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+Line 2338: m_eeExitHandlers[threadId].push_back({function, argument});
+  }
+  
+  std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+Line 2341: std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+Line 2344: auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+      m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+Line 2345: if (it == m_eeExitHandlers.end())
+      {
+          return {};
+      }
+      auto handlers = std::move(it->second);
+      m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+  
+Line 2350: m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+  
+  void PS2Runtime::removeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers.erase(threadId);
+  }
+Line 2354: void PS2Runtime::removeEeExitHandlers(int threadId)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      m_eeExitHandlers.erase(threadId);
+  }
+  
+  bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+Line 2357: m_eeExitHandlers.erase(threadId);
+  }
+  
+  bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+      const auto it = m_eeSyscallOverrides.find(syscallNumber);
+      if (it == m_eeSyscallOverrides.end())
+      {
+Line 2376: const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+      const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+  
+      std::lock_guard lock(m_eeKernelStateMutex);
+      if (handler == 0u)
+      {
+          m_eeSyscallOverrides.erase(syscallNumber);
+      }
+      else
+Line 2431: const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+          const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+          if (address < 0 || address + 4 > kMirrorLimit)
+          {
+              continue;
+          }
+          const uint32_t guestAddress = static_cast<uint32_t>(address);
+          std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+          m_eeSyscallMirrorAddresses.insert(guestAddress);
+Line 2590: RUNTIME_LOG("[run] exiting loop");
+  }
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\gs_cpu_backend.cpp ---
+Line 372: case 4:
+              return alpha == aref;
+          case 5:
+              return alpha >= aref;
+          case 6:
+              return alpha > aref;
+          case 7:
+              return alpha != aref;
+          default:
+Line 4011: case 4:
+          {
+              if ((pixel & 1u) != 0u)
+                  break;
+              uint32_t next = 0u;
+              if (pixel + 1u < total)
+              {
+                  const uint32_t nextPixel = pixel + 1u;
+                  const uint32_t nextX = nextPixel % rrw;
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp ---
+Line 251: // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+              if (running->id > 0)
+                  std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+                        << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+                        << "; treating as thread exit" << std::endl;
+              makeDormant(*running);
+              m_currentThreadId = 0;
+              copyMainContextToRuntime();
+              publishIdleDebugContext();
+Line 255: << "; treating as thread exit" << std::endl;
+              makeDormant(*running);
+              m_currentThreadId = 0;
+              copyMainContextToRuntime();
+              publishIdleDebugContext();
+              publishSnapshot();
+              continue;
+          }
+  
+Line 539: [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
+  {
+      assertExecutor();
+      GuestThread *exiting = currentThread();
+      assert(exiting != nullptr);
+      const int id = exiting->id;
+      const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+      makeDormant(*exiting);
+      m_currentThreadId = 0;
+Line 542: GuestThread *exiting = currentThread();
+      assert(exiting != nullptr);
+      const int id = exiting->id;
+      const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+      makeDormant(*exiting);
+      m_currentThreadId = 0;
+      if (deleteThreadRecord && id != kMainThreadId)
+      {
+          m_threads.erase(id);
+Line 543: assert(exiting != nullptr);
+      const int id = exiting->id;
+      const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+      makeDormant(*exiting);
+      m_currentThreadId = 0;
+      if (deleteThreadRecord && id != kMainThreadId)
+      {
+          m_threads.erase(id);
+      }
+Line 544: const int id = exiting->id;
+      const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+      makeDormant(*exiting);
+      m_currentThreadId = 0;
+      if (deleteThreadRecord && id != kMainThreadId)
+      {
+          m_threads.erase(id);
+      }
+      if (ownedStack != 0u)
+Line 545: const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+      makeDormant(*exiting);
+      m_currentThreadId = 0;
+      if (deleteThreadRecord && id != kMainThreadId)
+      {
+          m_threads.erase(id);
+      }
+      if (ownedStack != 0u)
+      {
+Line 546: makeDormant(*exiting);
+      m_currentThreadId = 0;
+      if (deleteThreadRecord && id != kMainThreadId)
+      {
+          m_threads.erase(id);
+      }
+      if (ownedStack != 0u)
+      {
+          m_runtime.guestFree(ownedStack);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp ---
+Line 18: void sceFsSemExit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          TODO_NAMED("sceFsSemExit", rdram, ctx, runtime);
+      }
+  
+      void sceFsSemInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+                  // Retail filesystem semaphore ID is stored at 0x0040DBCC.
+          // Retail parameters: initial count=1, maximum count=1, attr=0, option=0.
+Line 20: TODO_NAMED("sceFsSemExit", rdram, ctx, runtime);
+      }
+  
+      void sceFsSemInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+                  // Retail filesystem semaphore ID is stored at 0x0040DBCC.
+          // Retail parameters: initial count=1, maximum count=1, attr=0, option=0.
+          if (rdram == nullptr || ctx == nullptr || runtime == nullptr)
+          {
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Pad.cpp ---
+Line 390: void scePadExitPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          (void)runtime;
+          std::lock_guard<std::mutex> lock(g_padStateMutex);
+          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
+                                                             static_cast<int>(getRegU32(ctx, 5)));
+          if (!portState || !portState->open)
+          {
+              setReturnS32(ctx, 0);
+Line 550: case 4: // PAD_MODETABLE
+              if (index == -1)
+              {
+                  setReturnS32(ctx, 1); // one available mode
+              }
+              else if (index == 0)
+              {
+                  setReturnS32(ctx, currentId);
+              }
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.cpp ---
+Line 341: void sceSifExitCmd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          std::lock_guard<std::mutex> lock(g_sifCmdStateMutex);
+          seedDefaultSifRegsLocked();
+          setReturnS32(ctx, 0);
+      }
+  
+      void sceSifExitRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+Line 348: void sceSifExitRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          setReturnS32(ctx, 0);
+      }
+  
+      void sceSifFreeIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          (void)rdram;
+          const uint32_t addr = getRegU32(ctx, 4);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\System.cpp ---
+Line 27: void exit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          if (runtime)
+          {
+              runtime->requestStop();
+          }
+          setReturnS32(ctx, 0);
+      }
+  
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Deci2.cpp ---
+Line 156: case 4:  // sceDeci2Poll(socket)
+          case -7: // sceDeci2ExReqSend(socket, dest)
+          {
+              setReturnS32(ctx, KE_OK);
+              return;
+          }
+          case -5: // sceDeci2ExRecv(socket, buf, len)
+          {
+              // No host debugger channel is attached, so report "no bytes available".
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Dispatcher.cpp ---
+Line 23: ExitThread(rdram, ctx, runtime);
+              return true;
+          case 0x10:
+              AddIntcHandler(rdram, ctx, runtime);
+              return true;
+          case 0x11:
+              RemoveIntcHandler(rdram, ctx, runtime);
+              return true;
+          case 0x12:
+Line 87: ExitThread(rdram, ctx, runtime);
+              return true;
+          case 0x24:
+              ExitDeleteThread(rdram, ctx, runtime);
+              return true;
+          case 0x25:
+          case static_cast<uint32_t>(-0x26):
+              TerminateThread(rdram, ctx, runtime);
+              return true;
+Line 90: ExitDeleteThread(rdram, ctx, runtime);
+              return true;
+          case 0x25:
+          case static_cast<uint32_t>(-0x26):
+              TerminateThread(rdram, ctx, runtime);
+              return true;
+          case 0x29:
+              ChangeThreadPriority(rdram, ctx, runtime);
+              return true;
+Line 295: // SIF register syscalls. sceSifInitCmd (0x11A480) issues syscall 0x7A and the
+          // runtime answered "Unimplemented PS2 syscall" 11 271 times, with zero CD reads
+          // and a black screen (run168). Identified from the disassembly, not guessed:
+          //   0x118B60: `li v1,0x79; syscall` called with (0x80000000, value) then
+          //             (0x80000001, address) -> TWO arguments -> sceSifSetReg(reg,val)
+          //   0x118B70: `li v1,0x7A; syscall` called with (0x80000000), (4), (2)
+          //             -> ONE argument -> sceSifGetReg(reg)
+          // The neighbours confirm the family: 0x76 DmaStat, 0x77 SetDma, 0x78 SetDChain.
+          // Both handlers ALREADY exist in Stubs/SIF.cpp and read a0/a1, exactly the
+Line 300: //   0x118B70: `li v1,0x7A; syscall` called with (0x80000000), (4), (2)
+          //             -> ONE argument -> sceSifGetReg(reg)
+          // The neighbours confirm the family: 0x76 DmaStat, 0x77 SetDma, 0x78 SetDChain.
+          // Both handlers ALREADY exist in Stubs/SIF.cpp and read a0/a1, exactly the
+          // syscall convention - only the dispatch branch was missing.
+          // Bit 31 of `reg` is the PS2 convention (0x80000000 | SIF register number).
+          case 0x79:
+          case static_cast<uint32_t>(-0x79):
+              ps2_stubs::sceSifSetReg(rdram, ctx, runtime);
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp ---
+Line 363: // 0x04: Exit
+          // 0x06: LoadExecPS2
+          // 0x07: ExecPS2
+          if (syscallId == 0x04u)
+          {
+              std::cerr << "  -> Syscall is Exit(), calling ExitThread stub." << std::endl;
+              ExitThread(rdram, ctx, runtime);
+              return;
+          }
+Line 366: if (syscallId == 0x04u)
+          {
+              std::cerr << "  -> Syscall is Exit(), calling ExitThread stub." << std::endl;
+              ExitThread(rdram, ctx, runtime);
+              return;
+          }
+  
+          static std::mutex s_unknownMutex;
+          static std::unordered_map<uint32_t, uint64_t> s_unknownCounts;
+Line 368: std::cerr << "  -> Syscall is Exit(), calling ExitThread stub." << std::endl;
+              ExitThread(rdram, ctx, runtime);
+              return;
+          }
+  
+          static std::mutex s_unknownMutex;
+          static std::unordered_map<uint32_t, uint64_t> s_unknownCounts;
+          {
+              std::lock_guard<std::mutex> lock(s_unknownMutex);
+Line 369: ExitThread(rdram, ctx, runtime);
+              return;
+          }
+  
+          static std::mutex s_unknownMutex;
+          static std::unordered_map<uint32_t, uint64_t> s_unknownCounts;
+          {
+              std::lock_guard<std::mutex> lock(s_unknownMutex);
+              const uint64_t count = ++s_unknownCounts[syscallId];
+Line 429: static_cast<int64_t>(static_cast<int32_t>(syscallIndex)) * static_cast<int64_t>(sizeof(uint32_t));
+          const int64_t guestAddr64 = static_cast<int64_t>(kGuestSyscallTablePhysBase) + offsetBytes;
+          if (guestAddr64 < 0 || (guestAddr64 + static_cast<int64_t>(sizeof(uint32_t))) > static_cast<int64_t>(kGuestSyscallMirrorLimit))
+          {
+              return false;
+          }
+  
+          guestAddr = static_cast<uint32_t>(guestAddr64);
+          return true;
+Line 464: const uint32_t syscallIndex = getRegU32(ctx, 4);
+          const uint32_t handler = getRegU32(ctx, 5);
+          runtime->setEeSyscallOverride(rdram, syscallIndex, handler);
+  
+          setReturnS32(ctx, 0);
+      }
+  
+      // 0x3C SetupThread
+      // args: $a0 = gp, $a1 = stack, $a2 = stack_size, $a3 = args, $t0 = root_func
+Line 978: const uint32_t syscallNum = getRegU32(ctx, 4);
+  
+          const uint32_t entryAddr = kGuestSyscallTableGuestBase + (syscallNum * 4u);
+          uint32_t handler = 0;
+          if (const uint8_t *ptr = getConstMemPtr(rdram, entryAddr))
+          {
+              std::memcpy(&handler, ptr, sizeof(handler));
+          }
+          setReturnU32(ctx, handler);
+Line 980: const uint32_t entryAddr = kGuestSyscallTableGuestBase + (syscallNum * 4u);
+          uint32_t handler = 0;
+          if (const uint8_t *ptr = getConstMemPtr(rdram, entryAddr))
+          {
+              std::memcpy(&handler, ptr, sizeof(handler));
+          }
+          setReturnU32(ctx, handler);
+      }
+  
+Line 989: // 0x74 RegisterExitHandler (stub): return 0
+      void RegisterExitHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          uint32_t func = getRegU32(ctx, 4);
+          uint32_t arg = getRegU32(ctx, 5);
+          if (func == 0)
+          {
+              setReturnS32(ctx, -1);
+              return;
+Line 990: void RegisterExitHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          uint32_t func = getRegU32(ctx, 4);
+          uint32_t arg = getRegU32(ctx, 5);
+          if (func == 0)
+          {
+              setReturnS32(ctx, -1);
+              return;
+          }
+Line 1003: runtime->addEeExitHandler(tid, func, arg);
+  
+          setReturnS32(ctx, 0);
+      }
+  }
+--- D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp ---
+Line 70: [[noreturn]] void exitThreadWithHandlers(int tid,
+                                                   R5900Context *ctx,
+                                                   PS2Runtime *runtime,
+                                                   bool deleteThread)
+          {
+              EeScheduler &ee = runtime->eeScheduler();
+              const auto handlers = runtime->takeEeExitHandlers(tid);
+              std::vector<GuestInvocation> invocations;
+              invocations.reserve(handlers.size());
+Line 76: const auto handlers = runtime->takeEeExitHandlers(tid);
+              std::vector<GuestInvocation> invocations;
+              invocations.reserve(handlers.size());
+              for (const PS2Runtime::EeExitHandlerRegistration &handler : handlers)
+              {
+                  if (handler.function == 0u || !runtime->hasFunction(handler.function))
+                  {
+                      continue;
+                  }
+Line 79: for (const PS2Runtime::EeExitHandlerRegistration &handler : handlers)
+              {
+                  if (handler.function == 0u || !runtime->hasFunction(handler.function))
+                  {
+                      continue;
+                  }
+                  GuestInvocation invocation{};
+                  invocation.kind = GuestInvocationKind::ExitHandler;
+                  invocation.context = *ctx;
+Line 86: invocation.kind = GuestInvocationKind::ExitHandler;
+                  invocation.context = *ctx;
+                  invocation.context.pc = handler.function;
+                  SET_GPR_U32(&invocation.context, 4, handler.argument);
+                  SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+                  SET_GPR_U32(&invocation.context, 31, 0u);
+                  invocations.push_back(std::move(invocation));
+              }
+              if (invocations.empty())
+Line 96: ee.exitCurrent(deleteThread);
+              }
+              invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+              {
+                  runtime->eeScheduler().exitCurrent(deleteThread);
+              };
+              ee.invokeCurrentSequence(std::move(invocations));
+          }
+  
+Line 100: runtime->eeScheduler().exitCurrent(deleteThread);
+              };
+              ee.invokeCurrentSequence(std::move(invocations));
+          }
+  
+          void changePriorityImpl(uint8_t *rdram,
+                                  R5900Context *ctx,
+                                  PS2Runtime *runtime,
+                                  bool interruptSafe)
+Line 245: runtime->removeEeExitHandlers(id);
+          }
+          if (ownedStack != 0u)
+          {
+              runtime->guestFree(ownedStack);
+          }
+          setReturnS32(ctx, result);
+      }
+  
+Line 290: void ExitThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          EeScheduler &ee = scheduler(rdram, ctx, runtime);
+          exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, false);
+      }
+  
+      void ExitDeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          EeScheduler &ee = scheduler(rdram, ctx, runtime);
+Line 293: exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, false);
+      }
+  
+      void ExitDeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          EeScheduler &ee = scheduler(rdram, ctx, runtime);
+          exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
+      }
+  
+Line 296: void ExitDeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          EeScheduler &ee = scheduler(rdram, ctx, runtime);
+          exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
+      }
+  
+      void TerminateThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          EeScheduler &ee = scheduler(rdram, ctx, runtime);
+Line 299: exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
+      }
+  
+      void TerminateThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          EeScheduler &ee = scheduler(rdram, ctx, runtime);
+          uint32_t ownedStack = 0;
+          const int result = ee.terminateThread(static_cast<int>(getRegU32(ctx, 4)), ownedStack, false);
+          if (ownedStack != 0u)
+
+=== GUEST RETURN ADDRESS 0x38B5B8 OWNERSHIP ===
+Generated source files available: 7226
+--- CALLER CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp ---
+Line 22: case 0x38b5b8u: goto label_38b5b8;
+  PRE: #ifdef PS2_FUNCTION_LOG_TRACKER
+  PRE:     PS_LOG_ENTRY("kill_0x38b5a0");
+  PRE: #endif
+  PRE: 
+  PRE:     switch (ctx->pc) {
+  POST:         default: break;
+  POST:     }
+  POST: 
+  POST:     ctx->pc = 0x38b5a0u;
+  POST: 
+  POST:     // 0x38b5a0: 0x27bdfff0  addiu       $sp, $sp, -0x10
+  POST:     ctx->pc = 0x38b5a0u;
+  POST:     SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 4294967280));
+  POST:     // 0x38b5a4: 0x24020001  addiu       $v0, $zero, 0x1
+  POST:     ctx->pc = 0x38b5a4u;
+Line 45: ctx->pc = 0x38B5B8u;
+  PRE:         ctx->branch_pc = 0x38B5A8u;
+  PRE:         // 0x38b5ac: 0xffbf0000  sd          $ra, 0x0($sp) (Delay Slot)
+  PRE:         WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 31));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         if (branch_taken_0x38b5a8) {
+  POST:             goto label_38b5b8;
+  POST:         }
+  POST:     }
+  POST:     ctx->pc = 0x38B5B0u;
+  POST:     // 0x38b5b0: 0xc0e4c84  jal         func_393210
+  POST:     ctx->pc = 0x38B5B0u;
+  POST:     SET_GPR_U32(ctx, 31, 0x38B5B8u);
+  POST:     ctx->pc = 0x38B5B4u;
+  POST:     ctx->in_delay_slot = true;
+  POST:     ctx->branch_pc = 0x38B5B0u;
+Line 46: goto label_38b5b8;
+  PRE:         // 0x38b5ac: 0xffbf0000  sd          $ra, 0x0($sp) (Delay Slot)
+  PRE:         WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 31));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         if (branch_taken_0x38b5a8) {
+  PRE:             ctx->pc = 0x38B5B8u;
+  POST:         }
+  POST:     }
+  POST:     ctx->pc = 0x38B5B0u;
+  POST:     // 0x38b5b0: 0xc0e4c84  jal         func_393210
+  POST:     ctx->pc = 0x38B5B0u;
+  POST:     SET_GPR_U32(ctx, 31, 0x38B5B8u);
+  POST:     ctx->pc = 0x38B5B4u;
+  POST:     ctx->in_delay_slot = true;
+  POST:     ctx->branch_pc = 0x38B5B0u;
+  POST:     // 0x38b5b4: 0xa0202d  daddu       $a0, $a1, $zero (Delay Slot)
+Line 52: SET_GPR_U32(ctx, 31, 0x38B5B8u);
+  PRE:         }
+  PRE:     }
+  PRE:     ctx->pc = 0x38B5B0u;
+  PRE:     // 0x38b5b0: 0xc0e4c84  jal         func_393210
+  PRE:     ctx->pc = 0x38B5B0u;
+  POST:     ctx->pc = 0x38B5B4u;
+  POST:     ctx->in_delay_slot = true;
+  POST:     ctx->branch_pc = 0x38B5B0u;
+  POST:     // 0x38b5b4: 0xa0202d  daddu       $a0, $a1, $zero (Delay Slot)
+  POST:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 5) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->in_delay_slot = false;
+  POST:     ctx->pc = 0x393210u;
+  POST:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  POST:         return;
+  POST:     }
+Line 53: ctx->pc = 0x38B5B4u;
+  PRE:     }
+  PRE:     ctx->pc = 0x38B5B0u;
+  PRE:     // 0x38b5b0: 0xc0e4c84  jal         func_393210
+  PRE:     ctx->pc = 0x38B5B0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x38B5B8u);
+  POST:     ctx->in_delay_slot = true;
+  POST:     ctx->branch_pc = 0x38B5B0u;
+  POST:     // 0x38b5b4: 0xa0202d  daddu       $a0, $a1, $zero (Delay Slot)
+  POST:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 5) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->in_delay_slot = false;
+  POST:     ctx->pc = 0x393210u;
+  POST:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x38B5B8u;
+Line 56: // 0x38b5b4: 0xa0202d  daddu       $a0, $a1, $zero (Delay Slot)
+  PRE:     ctx->pc = 0x38B5B0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x38B5B8u);
+  PRE:     ctx->pc = 0x38B5B4u;
+  PRE:     ctx->in_delay_slot = true;
+  PRE:     ctx->branch_pc = 0x38B5B0u;
+  POST:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 5) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->in_delay_slot = false;
+  POST:     ctx->pc = 0x393210u;
+  POST:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x38B5B8u;
+  POST: label_38b5b8:
+  POST:     // 0x38b5b8: 0xdfbf0000  ld          $ra, 0x0($sp)
+  POST:     ctx->pc = 0x38b5b8u;
+Line 60: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->branch_pc = 0x38B5B0u;
+  PRE:     // 0x38b5b4: 0xa0202d  daddu       $a0, $a1, $zero (Delay Slot)
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 5) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x393210u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x38B5B8u;
+  POST: label_38b5b8:
+  POST:     // 0x38b5b8: 0xdfbf0000  ld          $ra, 0x0($sp)
+  POST:     ctx->pc = 0x38b5b8u;
+  POST:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+  POST:     // 0x38b5bc: 0x102d  daddu       $v0, $zero, $zero
+  POST:     ctx->pc = 0x38b5bcu;
+  POST:     SET_GPR_U64(ctx, 2, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+Line 63: ctx->pc = 0x38B5B8u;
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x393210u;
+  PRE:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:         return;
+  PRE:     }
+  POST: label_38b5b8:
+  POST:     // 0x38b5b8: 0xdfbf0000  ld          $ra, 0x0($sp)
+  POST:     ctx->pc = 0x38b5b8u;
+  POST:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+  POST:     // 0x38b5bc: 0x102d  daddu       $v0, $zero, $zero
+  POST:     ctx->pc = 0x38b5bcu;
+  POST:     SET_GPR_U64(ctx, 2, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     // 0x38b5c0: 0x3e00008  jr          $ra
+  POST:     ctx->pc = 0x38B5C0u;
+  POST:     {
+Line 64: label_38b5b8:
+  PRE:     ctx->pc = 0x393210u;
+  PRE:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:         return;
+  PRE:     }
+  PRE:     ctx->pc = 0x38B5B8u;
+  POST:     // 0x38b5b8: 0xdfbf0000  ld          $ra, 0x0($sp)
+  POST:     ctx->pc = 0x38b5b8u;
+  POST:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+  POST:     // 0x38b5bc: 0x102d  daddu       $v0, $zero, $zero
+  POST:     ctx->pc = 0x38b5bcu;
+  POST:     SET_GPR_U64(ctx, 2, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     // 0x38b5c0: 0x3e00008  jr          $ra
+  POST:     ctx->pc = 0x38B5C0u;
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+Line 65: // 0x38b5b8: 0xdfbf0000  ld          $ra, 0x0($sp)
+  PRE:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:         return;
+  PRE:     }
+  PRE:     ctx->pc = 0x38B5B8u;
+  PRE: label_38b5b8:
+  POST:     ctx->pc = 0x38b5b8u;
+  POST:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+  POST:     // 0x38b5bc: 0x102d  daddu       $v0, $zero, $zero
+  POST:     ctx->pc = 0x38b5bcu;
+  POST:     SET_GPR_U64(ctx, 2, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     // 0x38b5c0: 0x3e00008  jr          $ra
+  POST:     ctx->pc = 0x38B5C0u;
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  POST:         ctx->pc = 0x38B5C4u;
+Line 66: ctx->pc = 0x38b5b8u;
+  PRE:         return;
+  PRE:     }
+  PRE:     ctx->pc = 0x38B5B8u;
+  PRE: label_38b5b8:
+  PRE:     // 0x38b5b8: 0xdfbf0000  ld          $ra, 0x0($sp)
+  POST:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+  POST:     // 0x38b5bc: 0x102d  daddu       $v0, $zero, $zero
+  POST:     ctx->pc = 0x38b5bcu;
+  POST:     SET_GPR_U64(ctx, 2, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     // 0x38b5c0: 0x3e00008  jr          $ra
+  POST:     ctx->pc = 0x38B5C0u;
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  POST:         ctx->pc = 0x38B5C4u;
+  POST:         ctx->in_delay_slot = true;
+
+=== LATEST GUEST TICK RECORDS ===
+Tick records in captured log: 351
+[run:tick] tick=41280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=41400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=41520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=41640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=41760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=41880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=42000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=42120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0
+
+PASS: Runner remains active. PID: 27992
+Final CPU seconds: 96.390625
+
+Return-address source hit count: 1
+Failures: 0
+Result: RETURN-ADDRESS SOURCE LOCATED
+
+Actual execution time: 00:00:05.2588334
+Estimated execution time: 5–30 seconds
