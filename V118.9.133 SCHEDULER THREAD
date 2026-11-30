@@ -1,0 +1,1024 @@
+MARK OF KRI — V118.9.133 SCHEDULER THREAD / DEPTH AUDIT
+Generated: 2026-11-29 21:26:32
+
+
+===== 1. EeScheduler::createThread IMPLEMENTATION =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+430: 
+431: bool EeScheduler::isExecutingGuest() const noexcept
+432: {
+433:     return m_guestExecuting.load(std::memory_order_acquire);
+434: }
+435: 
+436: void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_t gp)
+437: {
+438:     assertExecutor();
+439:     GuestThread *target = currentThread();
+440:     if (!target)
+441:     {
+442:         return;
+443:     }
+444: 
+445:     target->stack = stack;
+446:     target->stackSize = stackSize;
+447:     target->gp = gp;
+448:     publishSnapshot();
+449: }
+450: 
+451: int EeScheduler::createThread(const EeThreadCreateParams &params)
+452: {
+453:     assertExecutor();
+454:     if (params.priority < 1 || params.priority >= kPriorityCount)
+455:     {
+456:         return KE_ILLEGAL_PRIORITY;
+457:     }
+458: 
+459:     const int id = allocateThreadId();
+460:     if (id == 0)
+461:     {
+462:         return KE_ERROR;
+463:     }
+464: 
+465:     GuestThread thread{};
+466:     thread.id = id;
+467:     thread.entry = params.entry;
+468:     thread.stack = params.stack;
+469:     thread.stackSize = params.stackSize;
+470:     thread.gp = params.gp;
+471:     thread.attr = params.attr;
+472:     thread.option = params.option;
+473:     thread.initialPriority = params.priority;
+474:     thread.currentPriority = params.priority;
+475:     thread.status = EeThreadStatus::Dormant;
+476:     m_threads.emplace(id, std::move(thread));
+477:     publishSnapshot();
+478:     return id;
+479: }
+480: 
+481: int EeScheduler::deleteThread(int id, uint32_t &ownedStack)
+482: {
+483:     assertExecutor();
+484:     ownedStack = 0;
+485:     if (id <= kMainThreadId)
+486:     {
+487:         return KE_ILLEGAL_THID;
+488:     }
+489:     auto it = m_threads.find(id);
+490:     if (it == m_threads.end())
+491:     {
+492:         return KE_UNKNOWN_THID;
+493:     }
+494:     if (it->second.status != EeThreadStatus::Dormant)
+495:     {
+496:         return KE_NOT_DORMANT;
+497:     }
+498:     if (it->second.ownsStack)
+499:     {
+500:         ownedStack = it->second.stack;
+501:     }
+502:     m_threads.erase(it);
+503:     publishSnapshot();
+504:     return KE_OK;
+505: }
+506: 
+507: int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, bool interruptSafe)
+508: {
+509:     assertExecutor();
+510:     GuestThread *target = thread(id);
+511:     if (!target)
+512:     {
+513:         return KE_UNKNOWN_THID;
+514:     }
+515:     if (target->status != EeThreadStatus::Dormant)
+516:     {
+517:         return KE_NOT_DORMANT;
+518:     }
+519: 
+520:     target->context = R5900Context{};
+521:     target->context.pc = target->entry;
+522:     target->arg = arg;
+523:     target->suspendCount = 0;
+524:     target->wakeupCount = 0;
+525:     target->wait = {};
+526:     SET_GPR_U32(&target->context, 4, arg);
+527:     SET_GPR_U32(&target->context, 28, target->gp != 0u ? target->gp : getRegU32(&caller, 28));
+528:     const uint32_t stackTop = target->stack != 0u
+529:                                   ? (target->stack + target->stackSize) & ~0xFu
+530:                                   : getRegU32(&caller, 29);
+531:     SET_GPR_U32(&target->context, 29, stackTop);
+532:     SET_GPR_U32(&target->context, 31, 0u);
+533:     enqueueReady(*target);
+534:     requestPreemptionIfHigher(*target, interruptSafe);
+535:     publishSnapshot();
+536:     return KE_OK;
+537: }
+538: 
+539: [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
+540: {
+
+===== 2. THREAD STORAGE / OWNER STRUCTURE REFERENCES =====
+
+PATTERN: m_threads
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:91:     m_threads.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:149:     m_threads.emplace(main.id, std::move(main));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:476:     m_threads.emplace(id, std::move(thread));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:489:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:490:     if (it == m_threads.end())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:502:     m_threads.erase(it);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:550:         m_threads.erase(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1376:     for (const auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1403:     for (const auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1438:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1439:     return it == m_threads.end() ? nullptr : &it->second;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1444:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1445:     return it == m_threads.end() ? nullptr : &it->second;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1534:     next.threads.reserve(m_threads.size());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1535:     for (const auto &[id, item] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1602:         if (!m_threads.contains(candidate))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1612:     for (auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2179:         for (const auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:411:     std::unordered_map<int, GuestThread> m_threads;
+Matches: 20
+
+PATTERN: threads
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:91:     m_threads.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:143:     // returned by ReferThreadStatus. SetupThread records that metadata.
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:148:     main.status = EeThreadStatus::Ready;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:149:     m_threads.emplace(main.id, std::move(main));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:190:                 owner->status = EeThreadStatus::Running;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:475:     thread.status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:476:     m_threads.emplace(id, std::move(thread));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:489:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:490:     if (it == m_threads.end())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:494:     if (it->second.status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:502:     m_threads.erase(it);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:515:     if (target->status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:550:         m_threads.erase(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:573:     if (target->status == EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:600:     if (target->status == EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:608:     case EeThreadStatus::Running:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:609:         target->status = EeThreadStatus::Suspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:613:     case EeThreadStatus::Ready:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:615:         target->status = EeThreadStatus::Suspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:617:     case EeThreadStatus::Waiting:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:618:         target->status = EeThreadStatus::WaitingSuspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:620:     case EeThreadStatus::WaitingSuspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:621:     case EeThreadStatus::Suspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:623:     case EeThreadStatus::Dormant:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:655:     if (target->status == EeThreadStatus::WaitingSuspended)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:657:         target->status = EeThreadStatus::Waiting;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:659:     else if (target->status == EeThreadStatus::Suspended)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:694:     if (target->status == EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:698:     if ((target->status == EeThreadStatus::Waiting || target->status == EeThreadStatus::WaitingSuspended) &&
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:746:     if (target->status == EeThreadStatus::Ready)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:756:         if (target->status == EeThreadStatus::Running)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:819:     if (target->status != EeThreadStatus::Waiting && target->status != EeThreadStatus::WaitingSuspended)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1376:     for (const auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1378:         if ((candidate.status == EeThreadStatus::Waiting || candidate.status == EeThreadStatus::WaitingSuspended) &&
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1403:     for (const auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1405:         if ((candidate.status != EeThreadStatus::Waiting && candidate.status != EeThreadStatus::WaitingSuspended) ||
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1438:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1439:     return it == m_threads.end() ? nullptr : &it->second;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1444:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1445:     return it == m_threads.end() ? nullptr : &it->second;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1514:         assert(main->status == EeThreadStatus::Ready);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1534:     next.threads.reserve(m_threads.size());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1535:     for (const auto &[id, item] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1541:         EeThreadSnapshot snapshot{};
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1560:         next.threads.push_back(snapshot);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1562:     std::sort(next.threads.begin(), next.threads.end(), [](const auto &left, const auto &right)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1602:         if (!m_threads.contains(candidate))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1612:     for (auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1624:     dispatcher.status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1631:     item.status = EeThreadStatus::Ready;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1645:     if (item.status != EeThreadStatus::Ready)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1667:         assert(selected->status == EeThreadStatus::Ready);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1676:     assert(item.status == EeThreadStatus::Ready);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1677:     item.status = EeThreadStatus::Running;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1686:     item.status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1729:     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1743:         item.status = EeThreadStatus::Suspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2179:         for (const auto &[id, candidate] : m_threads)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2181:             if (id > 0 && candidate.status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:25: enum class EeThreadStatus : uint8_t
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:118:     EeThreadStatus status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:181: struct EeThreadSnapshot
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:194:     EeThreadStatus status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:226:     std::vector<EeThreadSnapshot> threads;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:411:     std::unordered_map<int, GuestThread> m_threads;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:16:         int rawThreadStatus(EeThreadStatus status)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:20:             case EeThreadStatus::Running:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:22:             case EeThreadStatus::Ready:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:24:             case EeThreadStatus::Waiting:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:26:             case EeThreadStatus::WaitingSuspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:28:             case EeThreadStatus::Suspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:30:             case EeThreadStatus::Dormant:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:265:         if (target->status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:343:     void ReferThreadStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:364:         status->status = rawThreadStatus(thread->status);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:379:     void iReferThreadStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:381:         ReferThreadStatus(rdram, ctx, runtime);
+Matches: 79
+
+PATTERN: EeThread
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:148:     main.status = EeThreadStatus::Ready;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:190:                 owner->status = EeThreadStatus::Running;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:451: int EeScheduler::createThread(const EeThreadCreateParams &params)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:475:     thread.status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:494:     if (it->second.status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:515:     if (target->status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:573:     if (target->status == EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:600:     if (target->status == EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:608:     case EeThreadStatus::Running:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:609:         target->status = EeThreadStatus::Suspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:613:     case EeThreadStatus::Ready:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:615:         target->status = EeThreadStatus::Suspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:617:     case EeThreadStatus::Waiting:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:618:         target->status = EeThreadStatus::WaitingSuspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:620:     case EeThreadStatus::WaitingSuspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:621:     case EeThreadStatus::Suspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:623:     case EeThreadStatus::Dormant:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:655:     if (target->status == EeThreadStatus::WaitingSuspended)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:657:         target->status = EeThreadStatus::Waiting;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:659:     else if (target->status == EeThreadStatus::Suspended)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:694:     if (target->status == EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:698:     if ((target->status == EeThreadStatus::Waiting || target->status == EeThreadStatus::WaitingSuspended) &&
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:746:     if (target->status == EeThreadStatus::Ready)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:756:         if (target->status == EeThreadStatus::Running)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:819:     if (target->status != EeThreadStatus::Waiting && target->status != EeThreadStatus::WaitingSuspended)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1378:         if ((candidate.status == EeThreadStatus::Waiting || candidate.status == EeThreadStatus::WaitingSuspended) &&
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1405:         if ((candidate.status != EeThreadStatus::Waiting && candidate.status != EeThreadStatus::WaitingSuspended) ||
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1514:         assert(main->status == EeThreadStatus::Ready);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1541:         EeThreadSnapshot snapshot{};
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1624:     dispatcher.status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1631:     item.status = EeThreadStatus::Ready;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1645:     if (item.status != EeThreadStatus::Ready)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1667:         assert(selected->status == EeThreadStatus::Ready);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1676:     assert(item.status == EeThreadStatus::Ready);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1677:     item.status = EeThreadStatus::Running;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1686:     item.status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1729:     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1743:         item.status = EeThreadStatus::Suspended;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2181:             if (id > 0 && candidate.status != EeThreadStatus::Dormant)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:25: enum class EeThreadStatus : uint8_t
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:118:     EeThreadStatus status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:181: struct EeThreadSnapshot
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:194:     EeThreadStatus status = EeThreadStatus::Dormant;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:226:     std::vector<EeThreadSnapshot> threads;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:248: struct EeThreadCreateParams
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:293:     int createThread(const EeThreadCreateParams &params);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:16:         int rawThreadStatus(EeThreadStatus status)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:20:             case EeThreadStatus::Running:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:22:             case EeThreadStatus::Ready:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:24:             case EeThreadStatus::Waiting:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:26:             case EeThreadStatus::WaitingSuspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:28:             case EeThreadStatus::Suspended:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:30:             case EeThreadStatus::Dormant:
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:225:         const EeThreadCreateParams decoded{
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:265:         if (target->status != EeThreadStatus::Dormant)
+Matches: 56
+
+PATTERN: threadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:97:     m_nextThreadId = kFirstThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:98:     m_nextInvocationThreadId = -1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:110:     m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:139:     main.id = kMainThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:150:     m_readyQueues[0].push_back(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:170:         if (m_currentThreadId == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:191:                 m_currentThreadId = owner->id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:214:             if (m_currentThreadId == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:257:             m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:291:                 m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:324:         if (m_rescheduleRequested && m_currentThreadId != 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:329:             m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:459:     const int id = allocateThreadId();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:485:     if (id <= kMainThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:547:     m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:548:     if (deleteThreadRecord && id != kMainThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:564:     if (id == 0 || id == m_currentThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:593:         id = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:610:         m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:685:     if (id == 0 || id == m_currentThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:716:         id = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:738:         id = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:789:         m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:836:     if (m_currentThreadId != 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:841:         m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:883:     for (const int threadId : waiters)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:885:         if (GuestThread *waiter = thread(threadId))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:993:     for (const int threadId : waiters)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:995:         if (GuestThread *waiter = thread(threadId))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1474:     return thread(m_currentThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1479:     return thread(m_currentThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1482: int EeScheduler::currentThreadId() const noexcept
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1484:     return m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1510:     if (m_currentThreadId == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1512:         GuestThread *main = thread(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1533:     next.runningThreadId = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1596: int EeScheduler::allocateThreadId()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1598:     for (int attempts = 0; attempts <= kLastThreadId - kFirstThreadId; ++attempts)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1600:         const int candidate = m_nextThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1601:         m_nextThreadId = candidate == kLastThreadId ? kFirstThreadId : candidate + 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1621:     dispatcher.id = m_nextInvocationThreadId--;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1675:     assert(m_currentThreadId == 0);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1678:     m_currentThreadId = item.id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1730:     m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1770:     if (m_currentThreadId == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1779:     m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2156:     const GuestThread *main = thread(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2176:     const GuestThread *selected = thread(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:225:     int runningThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:262:     static constexpr int kMainThreadId = 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:263:     static constexpr int kFirstThreadId = 2;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:264:     static constexpr int kLastThreadId = 255;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:357:     [[nodiscard]] int currentThreadId() const noexcept;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:380:     [[nodiscard]] int allocateThreadId();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:417:     int m_nextThreadId = kFirstThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:418:     int m_nextInvocationThreadId = -1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:430:     int m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:186:         setReturnS32(ctx, EeScheduler::kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:293:         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, false);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:299:         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:320:             id = ee.currentThreadId();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:338:     void GetThreadId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:340:         setReturnS32(ctx, scheduler(rdram, ctx, runtime).currentThreadId());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:349:             id = ee.currentThreadId();
+Matches: 64
+
+PATTERN: id
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:18:     constexpr int KE_ILLEGAL_THID = -406;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:19:     constexpr int KE_UNKNOWN_THID = -407;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:20:     constexpr int KE_UNKNOWN_SEMID = -408;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:21:     constexpr int KE_UNKNOWN_EVFID = -409;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:59:     int allocatePositiveId(int &nextId, const Map &objects)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:61:         const int first = std::max(1, nextId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:62:         int candidate = first;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:65:             if (!objects.contains(candidate))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:67:                 nextId = (candidate == std::numeric_limits<int>::max()) ? 1 : candidate + 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:68:                 return candidate;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:70:             candidate = (candidate == std::numeric_limits<int>::max()) ? 1 : candidate + 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:71:         } while (candidate != first);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:86: void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:88:     m_executorThread = std::this_thread::get_id();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:97:     m_nextThreadId = kFirstThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:98:     m_nextInvocationThreadId = -1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:99:     m_nextSemaphoreId = 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:100:     m_nextEventFlagId = 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:101:     m_nextAlarmId = 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:102:     m_nextIntcHandlerId = 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:103:     m_nextDmacHandlerId = 1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:110:     m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:113:     m_insideInterrupt = false;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:139:     main.id = kMainThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:149:     m_threads.emplace(main.id, std::move(main));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:150:     m_readyQueues[0].push_back(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:157: void EeScheduler::run()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:170:         if (m_currentThreadId == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:176:                 publishIdleDebugContext();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:191:                 m_currentThreadId = owner->id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:214:             if (m_currentThreadId == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:252:             if (running->id > 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:257:             m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:259:             publishIdleDebugContext();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:291:                 m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:308:             m_insideInterrupt = false;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:313:             m_insideInterrupt = false;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:324:         if (m_rescheduleRequested && m_currentThreadId != 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:329:             m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:341: void EeScheduler::requestStop()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:348: void EeScheduler::postEvent(EeEvent event)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:402: void EeScheduler::accountCycles(uint32_t cycles) noexcept
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:408: void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:420: void EeScheduler::flushIopCycles() noexcept
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:436: void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_t gp)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:459:     const int id = allocateThreadId();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:460:     if (id == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:466:     thread.id = id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:476:     m_threads.emplace(id, std::move(thread));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:478:     return id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:481: int EeScheduler::deleteThread(int id, uint32_t &ownedStack)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:485:     if (id <= kMainThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:487:         return KE_ILLEGAL_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:489:     auto it = m_threads.find(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:492:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:507: int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, bool interruptSafe)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:510:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:513:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:539: [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:544:     const int id = exiting->id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:547:     m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:548:     if (deleteThreadRecord && id != kMainThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:550:         m_threads.erase(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:560: int EeScheduler::terminateThread(int id, uint32_t &ownedStack, bool interruptSafe)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:564:     if (id == 0 || id == m_currentThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:566:         return KE_ILLEGAL_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:568:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:571:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:583:     (void)interruptSafe;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:588: int EeScheduler::suspendThread(int id, bool interruptSafe)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:591:     if (id == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:593:         id = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:595:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:598:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:610:         m_currentThreadId = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:626:     if (interruptSafe && m_insideInterrupt)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:634: int EeScheduler::resumeThread(int id, bool interruptSafe)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:637:     if (id == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:639:         return KE_ILLEGAL_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:641:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:644:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:668: void EeScheduler::sleepCurrent()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:682: int EeScheduler::wakeupThread(int id, bool interruptSafe)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:685:     if (id == 0 || id == m_currentThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:687:         return KE_ILLEGAL_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:689:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:692:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:711: int EeScheduler::cancelWakeup(int id)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:714:     if (id == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:716:         id = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:718:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:721:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:729: int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:736:     if (id == 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:738:         id = m_currentThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:740:     GuestThread *target = thread(id);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:743:         return KE_UNKNOWN_THID;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:789:         m_currentThreadId = 0;
+Matches: 485
+
+PATTERN: owner
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:187:                 GuestThread *owner = &acquireInvocationThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:190:                 owner->status = EeThreadStatus::Running;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:191:                 m_currentThreadId = owner->id;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:197:                 owner->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1140:     GuestThread *owner = currentThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1141:     assert(owner != nullptr);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1147:     owner->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1155:     GuestThread *owner = currentThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1156:     assert(owner != nullptr);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1165:         owner->invocations.push_back(std::move(*it));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1173:     const GuestThread *owner = currentThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1174:     if (!owner)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1188:     const GuestThread *owner = currentThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1189:     if (!owner)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1206:                   << " owner_id=" << owner->id
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1215:               << " owner_id=" << owner->id
+Matches: 19
+
+PATTERN: invocations
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:125:         m_pendingInvocations.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:128:     m_invocationSequence = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:173:             if (!next && m_pendingInvocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:189:                 m_pendingInvocations.pop_front();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:197:                 owner->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:235:             if (!running->invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:237:                 GuestInvocation completed = std::move(running->invocations.back());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:238:                 running->invocations.pop_back();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:267:             m_pendingInvocations.pop_front();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:272:             running->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:278:             if (!running->invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1132:     invocation.sequence = ++m_invocationSequence;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1133:     m_pendingInvocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1146:     invocation.sequence = ++m_invocationSequence;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1147:     owner->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1157:     assert(!invocations.empty());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1164:         it->sequence = ++m_invocationSequence;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1165:         owner->invocations.push_back(std::move(*it));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1185: uint32_t EeScheduler::invocationStackTop()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1196:     const auto existing = m_invocationStackTops.find(key);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1197:     if (existing != m_invocationStackTops.end())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1219:               << " cache_size=" << m_invocationStackTops.size()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1559:         snapshot.invocationDepth = static_cast<uint32_t>(item.invocations.size());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1691:     item.invocations.clear();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2173:     // Temporary IRQ/RPC/alarm invocations deliberately return to PC=0. Once
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:125:     std::vector<GuestInvocation> invocations;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:129:         return invocations.empty() ? context : invocations.back().context;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:134:         return invocations.empty() ? context : invocations.back().context;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:325:     [[noreturn]] void invokeCurrentSequence(std::vector<GuestInvocation> invocations);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:327:     [[nodiscard]] uint32_t invocationStackTop();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:449:     std::deque<GuestInvocation> m_pendingInvocations;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:451:     uint64_t m_invocationSequence = 0;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:458:     std::unordered_map<uint64_t, uint32_t> m_invocationStackTops;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:77:             std::vector<GuestInvocation> invocations;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:78:             invocations.reserve(handlers.size());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:90:                 SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:92:                 invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:94:             if (invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:98:             invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:102:             ee.invokeCurrentSequence(std::move(invocations));
+Matches: 56
+
+===== 3. INVOCATION PUSH / POP CONTEXT =====
+
+===== Invocation context near line 180 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+168:         }
+169: 
+170:         if (m_currentThreadId == 0)
+171:         {
+172:             GuestThread *next = selectReady();
+173:             if (!next && m_pendingInvocations.empty())
+174:             {
+175:                 copyMainContextToRuntime();
+176:                 publishIdleDebugContext();
+177:                 publishSnapshot();
+178:                 waitForEvent();
+179:                 continue;
+180:             }
+181:             if (next)
+182:             {
+183:                 makeRunning(*next);
+184:             }
+185:             else
+186:             {
+187:                 GuestThread *owner = &acquireInvocationThread();
+188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+189:                 m_pendingInvocations.pop_front();
+190:                 owner->status = EeThreadStatus::Running;
+191:                 m_currentThreadId = owner->id;
+192:                 renewTimeSlice();
+193:                 if (getRegU32(&invocation.context, 29) == 0u)
+194:                 {
+195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+196:                 }
+197:                 owner->invocations.push_back(std::move(invocation));
+198:             }
+199:         }
+200: 
+
+===== Invocation context near line 225 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+213:             }
+214:             if (m_currentThreadId == 0)
+215:             {
+216:                 continue;
+217:             }
+218:         }
+219:         R5900Context &context = running->activeContext();
+220:         if (m_debugPublishCountdown == 0u)
+221:         {
+222:             copyMainContextToRuntime();
+223:             publishSnapshot();
+224:             m_debugPublishCountdown = kDebugPublishDispatchInterval - 1u;
+225:         }
+226:         else
+227:         {
+228:             --m_debugPublishCountdown;
+229:         }
+230: 
+231:         publishDebugContext(context);
+232: 
+233:         if (context.pc == 0u)
+234:         {
+235:             if (!running->invocations.empty())
+236:             {
+237:                 GuestInvocation completed = std::move(running->invocations.back());
+238:                 running->invocations.pop_back();
+239:                 if (completed.onComplete)
+240:                 {
+241:                     try
+242:                     {
+243:                         completed.onComplete(completed.context, running->activeContext());
+244:                     }
+245:                     catch (const EeDispatcherTransfer &)
+
+===== Invocation context near line 255 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+243:                         completed.onComplete(completed.context, running->activeContext());
+244:                     }
+245:                     catch (const EeDispatcherTransfer &)
+246:                     {
+247:                     }
+248:                 }
+249:                 continue;
+250:             }
+251:             // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+252:             if (running->id > 0)
+253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+254:                       << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+255:                       << "; treating as thread exit" << std::endl;
+256:             makeDormant(*running);
+257:             m_currentThreadId = 0;
+258:             copyMainContextToRuntime();
+259:             publishIdleDebugContext();
+260:             publishSnapshot();
+261:             continue;
+262:         }
+263: 
+264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+265:         {
+266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+267:             m_pendingInvocations.pop_front();
+268:             if (getRegU32(&invocation.context, 29) == 0u)
+269:             {
+270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+271:             }
+272:             running->invocations.push_back(std::move(invocation));
+273:             continue;
+274:         }
+275: 
+
+===== Invocation context near line 260 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+248:                 }
+249:                 continue;
+250:             }
+251:             // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+252:             if (running->id > 0)
+253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+254:                       << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+255:                       << "; treating as thread exit" << std::endl;
+256:             makeDormant(*running);
+257:             m_currentThreadId = 0;
+258:             copyMainContextToRuntime();
+259:             publishIdleDebugContext();
+260:             publishSnapshot();
+261:             continue;
+262:         }
+263: 
+264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+265:         {
+266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+267:             m_pendingInvocations.pop_front();
+268:             if (getRegU32(&invocation.context, 29) == 0u)
+269:             {
+270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+271:             }
+272:             running->invocations.push_back(std::move(invocation));
+273:             continue;
+274:         }
+275: 
+276:         if (!m_runtime.hasFunction(context.pc))
+277:         {
+278:             if (!running->invocations.empty())
+279:             {
+280:                 context.pc = 0u;
+
+===== Invocation context near line 1120 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1108:                   EeEvent{EeEventType::Alarm, static_cast<uint32_t>(id), 0});
+1109:     return id;
+1110: }
+1111: 
+1112: int EeScheduler::cancelAlarm(int id)
+1113: {
+1114:     assertExecutor();
+1115:     if (m_alarms.erase(id) == 0u)
+1116:     {
+1117:         return KE_ERROR;
+1118:     }
+1119:     {
+1120:         std::lock_guard lock(m_eventMutex);
+1121:         std::erase_if(m_deadlines, [id](const ScheduledEvent &scheduled)
+1122:                       { return scheduled.event.type == EeEventType::Alarm &&
+1123:                                scheduled.event.id == static_cast<uint32_t>(id); });
+1124:         updateNextDeadline();
+1125:     }
+1126:     return KE_OK;
+1127: }
+1128: 
+1129: void EeScheduler::queueInvocation(GuestInvocation invocation)
+1130: {
+1131:     assertExecutor();
+1132:     invocation.sequence = ++m_invocationSequence;
+1133:     m_pendingInvocations.push_back(std::move(invocation));
+1134:     m_checkpointPending.store(true, std::memory_order_release);
+1135: }
+1136: 
+1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+1138: {
+1139:     assertExecutor();
+1140:     GuestThread *owner = currentThread();
+
+===== Invocation context near line 1138 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1126:     return KE_OK;
+1127: }
+1128: 
+1129: void EeScheduler::queueInvocation(GuestInvocation invocation)
+1130: {
+1131:     assertExecutor();
+1132:     invocation.sequence = ++m_invocationSequence;
+1133:     m_pendingInvocations.push_back(std::move(invocation));
+1134:     m_checkpointPending.store(true, std::memory_order_release);
+1135: }
+1136: 
+1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+1138: {
+1139:     assertExecutor();
+1140:     GuestThread *owner = currentThread();
+1141:     assert(owner != nullptr);
+1142:     if (getRegU32(&invocation.context, 29) == 0u)
+1143:     {
+1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+1145:     }
+1146:     invocation.sequence = ++m_invocationSequence;
+1147:     owner->invocations.push_back(std::move(invocation));
+1148:     publishSnapshot();
+1149:     throw EeDispatcherTransfer{};
+1150: }
+1151: 
+1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+1153: {
+1154:     assertExecutor();
+1155:     GuestThread *owner = currentThread();
+1156:     assert(owner != nullptr);
+1157:     assert(!invocations.empty());
+1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+
+===== Invocation context near line 1155 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1143:     {
+1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+1145:     }
+1146:     invocation.sequence = ++m_invocationSequence;
+1147:     owner->invocations.push_back(std::move(invocation));
+1148:     publishSnapshot();
+1149:     throw EeDispatcherTransfer{};
+1150: }
+1151: 
+1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+1153: {
+1154:     assertExecutor();
+1155:     GuestThread *owner = currentThread();
+1156:     assert(owner != nullptr);
+1157:     assert(!invocations.empty());
+1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+1159:     {
+1160:         if (getRegU32(&it->context, 29) == 0u)
+1161:         {
+1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+1163:         }
+1164:         it->sequence = ++m_invocationSequence;
+1165:         owner->invocations.push_back(std::move(*it));
+1166:     }
+1167:     publishSnapshot();
+1168:     throw EeDispatcherTransfer{};
+1169: }
+1170: 
+1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+1172: {
+1173:     const GuestThread *owner = currentThread();
+1174:     if (!owner)
+1175:     {
+
+===== Invocation context near line 1160 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1148:     publishSnapshot();
+1149:     throw EeDispatcherTransfer{};
+1150: }
+1151: 
+1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+1153: {
+1154:     assertExecutor();
+1155:     GuestThread *owner = currentThread();
+1156:     assert(owner != nullptr);
+1157:     assert(!invocations.empty());
+1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+1159:     {
+1160:         if (getRegU32(&it->context, 29) == 0u)
+1161:         {
+1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+1163:         }
+1164:         it->sequence = ++m_invocationSequence;
+1165:         owner->invocations.push_back(std::move(*it));
+1166:     }
+1167:     publishSnapshot();
+1168:     throw EeDispatcherTransfer{};
+1169: }
+1170: 
+1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+1172: {
+1173:     const GuestThread *owner = currentThread();
+1174:     if (!owner)
+1175:     {
+1176:         return false;
+1177:     }
+1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+1179:                        [kind, tag](const GuestInvocation &invocation)
+1180:                        {
+
+===== Invocation context near line 1178 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1166:     }
+1167:     publishSnapshot();
+1168:     throw EeDispatcherTransfer{};
+1169: }
+1170: 
+1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+1172: {
+1173:     const GuestThread *owner = currentThread();
+1174:     if (!owner)
+1175:     {
+1176:         return false;
+1177:     }
+1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+1179:                        [kind, tag](const GuestInvocation &invocation)
+1180:                        {
+1181:                            return invocation.kind == kind && invocation.tag == tag;
+1182:                        });
+1183: }
+1184: 
+1185: uint32_t EeScheduler::invocationStackTop()
+1186: {
+1187:     assertExecutor();
+1188:     const GuestThread *owner = currentThread();
+1189:     if (!owner)
+1190:     {
+1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+1192:     }
+1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+1195:                          static_cast<uint32_t>(depth);
+1196:     const auto existing = m_invocationStackTops.find(key);
+1197:     if (existing != m_invocationStackTops.end())
+1198:     {
+
+===== Invocation context near line 1188 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1176:         return false;
+1177:     }
+1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+1179:                        [kind, tag](const GuestInvocation &invocation)
+1180:                        {
+1181:                            return invocation.kind == kind && invocation.tag == tag;
+1182:                        });
+1183: }
+1184: 
+1185: uint32_t EeScheduler::invocationStackTop()
+1186: {
+1187:     assertExecutor();
+1188:     const GuestThread *owner = currentThread();
+1189:     if (!owner)
+1190:     {
+1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+1192:     }
+1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+1195:                          static_cast<uint32_t>(depth);
+1196:     const auto existing = m_invocationStackTops.find(key);
+1197:     if (existing != m_invocationStackTops.end())
+1198:     {
+1199:         return existing->second;
+1200:     }
+1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+1203:     if (top == 0u)
+1204:     {
+1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+1206:                   << " owner_id=" << owner->id
+1207:                   << " depth=" << depth
+1208:                   << " key=0x" << std::hex << key << std::dec
+
+===== 4. DEPTH CALCULATION / LIMITS =====
+
+PATTERN: invocations\.size
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1559:         snapshot.invocationDepth = static_cast<uint32_t>(item.invocations.size());
+Matches: 2
+
+PATTERN: invocations\.empty
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:173:             if (!next && m_pendingInvocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:235:             if (!running->invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:278:             if (!running->invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1157:     assert(!invocations.empty());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:129:         return invocations.empty() ? context : invocations.back().context;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:134:         return invocations.empty() ? context : invocations.back().context;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:94:             if (invocations.empty())
+Matches: 10
+
+PATTERN: invocations\.back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:237:                 GuestInvocation completed = std::move(running->invocations.back());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:129:         return invocations.empty() ? context : invocations.back().context;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:134:         return invocations.empty() ? context : invocations.back().context;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:98:             invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+Matches: 5
+
+PATTERN: depth\s*=
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1207:                   << " depth=" << depth
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1216:               << " depth=" << depth
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1559:         snapshot.invocationDepth = static_cast<uint32_t>(item.invocations.size());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:199:     uint32_t invocationDepth = 0;
+Matches: 5
+
+PATTERN: depth\s*<
+Matches: 0
+
+PATTERN: depth\s*>
+Matches: 0
+
+PATTERN: depth\s*<=
+Matches: 0
+
+PATTERN: depth\s*>=
+Matches: 0
+
+PATTERN: depth\s*\+\+
+Matches: 0
+
+PATTERN: \+\+depth
+Matches: 0
+
+PATTERN: depth\s*--
+Matches: 0
+
+PATTERN: --depth
+Matches: 0
+
+===== 5. Invocation stack cache key and allocation =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+1179:                        [kind, tag](const GuestInvocation &invocation)
+1180:                        {
+1181:                            return invocation.kind == kind && invocation.tag == tag;
+1182:                        });
+1183: }
+1184: 
+1185: uint32_t EeScheduler::invocationStackTop()
+1186: {
+1187:     assertExecutor();
+1188:     const GuestThread *owner = currentThread();
+1189:     if (!owner)
+1190:     {
+1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+1192:     }
+1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+1195:                          static_cast<uint32_t>(depth);
+1196:     const auto existing = m_invocationStackTops.find(key);
+1197:     if (existing != m_invocationStackTops.end())
+1198:     {
+1199:         return existing->second;
+1200:     }
+1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+1203:     if (top == 0u)
+1204:     {
+1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+1206:                   << " owner_id=" << owner->id
+1207:                   << " depth=" << depth
+1208:                   << " key=0x" << std::hex << key << std::dec
+1209:                   << std::endl;
+1210:         throw std::runtime_error("EE invocation stack space exhausted");
+1211:     }
+1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+1213:     std::cerr << "[async-stack-cache] event=new-key"
+1214:               << " inserted=" << (inserted.second ? 1 : 0)
+1215:               << " owner_id=" << owner->id
+1216:               << " depth=" << depth
+1217:               << " key=0x" << std::hex << key
+1218:               << " stack_sp=0x" << top << std::dec
+1219:               << " cache_size=" << m_invocationStackTops.size()
+1220:               << std::endl;
+1221:     return top;
+1222: }
+1223: 
+1224: int EeScheduler::addIrqHandler(bool dmac,
+1225:                                uint32_t cause,
+
+===== 6. NUMERIC CALLBACK-STACK BOUNDS =====
+RAM end:              0x02000000
+Fixed pool end:       0x01F31000
+Available above pool: 847872 bytes
+Invocation stack:     0x4000 bytes
+Complete stacks:      51
+Stack bytes:          835584
+Unused remainder:     12288 bytes (0x3000)
+
+===== 7. DECISION =====
+No source/build/runner modification.
+Do not change kGuestHeapHardLimit.
+Use createThread storage and invocation push/pop mechanics
+to determine the actual owner/depth bound before allocator changes.
+
+Actual elapsed time: 0.494 seconds
