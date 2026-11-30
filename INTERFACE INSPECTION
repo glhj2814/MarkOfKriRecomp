@@ -1,0 +1,1473 @@
+MARK OF KRI — ISO READER REUSE / INTERFACE INSPECTION
+Timestamp: 2026-11-30 05:42:41
+Mode: READ ONLY
+Estimated execution time: 3–15 seconds seconds
+
+========== FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Helpers\Support.h ==========
+Line count: 2616
+--- readIsoImageRange : line 422 ---
+   413:                 break;
+   414:             }
+   415: 
+   416:             start = slash + 1;
+   417:         }
+   418: 
+   419:         return result;
+   420:     }
+   421: 
+   422:     bool readIsoImageRange(const std::filesystem::path &imagePath,
+   423:                            uint64_t offset,
+   424:                            uint8_t *destination,
+   425:                            size_t byteCount)
+   426:     {
+   427:         if (destination == nullptr ||
+   428:             offset > static_cast<uint64_t>(
+   429:                 std::numeric_limits<std::streamoff>::max()) ||
+   430:             byteCount > static_cast<size_t>(
+   431:                 std::numeric_limits<std::streamsize>::max()))
+   432:         {
+   433:             return false;
+   434:         }
+   435: 
+   436:         std::ifstream image(imagePath, std::ios::binary);
+--- readIsoImageRange : line 571 ---
+   562: 
+   563:         g_cdIsoFilesByKey.clear();
+   564: 
+   565:         std::array<uint8_t, kCdSectorSize> descriptor{};
+   566:         std::array<uint8_t, kCdSectorSize> primary{};
+   567:         bool foundPrimary = false;
+   568: 
+   569:         for (uint32_t sector = 16; sector < 80; ++sector)
+   570:         {
+   571:             if (!readIsoImageRange(
+   572:                     imagePath,
+   573:                     static_cast<uint64_t>(sector) * kCdSectorSize,
+   574:                     descriptor.data(),
+   575:                     descriptor.size()))
+   576:             {
+   577:                 break;
+   578:             }
+   579: 
+   580:             if (std::memcmp(descriptor.data() + 1, "CD001", 5) != 0 ||
+   581:                 descriptor[6] != 1)
+   582:             {
+   583:                 break;
+   584:             }
+   585: 
+--- readIsoImageRange : line 659 ---
+   650:                 end < offset ||
+   651:                 end > imageBytes ||
+   652:                 end > static_cast<uint64_t>(volumeSectors) * kCdSectorSize)
+   653:             {
+   654:                 return false;
+   655:             }
+   656: 
+   657:             bytes.resize(directory.size);
+   658: 
+   659:             return readIsoImageRange(
+   660:                 imagePath, offset, bytes.data(), bytes.size());
+   661:         };
+   662: 
+   663:         std::vector<uint8_t> rootBytes;
+   664: 
+   665:         if (!readDirectory(rootDirectory, rootBytes))
+   666:         {
+   667:             g_lastCdError = -1;
+   668:             return false;
+   669:         }
+   670: 
+   671:         struct PendingDirectory
+   672:         {
+   673:             std::string key;
+--- readIsoImageRange : line 991 ---
+   982:                 g_lastCdError = -1;
+   983:                 return false;
+   984:             }
+   985: 
+   986:             if (entry.source == CdFileSource::CdImage)
+   987:             {
+   988:                 const uint64_t offset =
+   989:                     static_cast<uint64_t>(lbn) * kCdSectorSize;
+   990: 
+   991:                 return readIsoImageRange(
+   992:                     getCdImagePath(), offset, dst, byteCount);
+   993:             }
+   994: 
+   995:             const uint64_t relativeLbn =
+   996:                 static_cast<uint64_t>(lbn) - entryStart;
+   997: 
+   998:             const uint64_t offset = relativeLbn * kCdSectorSize;
+   999: 
+  1000:             return readHostRange(
+  1001:                 entry.hostPath, offset, dst, byteCount);
+  1002:         }
+  1003: 
+  1004:         const std::filesystem::path cdImage = getCdImagePath();
+  1005: 
+--- registerCdFile : line 799 ---
+   790:         }
+   791: 
+   792:         g_cdIsoIndexImagePath = imagePath;
+   793:         g_cdIsoIndexImageBytes = imageBytes;
+   794:         g_cdIsoIndexBuilt = true;
+   795:         g_lastCdError = 0;
+   796: 
+   797:         return true;
+   798:     }
+   799:     bool registerCdFile(const std::string &ps2Path, CdFileEntry &entryOut)
+   800:     {
+   801:         if (!ensureCdSourceState())
+   802:         {
+   803:             return false;
+   804:         }
+   805: 
+   806:         const std::string key = cdIsoPathKey(ps2Path);
+   807: 
+   808:         if (key.empty())
+   809:         {
+   810:             g_lastCdError = -1;
+   811:             return false;
+   812:         }
+   813: 
+--- findRegisteredCdFileForLbn : line 1063 ---
+  1054: 
+  1055:         if (tryGetCdImageTotalSectors(totalSectors))
+  1056:         {
+  1057:             return static_cast<uint64_t>(lbn) < totalSectors;
+  1058:         }
+  1059: 
+  1060:         return false;
+  1061:     }
+  1062: 
+  1063:     bool findRegisteredCdFileForLbn(uint32_t lbn, CdFileEntry &entryOut)
+  1064:     {
+  1065:         if (!ensureCdSourceState())
+  1066:         {
+  1067:             return false;
+  1068:         }
+  1069: 
+  1070:         for (const auto &[key, entry] : g_cdFilesByKey)
+  1071:         {
+  1072:             const uint64_t start = entry.baseLbn;
+  1073:             const uint64_t end = start + entry.sectors;
+  1074: 
+  1075:             if (static_cast<uint64_t>(lbn) >= start &&
+  1076:                 static_cast<uint64_t>(lbn) < end)
+  1077:             {
+--- findRegisteredCdFileForLbn : line 1089 ---
+  1080:             }
+  1081:         }
+  1082: 
+  1083:         return false;
+  1084:     }
+  1085: 
+  1086:     uint32_t cdStreamingEndLbnForStart(uint32_t lbn)
+  1087:     {
+  1088:         CdFileEntry entry{};
+  1089:         if (findRegisteredCdFileForLbn(lbn, entry))
+  1090:         {
+  1091:             return entry.baseLbn + entry.sectors;
+  1092:         }
+  1093:         return 0xFFFFFFFFu;
+  1094:     }
+  1095: 
+  1096:     bool writeCdSearchResult(uint8_t *rdram, uint32_t fileAddr, const std::string &ps2Path, const CdFileEntry &entry)
+  1097:     {
+  1098:         // sceCdlFILE layout: u32 lsn, u32 size, char name[16], u8 date[8]
+  1099:         uint8_t *fileStruct = getMemPtr(rdram, fileAddr);
+  1100:         if (!fileStruct)
+  1101:         {
+  1102:             return false;
+  1103:         }
+--- buildCdIsoIndex : line 534 ---
+   525:                 return false;
+   526:             }
+   527: 
+   528:             g_nextPseudoLbn = static_cast<uint32_t>(firstPseudo);
+   529:         }
+   530: 
+   531:         return true;
+   532:     }
+   533: 
+   534:     bool buildCdIsoIndex()
+   535:     {
+   536:         if (!ensureCdSourceState())
+   537:         {
+   538:             return false;
+   539:         }
+   540: 
+   541:         const std::filesystem::path imagePath = getCdImagePath();
+   542: 
+   543:         if (imagePath.empty())
+   544:         {
+   545:             return false;
+   546:         }
+   547: 
+   548:         const uint64_t imageBytes = g_cdSourceImageBytes;
+--- buildCdIsoIndex : line 823 ---
+   814:         auto existing = g_cdFilesByKey.find(key);
+   815: 
+   816:         if (existing != g_cdFilesByKey.end())
+   817:         {
+   818:             entryOut = existing->second;
+   819:             g_lastCdError = 0;
+   820:             return true;
+   821:         }
+   822: 
+   823:         if (!getCdImagePath().empty() && buildCdIsoIndex())
+   824:         {
+   825:             auto isoEntry = g_cdIsoFilesByKey.find(key);
+   826: 
+   827:             if (isoEntry != g_cdIsoFilesByKey.end())
+   828:             {
+   829:                 entryOut = isoEntry->second;
+   830:                 g_cdFilesByKey.emplace(key, entryOut);
+   831:                 g_lastCdError = 0;
+   832:                 return true;
+   833:             }
+   834:         }
+   835: 
+   836:         // ISO lookup did not resolve the path. Preserve the existing
+   837:         // loose-file fallback behavior.
+--- ensureCdSourceState : line 454 ---
+   445:             return false;
+   446:         }
+   447: 
+   448:         image.read(reinterpret_cast<char *>(destination),
+   449:                    static_cast<std::streamsize>(byteCount));
+   450: 
+   451:         return image.gcount() == static_cast<std::streamsize>(byteCount);
+   452:     }
+   453: 
+   454:     bool ensureCdSourceState()
+   455:     {
+   456:         const std::filesystem::path imagePath = getCdImagePath();
+   457:         const std::filesystem::path rootPath = getCdRootPath();
+   458: 
+   459:         uint64_t imageBytes = 0;
+   460:         std::filesystem::file_time_type imageWriteTime{};
+   461:         bool imageWriteTimeValid = false;
+   462: 
+   463:         if (!imagePath.empty())
+   464:         {
+   465:             std::error_code sizeError;
+   466:             imageBytes = std::filesystem::file_size(imagePath, sizeError);
+   467: 
+   468:             if (sizeError)
+--- ensureCdSourceState : line 536 ---
+   527: 
+   528:             g_nextPseudoLbn = static_cast<uint32_t>(firstPseudo);
+   529:         }
+   530: 
+   531:         return true;
+   532:     }
+   533: 
+   534:     bool buildCdIsoIndex()
+   535:     {
+   536:         if (!ensureCdSourceState())
+   537:         {
+   538:             return false;
+   539:         }
+   540: 
+   541:         const std::filesystem::path imagePath = getCdImagePath();
+   542: 
+   543:         if (imagePath.empty())
+   544:         {
+   545:             return false;
+   546:         }
+   547: 
+   548:         const uint64_t imageBytes = g_cdSourceImageBytes;
+   549: 
+   550:         if (imageBytes < 17ull * kCdSectorSize)
+--- ensureCdSourceState : line 801 ---
+   792:         g_cdIsoIndexImagePath = imagePath;
+   793:         g_cdIsoIndexImageBytes = imageBytes;
+   794:         g_cdIsoIndexBuilt = true;
+   795:         g_lastCdError = 0;
+   796: 
+   797:         return true;
+   798:     }
+   799:     bool registerCdFile(const std::string &ps2Path, CdFileEntry &entryOut)
+   800:     {
+   801:         if (!ensureCdSourceState())
+   802:         {
+   803:             return false;
+   804:         }
+   805: 
+   806:         const std::string key = cdIsoPathKey(ps2Path);
+   807: 
+   808:         if (key.empty())
+   809:         {
+   810:             g_lastCdError = -1;
+   811:             return false;
+   812:         }
+   813: 
+   814:         auto existing = g_cdFilesByKey.find(key);
+   815: 
+--- ensureCdSourceState : line 960 ---
+   951:         }
+   952: 
+   953:         file.read(reinterpret_cast<char *>(dst), static_cast<std::streamsize>(byteCount));
+   954:         g_lastCdError = 0;
+   955:         return true;
+   956:     }
+   957: 
+   958:     bool readCdSectors(uint32_t lbn, uint32_t sectors, uint8_t *dst, size_t byteCount)
+   959:     {
+   960:         if (dst == nullptr || !ensureCdSourceState())
+   961:         {
+   962:             g_lastCdError = -1;
+   963:             return false;
+   964:         }
+   965: 
+   966:         const uint64_t requestedEnd =
+   967:             static_cast<uint64_t>(lbn) + static_cast<uint64_t>(sectors);
+   968: 
+   969:         for (const auto &[key, entry] : g_cdFilesByKey)
+   970:         {
+   971:             const uint64_t entryStart = entry.baseLbn;
+   972:             const uint64_t entryEnd = entryStart + entry.sectors;
+   973: 
+   974:             if (static_cast<uint64_t>(lbn) < entryStart ||
+--- ensureCdSourceState : line 1036 ---
+  1027:                   << " sectors=" << std::dec << sectors
+  1028:                   << " (no mapped file and no configured CD image)" << std::endl;
+  1029: 
+  1030:         g_lastCdError = -1;
+  1031:         return false;
+  1032:     }
+  1033: 
+  1034:     bool isResolvableCdLbn(uint32_t lbn)
+  1035:     {
+  1036:         if (!ensureCdSourceState())
+  1037:         {
+  1038:             return false;
+  1039:         }
+  1040: 
+  1041:         for (const auto &[key, entry] : g_cdFilesByKey)
+  1042:         {
+  1043:             const uint64_t start = entry.baseLbn;
+  1044:             const uint64_t end = start + entry.sectors;
+  1045: 
+  1046:             if (static_cast<uint64_t>(lbn) >= start &&
+  1047:                 static_cast<uint64_t>(lbn) < end)
+  1048:             {
+  1049:                 return true;
+  1050:             }
+--- ensureCdSourceState : line 1065 ---
+  1056:         {
+  1057:             return static_cast<uint64_t>(lbn) < totalSectors;
+  1058:         }
+  1059: 
+  1060:         return false;
+  1061:     }
+  1062: 
+  1063:     bool findRegisteredCdFileForLbn(uint32_t lbn, CdFileEntry &entryOut)
+  1064:     {
+  1065:         if (!ensureCdSourceState())
+  1066:         {
+  1067:             return false;
+  1068:         }
+  1069: 
+  1070:         for (const auto &[key, entry] : g_cdFilesByKey)
+  1071:         {
+  1072:             const uint64_t start = entry.baseLbn;
+  1073:             const uint64_t end = start + entry.sectors;
+  1074: 
+  1075:             if (static_cast<uint64_t>(lbn) >= start &&
+  1076:                 static_cast<uint64_t>(lbn) < end)
+  1077:             {
+  1078:                 entryOut = entry;
+  1079:                 return true;
+--- g_cdIsoFilesByKey : line 25 ---
+    16:     {
+    17:         std::filesystem::path hostPath;
+    18:         uint32_t sizeBytes = 0;
+    19:         uint32_t baseLbn = 0;
+    20:         uint32_t sectors = 0;
+    21:         CdFileSource source = CdFileSource::LooseFile;
+    22:     };
+    23: 
+    24:     std::unordered_map<std::string, CdFileEntry> g_cdFilesByKey;
+    25:     std::unordered_map<std::string, CdFileEntry> g_cdIsoFilesByKey;
+    26:     std::filesystem::path g_cdIsoIndexImagePath;
+    27:     uint64_t g_cdIsoIndexImageBytes = 0;
+    28:     bool g_cdIsoIndexBuilt = false;
+    29: 
+    30:     std::filesystem::path g_cdSourceImagePath;
+    31:     std::filesystem::path g_cdSourceRootPath;
+    32:     uint64_t g_cdSourceImageBytes = 0;
+    33:     std::filesystem::file_time_type g_cdSourceImageWriteTime{};
+    34:     bool g_cdSourceImageWriteTimeValid = false;
+    35: 
+    36:     std::unordered_map<std::string, std::filesystem::path> g_cdLeafIndex;
+    37:     std::unordered_map<std::string, std::filesystem::path> g_cdLoosePathIndex;
+    38:     std::filesystem::path g_cdLeafIndexRoot;
+    39:     bool g_cdLeafIndexBuilt = false;
+--- g_cdIsoFilesByKey : line 491 ---
+   482:             g_cdSourceImageWriteTimeValid != imageWriteTimeValid ||
+   483:             (imageWriteTimeValid &&
+   484:              g_cdSourceImageWriteTime != imageWriteTime);
+   485: 
+   486:         const bool rootChanged = g_cdSourceRootPath != rootPath;
+   487: 
+   488:         if (imageChanged || rootChanged)
+   489:         {
+   490:             g_cdFilesByKey.clear();
+   491:             g_cdIsoFilesByKey.clear();
+   492: 
+   493:             g_cdLeafIndex.clear();
+   494:             g_cdLoosePathIndex.clear();
+   495:             g_cdLeafIndexRoot.clear();
+   496:             g_cdLeafIndexBuilt = false;
+   497: 
+   498:             g_cdIsoIndexBuilt = false;
+   499:             g_cdIsoIndexImagePath.clear();
+   500:             g_cdIsoIndexImageBytes = 0;
+   501: 
+   502:             g_cdSourceImagePath = imagePath;
+   503:             g_cdSourceRootPath = rootPath;
+   504:             g_cdSourceImageBytes = imageBytes;
+   505:             g_cdSourceImageWriteTime = imageWriteTime;
+--- g_cdIsoFilesByKey : line 563 ---
+   554:         }
+   555: 
+   556:         if (g_cdIsoIndexBuilt &&
+   557:             g_cdIsoIndexImagePath == imagePath &&
+   558:             g_cdIsoIndexImageBytes == imageBytes)
+   559:         {
+   560:             return true;
+   561:         }
+   562: 
+   563:         g_cdIsoFilesByKey.clear();
+   564: 
+   565:         std::array<uint8_t, kCdSectorSize> descriptor{};
+   566:         std::array<uint8_t, kCdSectorSize> primary{};
+   567:         bool foundPrimary = false;
+   568: 
+   569:         for (uint32_t sector = 16; sector < 80; ++sector)
+   570:         {
+   571:             if (!readIsoImageRange(
+   572:                     imagePath,
+   573:                     static_cast<uint64_t>(sector) * kCdSectorSize,
+   574:                     descriptor.data(),
+   575:                     descriptor.size()))
+   576:             {
+   577:                 break;
+--- g_cdIsoFilesByKey : line 782 ---
+   773:                             }
+   774:                             else
+   775:                             {
+   776:                                 CdFileEntry entry{};
+   777:                                 entry.sizeBytes = dataLength;
+   778:                                 entry.baseLbn = extent;
+   779:                                 entry.sectors = sectorsForBytes(dataLength);
+   780:                                 entry.source = CdFileSource::CdImage;
+   781: 
+   782:                                 g_cdIsoFilesByKey.emplace(key, entry);
+   783:                             }
+   784:                         }
+   785:                     }
+   786:                 }
+   787: 
+   788:                 offset += recordLength;
+   789:             }
+   790:         }
+   791: 
+   792:         g_cdIsoIndexImagePath = imagePath;
+   793:         g_cdIsoIndexImageBytes = imageBytes;
+   794:         g_cdIsoIndexBuilt = true;
+   795:         g_lastCdError = 0;
+   796: 
+--- g_cdIsoFilesByKey : line 825 ---
+   816:         if (existing != g_cdFilesByKey.end())
+   817:         {
+   818:             entryOut = existing->second;
+   819:             g_lastCdError = 0;
+   820:             return true;
+   821:         }
+   822: 
+   823:         if (!getCdImagePath().empty() && buildCdIsoIndex())
+   824:         {
+   825:             auto isoEntry = g_cdIsoFilesByKey.find(key);
+   826: 
+   827:             if (isoEntry != g_cdIsoFilesByKey.end())
+   828:             {
+   829:                 entryOut = isoEntry->second;
+   830:                 g_cdFilesByKey.emplace(key, entryOut);
+   831:                 g_lastCdError = 0;
+   832:                 return true;
+   833:             }
+   834:         }
+   835: 
+   836:         // ISO lookup did not resolve the path. Preserve the existing
+   837:         // loose-file fallback behavior.
+   838:         const std::filesystem::path root = getCdRootPath();
+   839:         std::filesystem::path path = cdHostPath(ps2Path);
+--- g_cdIsoFilesByKey : line 827 ---
+   818:             entryOut = existing->second;
+   819:             g_lastCdError = 0;
+   820:             return true;
+   821:         }
+   822: 
+   823:         if (!getCdImagePath().empty() && buildCdIsoIndex())
+   824:         {
+   825:             auto isoEntry = g_cdIsoFilesByKey.find(key);
+   826: 
+   827:             if (isoEntry != g_cdIsoFilesByKey.end())
+   828:             {
+   829:                 entryOut = isoEntry->second;
+   830:                 g_cdFilesByKey.emplace(key, entryOut);
+   831:                 g_lastCdError = 0;
+   832:                 return true;
+   833:             }
+   834:         }
+   835: 
+   836:         // ISO lookup did not resolve the path. Preserve the existing
+   837:         // loose-file fallback behavior.
+   838:         const std::filesystem::path root = getCdRootPath();
+   839:         std::filesystem::path path = cdHostPath(ps2Path);
+   840:         std::error_code ec;
+   841: 
+--- cdImage : line 12 ---
+     3: 
+     4: namespace
+     5: {
+     6:     constexpr uint32_t kCdSectorSize = 2048;
+     7:     constexpr uint32_t kCdPseudoLbnStart = 0x00100000;
+     8: 
+     9:     enum class CdFileSource : uint8_t
+    10:     {
+    11:         LooseFile,
+    12:         CdImage
+    13:     };
+    14: 
+    15:     struct CdFileEntry
+    16:     {
+    17:         std::filesystem::path hostPath;
+    18:         uint32_t sizeBytes = 0;
+    19:         uint32_t baseLbn = 0;
+    20:         uint32_t sectors = 0;
+    21:         CdFileSource source = CdFileSource::LooseFile;
+    22:     };
+    23: 
+    24:     std::unordered_map<std::string, CdFileEntry> g_cdFilesByKey;
+    25:     std::unordered_map<std::string, CdFileEntry> g_cdIsoFilesByKey;
+    26:     std::filesystem::path g_cdIsoIndexImagePath;
+--- cdImage : line 41 ---
+    32:     uint64_t g_cdSourceImageBytes = 0;
+    33:     std::filesystem::file_time_type g_cdSourceImageWriteTime{};
+    34:     bool g_cdSourceImageWriteTimeValid = false;
+    35: 
+    36:     std::unordered_map<std::string, std::filesystem::path> g_cdLeafIndex;
+    37:     std::unordered_map<std::string, std::filesystem::path> g_cdLoosePathIndex;
+    38:     std::filesystem::path g_cdLeafIndexRoot;
+    39:     bool g_cdLeafIndexBuilt = false;
+    40:     uint32_t g_nextPseudoLbn = kCdPseudoLbnStart;
+    41:     std::filesystem::path g_cdImageSizePath;
+    42:     uint64_t g_cdImageSizeBytes = 0;
+    43:     bool g_cdImageSizeValid = false;
+    44:     int32_t g_lastCdError = 0;
+    45:     uint32_t g_cdMode = 0;
+    46:     uint32_t g_cdStreamingLbn = 0;
+    47:     uint32_t g_cdStreamingEndLbn = 0xFFFFFFFFu;
+    48:     bool g_cdInitialized = false;
+    49: 
+    50:     std::string toLowerAscii(std::string value)
+    51:     {
+    52:         std::transform(value.begin(), value.end(), value.begin(),
+    53:                        [](unsigned char c)
+    54:                        { return static_cast<char>(std::tolower(c)); });
+    55:         return value;
+--- cdImage : line 42 ---
+    33:     std::filesystem::file_time_type g_cdSourceImageWriteTime{};
+    34:     bool g_cdSourceImageWriteTimeValid = false;
+    35: 
+    36:     std::unordered_map<std::string, std::filesystem::path> g_cdLeafIndex;
+    37:     std::unordered_map<std::string, std::filesystem::path> g_cdLoosePathIndex;
+    38:     std::filesystem::path g_cdLeafIndexRoot;
+    39:     bool g_cdLeafIndexBuilt = false;
+    40:     uint32_t g_nextPseudoLbn = kCdPseudoLbnStart;
+    41:     std::filesystem::path g_cdImageSizePath;
+    42:     uint64_t g_cdImageSizeBytes = 0;
+    43:     bool g_cdImageSizeValid = false;
+    44:     int32_t g_lastCdError = 0;
+    45:     uint32_t g_cdMode = 0;
+    46:     uint32_t g_cdStreamingLbn = 0;
+    47:     uint32_t g_cdStreamingEndLbn = 0xFFFFFFFFu;
+    48:     bool g_cdInitialized = false;
+    49: 
+    50:     std::string toLowerAscii(std::string value)
+    51:     {
+    52:         std::transform(value.begin(), value.end(), value.begin(),
+    53:                        [](unsigned char c)
+    54:                        { return static_cast<char>(std::tolower(c)); });
+    55:         return value;
+    56:     }
+--- cdImage : line 43 ---
+    34:     bool g_cdSourceImageWriteTimeValid = false;
+    35: 
+    36:     std::unordered_map<std::string, std::filesystem::path> g_cdLeafIndex;
+    37:     std::unordered_map<std::string, std::filesystem::path> g_cdLoosePathIndex;
+    38:     std::filesystem::path g_cdLeafIndexRoot;
+    39:     bool g_cdLeafIndexBuilt = false;
+    40:     uint32_t g_nextPseudoLbn = kCdPseudoLbnStart;
+    41:     std::filesystem::path g_cdImageSizePath;
+    42:     uint64_t g_cdImageSizeBytes = 0;
+    43:     bool g_cdImageSizeValid = false;
+    44:     int32_t g_lastCdError = 0;
+    45:     uint32_t g_cdMode = 0;
+    46:     uint32_t g_cdStreamingLbn = 0;
+    47:     uint32_t g_cdStreamingEndLbn = 0xFFFFFFFFu;
+    48:     bool g_cdInitialized = false;
+    49: 
+    50:     std::string toLowerAscii(std::string value)
+    51:     {
+    52:         std::transform(value.begin(), value.end(), value.begin(),
+    53:                        [](unsigned char c)
+    54:                        { return static_cast<char>(std::tolower(c)); });
+    55:         return value;
+    56:     }
+    57: 
+--- cdImage : line 197 ---
+   188:         {
+   189:             return paths.elfDirectory;
+   190:         }
+   191: 
+   192:         std::error_code ec;
+   193:         const std::filesystem::path cwd = std::filesystem::current_path(ec);
+   194:         return ec ? std::filesystem::path(".") : cwd.lexically_normal();
+   195:     }
+   196: 
+   197:     std::filesystem::path getCdImagePath()
+   198:     {
+   199:         return PS2Runtime::getIoPaths().cdImage;
+   200:     }
+   201: 
+   202:     bool tryGetCdImageTotalSectors(uint64_t &totalSectorsOut)
+   203:     {
+   204:         const std::filesystem::path imagePath = getCdImagePath();
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+--- cdImage : line 199 ---
+   190:         }
+   191: 
+   192:         std::error_code ec;
+   193:         const std::filesystem::path cwd = std::filesystem::current_path(ec);
+   194:         return ec ? std::filesystem::path(".") : cwd.lexically_normal();
+   195:     }
+   196: 
+   197:     std::filesystem::path getCdImagePath()
+   198:     {
+   199:         return PS2Runtime::getIoPaths().cdImage;
+   200:     }
+   201: 
+   202:     bool tryGetCdImageTotalSectors(uint64_t &totalSectorsOut)
+   203:     {
+   204:         const std::filesystem::path imagePath = getCdImagePath();
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+--- cdImage : line 202 ---
+   193:         const std::filesystem::path cwd = std::filesystem::current_path(ec);
+   194:         return ec ? std::filesystem::path(".") : cwd.lexically_normal();
+   195:     }
+   196: 
+   197:     std::filesystem::path getCdImagePath()
+   198:     {
+   199:         return PS2Runtime::getIoPaths().cdImage;
+   200:     }
+   201: 
+   202:     bool tryGetCdImageTotalSectors(uint64_t &totalSectorsOut)
+   203:     {
+   204:         const std::filesystem::path imagePath = getCdImagePath();
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+--- cdImage : line 204 ---
+   195:     }
+   196: 
+   197:     std::filesystem::path getCdImagePath()
+   198:     {
+   199:         return PS2Runtime::getIoPaths().cdImage;
+   200:     }
+   201: 
+   202:     bool tryGetCdImageTotalSectors(uint64_t &totalSectorsOut)
+   203:     {
+   204:         const std::filesystem::path imagePath = getCdImagePath();
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+--- cdImage : line 210 ---
+   201: 
+   202:     bool tryGetCdImageTotalSectors(uint64_t &totalSectorsOut)
+   203:     {
+   204:         const std::filesystem::path imagePath = getCdImagePath();
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+   219:             return false;
+   220:         }
+   221: 
+   222:         totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+   223:         return true;
+   224:     }
+--- cdImage : line 213 ---
+   204:         const std::filesystem::path imagePath = getCdImagePath();
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+   219:             return false;
+   220:         }
+   221: 
+   222:         totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+   223:         return true;
+   224:     }
+   225: 
+   226:     uint32_t sectorsForBytes(uint64_t byteCount)
+   227:     {
+--- cdImage : line 214 ---
+   205:         if (imagePath.empty())
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+   219:             return false;
+   220:         }
+   221: 
+   222:         totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+   223:         return true;
+   224:     }
+   225: 
+   226:     uint32_t sectorsForBytes(uint64_t byteCount)
+   227:     {
+   228:         const uint64_t sectors = (byteCount + (kCdSectorSize - 1)) / kCdSectorSize;
+--- cdImage : line 215 ---
+   206:         {
+   207:             return false;
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+   219:             return false;
+   220:         }
+   221: 
+   222:         totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+   223:         return true;
+   224:     }
+   225: 
+   226:     uint32_t sectorsForBytes(uint64_t byteCount)
+   227:     {
+   228:         const uint64_t sectors = (byteCount + (kCdSectorSize - 1)) / kCdSectorSize;
+   229:         return sectors > 0 ? static_cast<uint32_t>(sectors) : 1;
+--- cdImage : line 217 ---
+   208:         }
+   209: 
+   210:         if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+   211:         {
+   212:             std::error_code ec;
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+   219:             return false;
+   220:         }
+   221: 
+   222:         totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+   223:         return true;
+   224:     }
+   225: 
+   226:     uint32_t sectorsForBytes(uint64_t byteCount)
+   227:     {
+   228:         const uint64_t sectors = (byteCount + (kCdSectorSize - 1)) / kCdSectorSize;
+   229:         return sectors > 0 ? static_cast<uint32_t>(sectors) : 1;
+   230:     }
+   231: 
+--- cdImage : line 222 ---
+   213:             g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+   214:             g_cdImageSizePath = imagePath;
+   215:             g_cdImageSizeValid = !ec;
+   216:         }
+   217:         if (!g_cdImageSizeValid)
+   218:         {
+   219:             return false;
+   220:         }
+   221: 
+   222:         totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+   223:         return true;
+   224:     }
+   225: 
+   226:     uint32_t sectorsForBytes(uint64_t byteCount)
+   227:     {
+   228:         const uint64_t sectors = (byteCount + (kCdSectorSize - 1)) / kCdSectorSize;
+   229:         return sectors > 0 ? static_cast<uint32_t>(sectors) : 1;
+   230:     }
+   231: 
+   232:     std::string cdPathKey(const std::string &ps2Path)
+   233:     {
+   234:         return toLowerAscii(normalizeCdPathNoPrefix(ps2Path));
+   235:     }
+   236: 
+--- cdImage : line 456 ---
+   447: 
+   448:         image.read(reinterpret_cast<char *>(destination),
+   449:                    static_cast<std::streamsize>(byteCount));
+   450: 
+   451:         return image.gcount() == static_cast<std::streamsize>(byteCount);
+   452:     }
+   453: 
+   454:     bool ensureCdSourceState()
+   455:     {
+   456:         const std::filesystem::path imagePath = getCdImagePath();
+   457:         const std::filesystem::path rootPath = getCdRootPath();
+   458: 
+   459:         uint64_t imageBytes = 0;
+   460:         std::filesystem::file_time_type imageWriteTime{};
+   461:         bool imageWriteTimeValid = false;
+   462: 
+   463:         if (!imagePath.empty())
+   464:         {
+   465:             std::error_code sizeError;
+   466:             imageBytes = std::filesystem::file_size(imagePath, sizeError);
+   467: 
+   468:             if (sizeError)
+   469:             {
+   470:                 g_lastCdError = -1;
+--- cdImage : line 510 ---
+   501: 
+   502:             g_cdSourceImagePath = imagePath;
+   503:             g_cdSourceRootPath = rootPath;
+   504:             g_cdSourceImageBytes = imageBytes;
+   505:             g_cdSourceImageWriteTime = imageWriteTime;
+   506:             g_cdSourceImageWriteTimeValid = imageWriteTimeValid;
+   507: 
+   508:             // Keep the existing image-size cache synchronized with the
+   509:             // source-state cache. This prevents stale file-size results.
+   510:             g_cdImageSizePath = imagePath;
+   511:             g_cdImageSizeBytes = imageBytes;
+   512:             g_cdImageSizeValid = !imagePath.empty();
+   513: 
+   514:             const uint64_t totalSectors =
+   515:                 imageBytes / static_cast<uint64_t>(kCdSectorSize);
+   516: 
+   517:             const uint64_t firstPseudo =
+   518:                 std::max<uint64_t>(
+   519:                     kCdPseudoLbnStart,
+   520:                     imagePath.empty() ? kCdPseudoLbnStart : totalSectors + 1u);
+   521: 
+   522:             if (firstPseudo > 0xFFFFFFFEull)
+   523:             {
+   524:                 g_lastCdError = -1;
+--- cdImage : line 511 ---
+   502:             g_cdSourceImagePath = imagePath;
+   503:             g_cdSourceRootPath = rootPath;
+   504:             g_cdSourceImageBytes = imageBytes;
+   505:             g_cdSourceImageWriteTime = imageWriteTime;
+   506:             g_cdSourceImageWriteTimeValid = imageWriteTimeValid;
+   507: 
+   508:             // Keep the existing image-size cache synchronized with the
+   509:             // source-state cache. This prevents stale file-size results.
+   510:             g_cdImageSizePath = imagePath;
+   511:             g_cdImageSizeBytes = imageBytes;
+   512:             g_cdImageSizeValid = !imagePath.empty();
+   513: 
+   514:             const uint64_t totalSectors =
+   515:                 imageBytes / static_cast<uint64_t>(kCdSectorSize);
+   516: 
+   517:             const uint64_t firstPseudo =
+   518:                 std::max<uint64_t>(
+   519:                     kCdPseudoLbnStart,
+   520:                     imagePath.empty() ? kCdPseudoLbnStart : totalSectors + 1u);
+   521: 
+   522:             if (firstPseudo > 0xFFFFFFFEull)
+   523:             {
+   524:                 g_lastCdError = -1;
+   525:                 return false;
+--- cdImage : line 512 ---
+   503:             g_cdSourceRootPath = rootPath;
+   504:             g_cdSourceImageBytes = imageBytes;
+   505:             g_cdSourceImageWriteTime = imageWriteTime;
+   506:             g_cdSourceImageWriteTimeValid = imageWriteTimeValid;
+   507: 
+   508:             // Keep the existing image-size cache synchronized with the
+   509:             // source-state cache. This prevents stale file-size results.
+   510:             g_cdImageSizePath = imagePath;
+   511:             g_cdImageSizeBytes = imageBytes;
+   512:             g_cdImageSizeValid = !imagePath.empty();
+   513: 
+   514:             const uint64_t totalSectors =
+   515:                 imageBytes / static_cast<uint64_t>(kCdSectorSize);
+   516: 
+   517:             const uint64_t firstPseudo =
+   518:                 std::max<uint64_t>(
+   519:                     kCdPseudoLbnStart,
+   520:                     imagePath.empty() ? kCdPseudoLbnStart : totalSectors + 1u);
+   521: 
+   522:             if (firstPseudo > 0xFFFFFFFEull)
+   523:             {
+   524:                 g_lastCdError = -1;
+   525:                 return false;
+   526:             }
+--- cdImage : line 541 ---
+   532:     }
+   533: 
+   534:     bool buildCdIsoIndex()
+   535:     {
+   536:         if (!ensureCdSourceState())
+   537:         {
+   538:             return false;
+   539:         }
+   540: 
+   541:         const std::filesystem::path imagePath = getCdImagePath();
+   542: 
+   543:         if (imagePath.empty())
+   544:         {
+   545:             return false;
+   546:         }
+   547: 
+   548:         const uint64_t imageBytes = g_cdSourceImageBytes;
+   549: 
+   550:         if (imageBytes < 17ull * kCdSectorSize)
+   551:         {
+   552:             g_lastCdError = -1;
+   553:             return false;
+   554:         }
+   555: 
+--- cdImage : line 780 ---
+   771:                                     });
+   772:                                 }
+   773:                             }
+   774:                             else
+   775:                             {
+   776:                                 CdFileEntry entry{};
+   777:                                 entry.sizeBytes = dataLength;
+   778:                                 entry.baseLbn = extent;
+   779:                                 entry.sectors = sectorsForBytes(dataLength);
+   780:                                 entry.source = CdFileSource::CdImage;
+   781: 
+   782:                                 g_cdIsoFilesByKey.emplace(key, entry);
+   783:                             }
+   784:                         }
+   785:                     }
+   786:                 }
+   787: 
+   788:                 offset += recordLength;
+   789:             }
+   790:         }
+   791: 
+   792:         g_cdIsoIndexImagePath = imagePath;
+   793:         g_cdIsoIndexImageBytes = imageBytes;
+   794:         g_cdIsoIndexBuilt = true;
+--- cdImage : line 823 ---
+   814:         auto existing = g_cdFilesByKey.find(key);
+   815: 
+   816:         if (existing != g_cdFilesByKey.end())
+   817:         {
+   818:             entryOut = existing->second;
+   819:             g_lastCdError = 0;
+   820:             return true;
+   821:         }
+   822: 
+   823:         if (!getCdImagePath().empty() && buildCdIsoIndex())
+   824:         {
+   825:             auto isoEntry = g_cdIsoFilesByKey.find(key);
+   826: 
+   827:             if (isoEntry != g_cdIsoFilesByKey.end())
+   828:             {
+   829:                 entryOut = isoEntry->second;
+   830:                 g_cdFilesByKey.emplace(key, entryOut);
+   831:                 g_lastCdError = 0;
+   832:                 return true;
+   833:             }
+   834:         }
+   835: 
+   836:         // ISO lookup did not resolve the path. Preserve the existing
+   837:         // loose-file fallback behavior.
+--- cdImage : line 986 ---
+   977:                 continue;
+   978:             }
+   979: 
+   980:             if (requestedEnd > entryEnd)
+   981:             {
+   982:                 g_lastCdError = -1;
+   983:                 return false;
+   984:             }
+   985: 
+   986:             if (entry.source == CdFileSource::CdImage)
+   987:             {
+   988:                 const uint64_t offset =
+   989:                     static_cast<uint64_t>(lbn) * kCdSectorSize;
+   990: 
+   991:                 return readIsoImageRange(
+   992:                     getCdImagePath(), offset, dst, byteCount);
+   993:             }
+   994: 
+   995:             const uint64_t relativeLbn =
+   996:                 static_cast<uint64_t>(lbn) - entryStart;
+   997: 
+   998:             const uint64_t offset = relativeLbn * kCdSectorSize;
+   999: 
+  1000:             return readHostRange(
+--- cdImage : line 992 ---
+   983:                 return false;
+   984:             }
+   985: 
+   986:             if (entry.source == CdFileSource::CdImage)
+   987:             {
+   988:                 const uint64_t offset =
+   989:                     static_cast<uint64_t>(lbn) * kCdSectorSize;
+   990: 
+   991:                 return readIsoImageRange(
+   992:                     getCdImagePath(), offset, dst, byteCount);
+   993:             }
+   994: 
+   995:             const uint64_t relativeLbn =
+   996:                 static_cast<uint64_t>(lbn) - entryStart;
+   997: 
+   998:             const uint64_t offset = relativeLbn * kCdSectorSize;
+   999: 
+  1000:             return readHostRange(
+  1001:                 entry.hostPath, offset, dst, byteCount);
+  1002:         }
+  1003: 
+  1004:         const std::filesystem::path cdImage = getCdImagePath();
+  1005: 
+  1006:         if (!cdImage.empty())
+--- cdImage : line 1004 ---
+   995:             const uint64_t relativeLbn =
+   996:                 static_cast<uint64_t>(lbn) - entryStart;
+   997: 
+   998:             const uint64_t offset = relativeLbn * kCdSectorSize;
+   999: 
+  1000:             return readHostRange(
+  1001:                 entry.hostPath, offset, dst, byteCount);
+  1002:         }
+  1003: 
+  1004:         const std::filesystem::path cdImage = getCdImagePath();
+  1005: 
+  1006:         if (!cdImage.empty())
+  1007:         {
+  1008:             uint64_t totalSectors = 0;
+  1009: 
+  1010:             if (tryGetCdImageTotalSectors(totalSectors))
+  1011:             {
+  1012:                 if (static_cast<uint64_t>(lbn) >= totalSectors ||
+  1013:                     requestedEnd > totalSectors)
+  1014:                 {
+  1015:                     g_lastCdError = -1;
+  1016:                     return false;
+  1017:                 }
+  1018:             }
+--- cdImage : line 1006 ---
+   997: 
+   998:             const uint64_t offset = relativeLbn * kCdSectorSize;
+   999: 
+  1000:             return readHostRange(
+  1001:                 entry.hostPath, offset, dst, byteCount);
+  1002:         }
+  1003: 
+  1004:         const std::filesystem::path cdImage = getCdImagePath();
+  1005: 
+  1006:         if (!cdImage.empty())
+  1007:         {
+  1008:             uint64_t totalSectors = 0;
+  1009: 
+  1010:             if (tryGetCdImageTotalSectors(totalSectors))
+  1011:             {
+  1012:                 if (static_cast<uint64_t>(lbn) >= totalSectors ||
+  1013:                     requestedEnd > totalSectors)
+  1014:                 {
+  1015:                     g_lastCdError = -1;
+  1016:                     return false;
+  1017:                 }
+  1018:             }
+  1019: 
+  1020:             const uint64_t offset =
+--- cdImage : line 1010 ---
+  1001:                 entry.hostPath, offset, dst, byteCount);
+  1002:         }
+  1003: 
+  1004:         const std::filesystem::path cdImage = getCdImagePath();
+  1005: 
+  1006:         if (!cdImage.empty())
+  1007:         {
+  1008:             uint64_t totalSectors = 0;
+  1009: 
+  1010:             if (tryGetCdImageTotalSectors(totalSectors))
+  1011:             {
+  1012:                 if (static_cast<uint64_t>(lbn) >= totalSectors ||
+  1013:                     requestedEnd > totalSectors)
+  1014:                 {
+  1015:                     g_lastCdError = -1;
+  1016:                     return false;
+  1017:                 }
+  1018:             }
+  1019: 
+  1020:             const uint64_t offset =
+  1021:                 static_cast<uint64_t>(lbn) * kCdSectorSize;
+  1022: 
+  1023:             return readHostRange(cdImage, offset, dst, byteCount);
+  1024:         }
+--- cdImage : line 1023 ---
+  1014:                 {
+  1015:                     g_lastCdError = -1;
+  1016:                     return false;
+  1017:                 }
+  1018:             }
+  1019: 
+  1020:             const uint64_t offset =
+  1021:                 static_cast<uint64_t>(lbn) * kCdSectorSize;
+  1022: 
+  1023:             return readHostRange(cdImage, offset, dst, byteCount);
+  1024:         }
+  1025: 
+  1026:         std::cerr << "sceCdRead unresolved LBN 0x" << std::hex << lbn
+  1027:                   << " sectors=" << std::dec << sectors
+  1028:                   << " (no mapped file and no configured CD image)" << std::endl;
+  1029: 
+  1030:         g_lastCdError = -1;
+  1031:         return false;
+  1032:     }
+  1033: 
+  1034:     bool isResolvableCdLbn(uint32_t lbn)
+  1035:     {
+  1036:         if (!ensureCdSourceState())
+  1037:         {
+--- cdImage : line 1055 ---
+  1046:             if (static_cast<uint64_t>(lbn) >= start &&
+  1047:                 static_cast<uint64_t>(lbn) < end)
+  1048:             {
+  1049:                 return true;
+  1050:             }
+  1051:         }
+  1052: 
+  1053:         uint64_t totalSectors = 0;
+  1054: 
+  1055:         if (tryGetCdImageTotalSectors(totalSectors))
+  1056:         {
+  1057:             return static_cast<uint64_t>(lbn) < totalSectors;
+  1058:         }
+  1059: 
+  1060:         return false;
+  1061:     }
+  1062: 
+  1063:     bool findRegisteredCdFileForLbn(uint32_t lbn, CdFileEntry &entryOut)
+  1064:     {
+  1065:         if (!ensureCdSourceState())
+  1066:         {
+  1067:             return false;
+  1068:         }
+  1069: 
+
+========== FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp ==========
+Line count: 1012
+--- registerCdFile : line 619 ---
+   610:                           << std::endl;
+   611:             }
+   612:             ++emptyNormalizedCount;
+   613:             g_lastCdError = -1;
+   614:             setReturnS32(ctx, 0);
+   615:             return;
+   616:         }
+   617: 
+   618:         CdFileEntry entry;
+   619:         bool found = registerCdFile(path, entry);
+   620:         CdFileEntry resolvedEntry = entry;
+   621:         std::string resolvedPath;
+   622: 
+   623:         if (!found)
+   624:         {
+   625:             static std::string lastFailedPath;
+   626:             static uint32_t samePathFailCount = 0;
+   627:             if (path == lastFailedPath)
+   628:             {
+   629:                 ++samePathFailCount;
+   630:             }
+   631:             else
+   632:             {
+   633:                 lastFailedPath = path;
+--- cdImage : line 181 ---
+   172:     CdDebugSnapshot getCdDebugSnapshot()
+   173:     {
+   174:         CdDebugSnapshot snapshot{};
+   175:         snapshot.initialized = g_cdInitialized;
+   176:         snapshot.lastError = g_lastCdError;
+   177:         snapshot.mode = g_cdMode;
+   178:         snapshot.streamingLbn = g_cdStreamingLbn;
+   179:         snapshot.streamingEndLbn = g_cdStreamingEndLbn;
+   180:         snapshot.nextPseudoLbn = g_nextPseudoLbn;
+   181:         snapshot.imageSizeBytes = g_cdImageSizeBytes;
+   182:         snapshot.imageSizeValid = g_cdImageSizeValid;
+   183:         snapshot.cdRoot = getCdRootPath();
+   184:         snapshot.cdImage = getCdImagePath();
+   185:         snapshot.imageSizePath = g_cdImageSizePath;
+   186:         snapshot.leafIndexRoot = g_cdLeafIndexRoot;
+   187:         snapshot.leafIndexBuilt = g_cdLeafIndexBuilt;
+   188:         snapshot.leafIndexCount = g_cdLeafIndex.size();
+   189:         snapshot.loosePathIndexCount = g_cdLoosePathIndex.size();
+   190: 
+   191:         snapshot.files.reserve(g_cdFilesByKey.size());
+   192:         for (const auto &[key, entry] : g_cdFilesByKey)
+   193:         {
+   194:             CdDebugFileEntry row{};
+   195:             row.key = key;
+--- cdImage : line 182 ---
+   173:     {
+   174:         CdDebugSnapshot snapshot{};
+   175:         snapshot.initialized = g_cdInitialized;
+   176:         snapshot.lastError = g_lastCdError;
+   177:         snapshot.mode = g_cdMode;
+   178:         snapshot.streamingLbn = g_cdStreamingLbn;
+   179:         snapshot.streamingEndLbn = g_cdStreamingEndLbn;
+   180:         snapshot.nextPseudoLbn = g_nextPseudoLbn;
+   181:         snapshot.imageSizeBytes = g_cdImageSizeBytes;
+   182:         snapshot.imageSizeValid = g_cdImageSizeValid;
+   183:         snapshot.cdRoot = getCdRootPath();
+   184:         snapshot.cdImage = getCdImagePath();
+   185:         snapshot.imageSizePath = g_cdImageSizePath;
+   186:         snapshot.leafIndexRoot = g_cdLeafIndexRoot;
+   187:         snapshot.leafIndexBuilt = g_cdLeafIndexBuilt;
+   188:         snapshot.leafIndexCount = g_cdLeafIndex.size();
+   189:         snapshot.loosePathIndexCount = g_cdLoosePathIndex.size();
+   190: 
+   191:         snapshot.files.reserve(g_cdFilesByKey.size());
+   192:         for (const auto &[key, entry] : g_cdFilesByKey)
+   193:         {
+   194:             CdDebugFileEntry row{};
+   195:             row.key = key;
+   196:             row.hostPath = entry.hostPath;
+--- cdImage : line 184 ---
+   175:         snapshot.initialized = g_cdInitialized;
+   176:         snapshot.lastError = g_lastCdError;
+   177:         snapshot.mode = g_cdMode;
+   178:         snapshot.streamingLbn = g_cdStreamingLbn;
+   179:         snapshot.streamingEndLbn = g_cdStreamingEndLbn;
+   180:         snapshot.nextPseudoLbn = g_nextPseudoLbn;
+   181:         snapshot.imageSizeBytes = g_cdImageSizeBytes;
+   182:         snapshot.imageSizeValid = g_cdImageSizeValid;
+   183:         snapshot.cdRoot = getCdRootPath();
+   184:         snapshot.cdImage = getCdImagePath();
+   185:         snapshot.imageSizePath = g_cdImageSizePath;
+   186:         snapshot.leafIndexRoot = g_cdLeafIndexRoot;
+   187:         snapshot.leafIndexBuilt = g_cdLeafIndexBuilt;
+   188:         snapshot.leafIndexCount = g_cdLeafIndex.size();
+   189:         snapshot.loosePathIndexCount = g_cdLoosePathIndex.size();
+   190: 
+   191:         snapshot.files.reserve(g_cdFilesByKey.size());
+   192:         for (const auto &[key, entry] : g_cdFilesByKey)
+   193:         {
+   194:             CdDebugFileEntry row{};
+   195:             row.key = key;
+   196:             row.hostPath = entry.hostPath;
+   197:             row.sizeBytes = entry.sizeBytes;
+   198:             row.baseLbn = entry.baseLbn;
+--- cdImage : line 185 ---
+   176:         snapshot.lastError = g_lastCdError;
+   177:         snapshot.mode = g_cdMode;
+   178:         snapshot.streamingLbn = g_cdStreamingLbn;
+   179:         snapshot.streamingEndLbn = g_cdStreamingEndLbn;
+   180:         snapshot.nextPseudoLbn = g_nextPseudoLbn;
+   181:         snapshot.imageSizeBytes = g_cdImageSizeBytes;
+   182:         snapshot.imageSizeValid = g_cdImageSizeValid;
+   183:         snapshot.cdRoot = getCdRootPath();
+   184:         snapshot.cdImage = getCdImagePath();
+   185:         snapshot.imageSizePath = g_cdImageSizePath;
+   186:         snapshot.leafIndexRoot = g_cdLeafIndexRoot;
+   187:         snapshot.leafIndexBuilt = g_cdLeafIndexBuilt;
+   188:         snapshot.leafIndexCount = g_cdLeafIndex.size();
+   189:         snapshot.loosePathIndexCount = g_cdLoosePathIndex.size();
+   190: 
+   191:         snapshot.files.reserve(g_cdFilesByKey.size());
+   192:         for (const auto &[key, entry] : g_cdFilesByKey)
+   193:         {
+   194:             CdDebugFileEntry row{};
+   195:             row.key = key;
+   196:             row.hostPath = entry.hostPath;
+   197:             row.sizeBytes = entry.sizeBytes;
+   198:             row.baseLbn = entry.baseLbn;
+   199:             row.sectors = entry.sectors;
+
+========== FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp ==========
+Line count: 537
+--- cdImage : line 282 ---
+   273: }
+   274: 
+   275: std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+--- cdImage : line 283 ---
+   274: 
+   275: std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+--- translateGuestPath : line 294 ---
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+   298:     std::filesystem::path hostPath;
+   299:     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+   300:         return {};
+   301:     return hostPath.string();
+   302: }
+   303: 
+   304: uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+   305: {
+   306:     if (path.empty())
+   307:     {
+   308:         return 0u;
+--- openHostFile : line 304 ---
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+   298:     std::filesystem::path hostPath;
+   299:     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+   300:         return {};
+   301:     return hostPath.string();
+   302: }
+   303: 
+   304: uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+   305: {
+   306:     if (path.empty())
+   307:     {
+   308:         return 0u;
+   309:     }
+   310: 
+   311:     const std::filesystem::path hostPath{std::string(path)};
+   312: #if defined(_WIN32)
+   313:     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
+   314: #else
+   315:     std::FILE *stream = std::fopen(hostPath.string().c_str(), "rb");
+   316: #endif
+   317:     if (!stream)
+   318:     {
+
+========== FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\runtime\ps2_iop_host.h ==========
+FILE NOT FOUND
+
+========== FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\runtime\ps2_runtime.h ==========
+FILE NOT FOUND
+
+Estimated execution time: 3–15 seconds seconds
+Actual execution time: 0.05 seconds
+Report path: D:\Downloads\MarkOfKri_Audits\MARK_OF_KRI_ISO_READER_REUSE_20261130_054241.txt
