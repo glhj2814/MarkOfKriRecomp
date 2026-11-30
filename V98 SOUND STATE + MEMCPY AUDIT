@@ -1,0 +1,3962 @@
+MARK OF KRI — V98 SOUND STATE + MEMCPY AUDIT
+Started: 2026-11-30 06:59:39
+Estimated duration: 1-3 minutes
+Mode: READ ONLY
+
+============================================================
+SECTION 1 — ISO INTEGRITY
+============================================================
+ISO: D:\Downloads\Mark of Kri, The (USA)\Mark of Kri, The (USA).iso
+Physical bytes: 2697428992
+Last write: 08/14/2014 14:25:11
+
+FILE: D:\Downloads\MarkOfKri_Audits\V96_COMBINED_ISO_SOUND_20261130_065425\V96_REPORT.txt
+PATTERN: ISO RESULT
+LINE 40: ISO RESULT: PASS — descriptor, directory traversal, file extents, expected boot files, and file hashing passed.
+  PRE: Hash failures: 0
+  PRE: Bytes hashed: 2695018215
+  POST: 
+  POST: ============================================================
+PATTERN: 523 files
+NO MATCH
+PATTERN: hash failures
+LINE 38: Hash failures: 0
+  PRE: Hashing discovered ISO files (SHA-256)...
+  PRE: Files hashed: 523
+  POST: Bytes hashed: 2695018215
+  POST: ISO RESULT: PASS — descriptor, directory traversal, file extents, expected boot files, and file hashing passed.
+PATTERN: Physical bytes
+LINE 10: Physical bytes: 2697428992
+  PRE: ============================================================
+  PRE: ISO path: D:\Downloads\Mark of Kri, The (USA)\Mark of Kri, The (USA).iso
+  POST: Last modified: 08/14/2014 14:25:11
+  POST: Primary descriptor type: 1
+PATTERN: Declared bytes
+NO MATCH
+
+============================================================
+SECTION 2 — SOUND STATE / CD IMPLEMENTATION
+============================================================
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\emulator\imports\iop_cdvd.cpp
+PATTERN: case 6:.*sceCdRead
+LINE 231:             case 6: // sceCdRead
+  PRE:                     completionCallback.reset();
+  PRE:                 }
+  PRE:                 lastError = kCdvdErrorNone;
+  PRE:                 cpu.gpr[2] = 1u;
+  PRE:                 return true;
+  PRE: 
+  PRE:             case 5: // sceCdStandby
+  PRE:                 cpu.gpr[2] = 1u;
+  PRE:                 return true;
+  PRE: 
+  POST:                 if (readSectors(a0, a1, a2))
+  POST:                 {
+  POST:                     signalCommandComplete();
+  POST:                     if (callback.address != 0u)
+  POST:                     {
+  POST:                         completionCallback = CompletionCallback{
+  POST:                             callback.address,
+  POST:                             callback.gp,
+  POST:                             kCdvdCallbackRead,
+  POST:                         };
+PATTERN: case 11:.*sceCdSync
+LINE 272:             case 11: // sceCdSync
+  PRE:                 return true;
+  PRE: 
+  PRE:             case 8: // sceCdGetError
+  PRE:                 cpu.gpr[2] = lastError;
+  PRE:                 return true;
+  PRE: 
+  PRE:             case 10: // sceCdSearchFile
+  PRE:                 cpu.gpr[2] = searchFile(a0, a1) ? 1u : 0u;
+  PRE:                 return true;
+  PRE: 
+  POST:                 cpu.gpr[2] = 0u;
+  POST:                 return true;
+  POST: 
+  POST:             case 12: // sceCdGetDiskType
+  POST:                 cpu.gpr[2] = kCdvdTypePs2Dvd;
+  POST:                 return true;
+  POST: 
+  POST:             case 13: // sceCdDiskReady
+  POST:                 cpu.gpr[2] = kCdvdReadyComplete;
+  POST:                 return true;
+PATTERN: signalCommandComplete
+LINE 234:                     signalCommandComplete();
+  PRE:                 cpu.gpr[2] = 1u;
+  PRE:                 return true;
+  PRE: 
+  PRE:             case 5: // sceCdStandby
+  PRE:                 cpu.gpr[2] = 1u;
+  PRE:                 return true;
+  PRE: 
+  PRE:             case 6: // sceCdRead
+  PRE:                 if (readSectors(a0, a1, a2))
+  PRE:                 {
+  POST:                     if (callback.address != 0u)
+  POST:                     {
+  POST:                         completionCallback = CompletionCallback{
+  POST:                             callback.address,
+  POST:                             callback.gp,
+  POST:                             kCdvdCallbackRead,
+  POST:                         };
+  POST:                     }
+  POST:                     cpu.gpr[2] = 1u;
+  POST:                 }
+LINE 252:                 signalCommandComplete();
+  PRE:                     }
+  PRE:                     cpu.gpr[2] = 1u;
+  PRE:                 }
+  PRE:                 else
+  PRE:                     cpu.gpr[2] = 0u;
+  PRE:                 return true;
+  PRE: 
+  PRE:             case 7: // sceCdSeek
+  PRE:                 currentLsn = a0;
+  PRE:                 lastError = kCdvdErrorNone;
+  POST:                 if (callback.address != 0u)
+  POST:                 {
+  POST:                     completionCallback = CompletionCallback{
+  POST:                         callback.address,
+  POST:                         callback.gp,
+  POST:                         kCdvdCallbackSeek,
+  POST:                     };
+  POST:                 }
+  POST:                 cpu.gpr[2] = 1u;
+  POST:                 return true;
+LINE 400:         void signalCommandComplete()
+  PRE:         int ensureInterruptEventFlag()
+  PRE:         {
+  PRE:             if (interruptEventFlagId == 0)
+  PRE:             {
+  PRE:                 interruptEventFlagId = kernel.createInternalEventFlag(
+  PRE:                     kEventFlagMulti, 0u, kCdvdInterruptReadyBits);
+  PRE:             }
+  PRE:             return interruptEventFlagId;
+  PRE:         }
+  PRE: 
+  POST:         {
+  POST:             if (interruptEventFlagId != 0)
+  POST:                 (void)kernel.setInternalEventFlag(interruptEventFlagId, kCdvdInterruptReadyBits);
+  POST:         }
+  POST: 
+  POST:         void closeFiles()
+  POST:         {
+  POST:             if (imageHandle != 0u)
+  POST:                 host.closeHostFile(imageHandle);
+  POST:             imageHandle = 0u;
+PATTERN: bool readSectors
+LINE 685:         bool readSectors(uint32_t lsn, uint32_t sectors, uint32_t destination)
+  PRE:             if (node->handle == 0u)
+  PRE:                 return false;
+  PRE: 
+  PRE:             std::memset(destination, 0, kSectorSize);
+  PRE:             const uint64_t offset = static_cast<uint64_t>(lsn - node->lsn) * kSectorSize;
+  PRE:             const size_t wanted = static_cast<size_t>(std::min<uint64_t>(kSectorSize, static_cast<uint64_t>(node->size) - offset));
+  PRE:             size_t bytesRead = 0u;
+  PRE:             return host.readHostFile(node->handle, offset, destination, wanted, bytesRead) && bytesRead == wanted;
+  PRE:         }
+  PRE: 
+  POST:         {
+  POST:             if (sectors == 0u)
+  POST:             {
+  POST:                 lastError = kCdvdErrorNone;
+  POST:                 return true;
+  POST:             }
+  POST:             const uint64_t byteCount64 = static_cast<uint64_t>(sectors) * kSectorSize;
+  POST:             if (byteCount64 > IopMemory::RamSize || !memory.ownsRamRange(destination, static_cast<size_t>(byteCount64)))
+  POST:             {
+  POST:                 lastError = kCdvdErrorRead;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp
+PATTERN: void sceCdRead
+LINE 234:     void sceCdRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:         if (!readCdSectors(entry.baseLbn, entry.sectors, bytes.data(), bytes.size()))
+  PRE:         {
+  PRE:             bytes.clear();
+  PRE:             return false;
+  PRE:         }
+  PRE:         return true;
+  PRE:     }
+  PRE: 
+  POST:     {
+  POST:         const uint32_t a0 = getRegU32(ctx, 4); // usually lbn
+  POST:         const uint32_t a1 = getRegU32(ctx, 5); // usually sector count
+  POST:         const uint32_t a2 = getRegU32(ctx, 6); // usually destination buffer
+  POST: 
+  POST:         struct CdReadArgs
+  POST:         {
+  POST:             uint32_t lbn = 0;
+LINE 495:     void sceCdReadChain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:         const uint32_t minutes = fromBcd(pos[0]);
+  PRE:         const uint32_t seconds = fromBcd(pos[1]);
+  PRE:         const uint32_t sectors = fromBcd(pos[2]);
+  PRE:         const uint32_t absolute = (minutes * 60 * 75) + (seconds * 75) + sectors;
+  PRE:         const int32_t lsn = static_cast<int32_t>(absolute) - 150;
+  PRE:         setReturnS32(ctx, lsn);
+  PRE:     }
+  PRE: 
+  POST:     {
+  POST:         uint32_t chainAddr = getRegU32(ctx, 4);
+  POST:         bool ok = true;
+  POST: 
+  POST:         for (int i = 0; i < 64; ++i)
+  POST:         {
+  POST:             uint32_t *entry = reinterpret_cast<uint32_t *>(getMemPtr(rdram, chainAddr + (i * 16)));
+  POST:             if (!entry)
+LINE 537:     void sceCdReadClock(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:             }
+  PRE: 
+  PRE:             g_cdStreamingLbn = lbn + sectors;
+  PRE:         }
+  PRE: 
+  PRE:         setReturnS32(ctx, ok ? 1 : 0);
+  PRE:     }
+  PRE: 
+  POST:     {
+  POST:         uint32_t clockAddr = getRegU32(ctx, 4);
+  POST:         uint8_t *clockData = getMemPtr(rdram, clockAddr);
+  POST:         if (!clockData)
+  POST:         {
+  POST:             setReturnS32(ctx, 0);
+  POST:             return;
+  POST:         }
+LINE 567:     void sceCdReadIOPm(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:         clockData[3] = toBcd(static_cast<uint32_t>(localTm.tm_hour));
+  PRE:         clockData[4] = 0;
+  PRE:         clockData[5] = toBcd(static_cast<uint32_t>(localTm.tm_mday));
+  PRE:         clockData[6] = toBcd(static_cast<uint32_t>(localTm.tm_mon + 1));
+  PRE:         clockData[7] = toBcd(static_cast<uint32_t>((localTm.tm_year + 1900) % 100));
+  PRE:         setReturnS32(ctx, 1);
+  PRE:     }
+  PRE: 
+  POST:     {
+  POST:         // The buffer is an IOP address; writing it into EE RAM corrupts the EE and leaves the IOP buffer stale.
+  POST:         const uint32_t lbn = getRegU32(ctx, 4);
+  POST:         const uint32_t sectors = getRegU32(ctx, 5);
+  POST:         const uint32_t iopBuffer = getRegU32(ctx, 6);
+  POST:         constexpr uint32_t kIopRamSize = 2u * 1024u * 1024u;
+  POST:         std::vector<uint8_t> data(static_cast<size_t>(sectors) * kCdSectorSize);
+  POST:         const bool ok = runtime && sectors != 0u && sectors <= kIopRamSize / kCdSectorSize &&
+PATTERN: void sceCdSync
+LINE 353:     void sceCdSync(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:             g_cdStreamingLbn = selected.lbn + selected.sectors;
+  PRE:             setReturnS32(ctx, 1); // command accepted/success
+  PRE:             return;
+  PRE:         }
+  PRE: 
+  PRE:         setReturnS32(ctx, 0);
+  PRE:     }
+  PRE: 
+  POST:     {
+  POST:         setReturnS32(ctx, 0); // 0 = completed/not busy
+  POST:     }
+  POST: 
+  POST:     void sceCdGetError(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  POST:     {
+  POST:         setReturnS32(ctx, g_lastCdError);
+  POST:     }
+LINE 1025:     void sceCdSyncS(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:     {
+  PRE:         updateCdStreamProduction(runtime);
+  PRE:         g_cdStreamTiming.active = false;
+  PRE:         g_cdStreamTiming.paused = false;
+  PRE:         notifyMpegCdStreamEof(runtime);
+  PRE:         setReturnS32(ctx, 1);
+  PRE:     }
+  PRE: 
+  POST:     {
+  POST:         setReturnS32(ctx, 0);
+  POST:     }
+  POST: 
+  POST:     void sceCdTrayReq(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  POST:     {
+  POST:         uint32_t statusPtr = getRegU32(ctx, 5);
+  POST:         if (uint32_t *status = reinterpret_cast<uint32_t *>(getMemPtr(rdram, statusPtr)); status)
+PATTERN: readCdSectors
+LINE 226:         if (!readCdSectors(entry.baseLbn, entry.sectors, bytes.data(), bytes.size()))
+  PRE:             entry.sizeBytes == 0u ||
+  PRE:             entry.sectors == 0u ||
+  PRE:             entry.sizeBytes > kMaxCdModuleImageSize)
+  PRE:         {
+  PRE:             return false;
+  PRE:         }
+  PRE: 
+  PRE:         bytes.resize(entry.sizeBytes);
+  POST:         {
+  POST:             bytes.clear();
+  POST:             return false;
+  POST:         }
+  POST:         return true;
+  POST:     }
+  POST: 
+  POST:     void sceCdRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+LINE 270:             return readCdSectors(args.lbn, args.sectors, rdram + offset, bytes);
+  PRE:         {
+  PRE:             const uint32_t offset = args.buf & PS2_RAM_MASK;
+  PRE:             const size_t bytes = clampReadBytes(args.sectors, offset);
+  PRE:             if (bytes == 0)
+  PRE:             {
+  PRE:                 return true;
+  PRE:             }
+  PRE: 
+  POST:         };
+  POST: 
+  POST:         CdReadArgs selected{a0, a1, a2, "a0/a1/a2"};
+  POST:         bool ok = tryRead(selected);
+  POST: 
+  POST:         if (!ok)
+  POST:         {
+  POST:             // Some game-side wrappers use a nonstandard register layout.
+LINE 525:             if (!readCdSectors(lbn, sectors, rdram + offset, bytes))
+  PRE:             uint32_t offset = buf & PS2_RAM_MASK;
+  PRE:             size_t bytes = static_cast<size_t>(sectors) * kCdSectorSize;
+  PRE:             const size_t maxBytes = PS2_RAM_SIZE - offset;
+  PRE:             if (bytes > maxBytes)
+  PRE:             {
+  PRE:                 bytes = maxBytes;
+  PRE:             }
+  PRE: 
+  POST:             {
+  POST:                 ok = false;
+  POST:                 break;
+  POST:             }
+  POST: 
+  POST:             g_cdStreamingLbn = lbn + sectors;
+  POST:         }
+  POST: 
+LINE 576:                         readCdSectors(lbn, sectors, data.data(), data.size()) &&
+  PRE:     {
+  PRE:         // The buffer is an IOP address; writing it into EE RAM corrupts the EE and leaves the IOP buffer stale.
+  PRE:         const uint32_t lbn = getRegU32(ctx, 4);
+  PRE:         const uint32_t sectors = getRegU32(ctx, 5);
+  PRE:         const uint32_t iopBuffer = getRegU32(ctx, 6);
+  PRE:         constexpr uint32_t kIopRamSize = 2u * 1024u * 1024u;
+  PRE:         std::vector<uint8_t> data(static_cast<size_t>(sectors) * kCdSectorSize);
+  PRE:         const bool ok = runtime && sectors != 0u && sectors <= kIopRamSize / kCdSectorSize &&
+  POST:                         runtime->writeIopMemory(iopBuffer, data.data(), data.size());
+  POST:         if (!ok)
+  POST:         {
+  POST:             std::cerr << "[sceCdReadIOPm] failed lbn=0x" << std::hex << lbn << " sectors=0x" << sectors
+  POST:                       << " iopBuffer=0x" << iopBuffer << std::dec << std::endl;
+  POST:         }
+  POST:         if (ok)
+  POST:             g_cdStreamingLbn = lbn + sectors;
+LINE 861:                 if (!readCdSectors(readLbn, sectors, rdram + offset, readBytes))
+  PRE:                 {
+  PRE:                     g_lastCdError = -1;
+  PRE:                     finishCdStRead(rdram, ctx, state, g_lastCdError);
+  PRE:                     return;
+  PRE:                 }
+  PRE: 
+  PRE:                 const uint32_t readLbn = g_cdStreamingLbn;
+  PRE:                 const size_t readBytes = static_cast<size_t>(sectors) * kCdSectorSize;
+  POST:                 {
+  POST:                     finishCdStRead(rdram, ctx, state, g_lastCdError);
+  POST:                     return;
+  POST:                 }
+  POST: 
+  POST:                 g_cdStreamingLbn += sectors;
+  POST:                 if (runtime == nullptr)
+  POST:                 {
+PATTERN: g_cdStreamingLbn
+LINE 68:             if (g_cdStreamingEndLbn == 0xFFFFFFFFu || g_cdStreamingEndLbn < g_cdStreamingLbn)
+  PRE:             g_cdStreamTiming.producedSectors = 0u;
+  PRE:             g_cdStreamTiming.consumedSectors = 0u;
+  PRE:             g_cdStreamTiming.productionRemainder = 0u;
+  PRE:             g_cdStreamTiming.lastVSyncTick = currentCdStreamTick(runtime);
+  PRE:         }
+  PRE: 
+  PRE:         uint64_t totalCdStreamSectors()
+  PRE:         {
+  POST:             {
+  POST:                 return std::numeric_limits<uint64_t>::max();
+  POST:             }
+  POST:             return g_cdStreamTiming.consumedSectors + static_cast<uint64_t>(g_cdStreamingEndLbn - g_cdStreamingLbn);
+  POST:         }
+  POST: 
+  POST:         void updateCdStreamProduction(PS2Runtime *runtime)
+  POST:         {
+LINE 72:             return g_cdStreamTiming.consumedSectors + static_cast<uint64_t>(g_cdStreamingEndLbn - g_cdStreamingLbn);
+  PRE:         }
+  PRE: 
+  PRE:         uint64_t totalCdStreamSectors()
+  PRE:         {
+  PRE:             if (g_cdStreamingEndLbn == 0xFFFFFFFFu || g_cdStreamingEndLbn < g_cdStreamingLbn)
+  PRE:             {
+  PRE:                 return std::numeric_limits<uint64_t>::max();
+  PRE:             }
+  POST:         }
+  POST: 
+  POST:         void updateCdStreamProduction(PS2Runtime *runtime)
+  POST:         {
+  POST:             if (!g_cdStreamTiming.active || g_cdStreamTiming.paused || runtime == nullptr)
+  POST:             {
+  POST:                 return;
+  POST:             }
+LINE 166:             g_cdStreamingLbn = lbn;
+  PRE:                                                 : 0u;
+  PRE:             const uint64_t unitsPerTick = static_cast<uint64_t>(g_cdStreamTiming.sectorsPerSecond) * kNtScFieldsPerSecondDenominator;
+  PRE:             const uint64_t ticks = std::max<uint64_t>(1u, (remainingUnits + unitsPerTick - 1u) / unitsPerTick);
+  PRE:             return now + ticks;
+  PRE:         }
+  PRE: 
+  PRE:         void restartCdStreamAt(uint32_t lbn, PS2Runtime *runtime)
+  PRE:         {
+  POST:             g_cdStreamingEndLbn = cdStreamingEndLbnForStart(lbn);
+  POST:             resetCdStreamProduction(runtime);
+  POST:         }
+  POST:     }
+  POST: 
+  POST:     CdDebugSnapshot getCdDebugSnapshot()
+  POST:     {
+  POST:         CdDebugSnapshot snapshot{};
+LINE 178:         snapshot.streamingLbn = g_cdStreamingLbn;
+  PRE:     }
+  PRE: 
+  PRE:     CdDebugSnapshot getCdDebugSnapshot()
+  PRE:     {
+  PRE:         CdDebugSnapshot snapshot{};
+  PRE:         snapshot.initialized = g_cdInitialized;
+  PRE:         snapshot.lastError = g_lastCdError;
+  PRE:         snapshot.mode = g_cdMode;
+  POST:         snapshot.streamingEndLbn = g_cdStreamingEndLbn;
+  POST:         snapshot.nextPseudoLbn = g_nextPseudoLbn;
+  POST:         snapshot.imageSizeBytes = g_cdImageSizeBytes;
+  POST:         snapshot.imageSizeValid = g_cdImageSizeValid;
+  POST:         snapshot.cdRoot = getCdRootPath();
+  POST:         snapshot.cdImage = getCdImagePath();
+  POST:         snapshot.imageSizePath = g_cdImageSizePath;
+  POST:         snapshot.leafIndexRoot = g_cdLeafIndexRoot;
+LINE 345:             g_cdStreamingLbn = selected.lbn + selected.sectors;
+  PRE:                               << " a2=0x" << a2 << std::dec << std::endl;
+  PRE:                     ++unresolvedLogCount;
+  PRE:                 }
+  PRE:             }
+  PRE:         }
+  PRE: 
+  PRE:         if (ok)
+  PRE:         {
+  POST:             setReturnS32(ctx, 1); // command accepted/success
+  POST:             return;
+  POST:         }
+  POST: 
+  POST:         setReturnS32(ctx, 0);
+  POST:     }
+  POST: 
+  POST:     void sceCdSync(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+LINE 411:         setReturnU32(ctx, g_cdStreamingLbn);
+  PRE:     void sceCdGetDiskType(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:     {
+  PRE:         // SCECdPS2DVD
+  PRE:         setReturnS32(ctx, 0x14);
+  PRE:     }
+  PRE: 
+  PRE:     void sceCdGetReadPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  PRE:     {
+  POST:     }
+  POST: 
+  POST:     void sceCdGetToc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  POST:     {
+  POST:         uint32_t tocAddr = getRegU32(ctx, 4);
+  POST:         if (uint8_t *toc = getMemPtr(rdram, tocAddr))
+  POST:         {
+  POST:             std::memset(toc, 0, 1024);
+LINE 531:             g_cdStreamingLbn = lbn + sectors;
+  PRE:             }
+  PRE: 
+  PRE:             if (!readCdSectors(lbn, sectors, rdram + offset, bytes))
+  PRE:             {
+  PRE:                 ok = false;
+  PRE:                 break;
+  PRE:             }
+  PRE: 
+  POST:         }
+  POST: 
+  POST:         setReturnS32(ctx, ok ? 1 : 0);
+  POST:     }
+  POST: 
+  POST:     void sceCdReadClock(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  POST:     {
+  POST:         uint32_t clockAddr = getRegU32(ctx, 4);
+LINE 584:             g_cdStreamingLbn = lbn + sectors;
+  PRE:                         readCdSectors(lbn, sectors, data.data(), data.size()) &&
+  PRE:                         runtime->writeIopMemory(iopBuffer, data.data(), data.size());
+  PRE:         if (!ok)
+  PRE:         {
+  PRE:             std::cerr << "[sceCdReadIOPm] failed lbn=0x" << std::hex << lbn << " sectors=0x" << sectors
+  PRE:                       << " iopBuffer=0x" << iopBuffer << std::dec << std::endl;
+  PRE:         }
+  PRE:         if (ok)
+  POST:         setReturnS32(ctx, ok ? 1 : 0);
+  POST:     }
+  POST: 
+  POST:     void sceCdSearchFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  POST:     {
+  POST:         uint32_t fileAddr = getRegU32(ctx, 4);
+  POST:         uint32_t pathAddr = getRegU32(ctx, 5);
+  POST:         const std::string path = readPs2CStringBounded(rdram, pathAddr, 260);
+LINE 681:         g_cdStreamingLbn = resolvedEntry.baseLbn;
+  PRE: 
+  PRE:         if (!writeCdSearchResult(rdram, fileAddr, path, resolvedEntry))
+  PRE:         {
+  PRE:             g_lastCdError = -1;
+  PRE:             setReturnS32(ctx, 0);
+  PRE:             return;
+  PRE:         }
+  PRE: 
+  POST:         g_cdStreamingEndLbn = resolvedEntry.baseLbn + resolvedEntry.sectors;
+  POST:         if (shouldTrace)
+  POST:         {
+  POST:             RUNTIME_LOG("[sceCdSearchFile:ok] path=\"" << sanitizeForLog(path)
+  POST:                                                        << "\" lsn=0x" << std::hex << resolvedEntry.baseLbn
+  POST:                                                        << " size=0x" << resolvedEntry.sizeBytes
+  POST:                                                        << " sectors=0x" << resolvedEntry.sectors
+  POST:                                                        << std::dec << std::endl);
+LINE 787:                     if (g_cdStreamingLbn >= g_cdStreamingEndLbn)
+  PRE:             }
+  PRE: 
+  PRE:             for (;;)
+  PRE:             {
+  PRE:                 uint32_t remaining = state.requestedSectors - state.sectorsRead;
+  PRE:                 bool atEnd = false;
+  PRE:                 if (g_cdStreamingEndLbn != 0xFFFFFFFFu)
+  PRE:                 {
+  POST:                     {
+  POST:                         remaining = 0u;
+  POST:                         atEnd = true;
+  POST:                     }
+  POST:                     else
+  POST:                     {
+  POST:                         const uint32_t streamRemaining = g_cdStreamingEndLbn - g_cdStreamingLbn;
+  POST:                         if (remaining > streamRemaining)
+LINE 794:                         const uint32_t streamRemaining = g_cdStreamingEndLbn - g_cdStreamingLbn;
+  PRE:                 {
+  PRE:                     if (g_cdStreamingLbn >= g_cdStreamingEndLbn)
+  PRE:                     {
+  PRE:                         remaining = 0u;
+  PRE:                         atEnd = true;
+  PRE:                     }
+  PRE:                     else
+  PRE:                     {
+  POST:                         if (remaining > streamRemaining)
+  POST:                         {
+  POST:                             remaining = streamRemaining;
+  POST:                             atEnd = true;
+  POST:                         }
+  POST:                     }
+  POST:                 }
+  POST: 
+LINE 805:                     if (atEnd || (g_cdStreamingEndLbn != 0xFFFFFFFFu && g_cdStreamingLbn >= g_cdStreamingEndLbn))
+  PRE:                             remaining = streamRemaining;
+  PRE:                             atEnd = true;
+  PRE:                         }
+  PRE:                     }
+  PRE:                 }
+  PRE: 
+  PRE:                 if (remaining == 0u)
+  PRE:                 {
+  POST:                     {
+  POST:                         notifyMpegCdStreamEof(runtime);
+  POST:                     }
+  POST:                     finishCdStRead(rdram, ctx, state, 0);
+  POST:                     return;
+  POST:                 }
+  POST: 
+  POST:                 uint32_t available = readableCdStreamSectors(runtime);
+LINE 859:                 const uint32_t readLbn = g_cdStreamingLbn;
+  PRE: 
+  PRE:                 if (sectors == 0u)
+  PRE:                 {
+  PRE:                     g_lastCdError = -1;
+  PRE:                     finishCdStRead(rdram, ctx, state, g_lastCdError);
+  PRE:                     return;
+  PRE:                 }
+  PRE: 
+  POST:                 const size_t readBytes = static_cast<size_t>(sectors) * kCdSectorSize;
+  POST:                 if (!readCdSectors(readLbn, sectors, rdram + offset, readBytes))
+  POST:                 {
+  POST:                     finishCdStRead(rdram, ctx, state, g_lastCdError);
+  POST:                     return;
+  POST:                 }
+  POST: 
+  POST:                 g_cdStreamingLbn += sectors;
+LINE 867:                 g_cdStreamingLbn += sectors;
+  PRE:                 const uint32_t readLbn = g_cdStreamingLbn;
+  PRE:                 const size_t readBytes = static_cast<size_t>(sectors) * kCdSectorSize;
+  PRE:                 if (!readCdSectors(readLbn, sectors, rdram + offset, readBytes))
+  PRE:                 {
+  PRE:                     finishCdStRead(rdram, ctx, state, g_lastCdError);
+  PRE:                     return;
+  PRE:                 }
+  PRE: 
+  POST:                 if (runtime == nullptr)
+  POST:                 {
+  POST:                     g_cdStreamTiming.producedSectors += sectors;
+  POST:                 }
+  POST:                 g_cdStreamTiming.consumedSectors += sectors;
+  POST:                 state.sectorsRead += sectors;
+  POST: 
+  POST:                 const bool hitStreamEnd = g_cdStreamingEndLbn != 0xFFFFFFFFu && g_cdStreamingLbn >= g_cdStreamingEndLbn;
+LINE 875:                 const bool hitStreamEnd = g_cdStreamingEndLbn != 0xFFFFFFFFu && g_cdStreamingLbn >= g_cdStreamingEndLbn;
+  PRE:                 g_cdStreamingLbn += sectors;
+  PRE:                 if (runtime == nullptr)
+  PRE:                 {
+  PRE:                     g_cdStreamTiming.producedSectors += sectors;
+  PRE:                 }
+  PRE:                 g_cdStreamTiming.consumedSectors += sectors;
+  PRE:                 state.sectorsRead += sectors;
+  PRE: 
+  POST:                 notifyMpegCdStreamDataProduced(static_cast<uint32_t>(readBytes), hitStreamEnd);
+  POST: 
+  POST:                 if (g_cdStReadTraceCount < 32u)
+  POST:                 {
+  POST:                     std::cerr << "[sceCdStRead] requested=" << state.requestedSectors
+  POST:                               << " accumulated=" << state.sectorsRead
+  POST:                               << " chunk=" << sectors
+  POST:                               << " buffered=" << readableCdStreamSectors(runtime)
+LINE 935:             remaining = g_cdStreamingLbn < g_cdStreamingEndLbn
+  PRE:         {
+  PRE:             continueCdStRead(rdram, ctx, runtime, state);
+  PRE:             return;
+  PRE:         }
+  PRE: 
+  PRE:         uint32_t remaining = requestedSectors;
+  PRE:         if (g_cdStreamingEndLbn != 0xFFFFFFFFu)
+  PRE:         {
+  POST:                             ? std::min(remaining, g_cdStreamingEndLbn - g_cdStreamingLbn)
+  POST:                             : 0u;
+  POST:         }
+  POST: 
+  POST:         const uint32_t available = runtime != nullptr
+  POST:                                        ? readableCdStreamSectors(runtime)
+  POST:                                        : remaining;
+  POST:         const uint32_t sectors = std::min(remaining, available);
+LINE 936:                             ? std::min(remaining, g_cdStreamingEndLbn - g_cdStreamingLbn)
+  PRE:             continueCdStRead(rdram, ctx, runtime, state);
+  PRE:             return;
+  PRE:         }
+  PRE: 
+  PRE:         uint32_t remaining = requestedSectors;
+  PRE:         if (g_cdStreamingEndLbn != 0xFFFFFFFFu)
+  PRE:         {
+  PRE:             remaining = g_cdStreamingLbn < g_cdStreamingEndLbn
+  POST:                             : 0u;
+  POST:         }
+  POST: 
+  POST:         const uint32_t available = runtime != nullptr
+  POST:                                        ? readableCdStreamSectors(runtime)
+  POST:                                        : remaining;
+  POST:         const uint32_t sectors = std::min(remaining, available);
+  POST:         if (sectors == 0u)
+LINE 946:             if (g_cdStreamingEndLbn != 0xFFFFFFFFu && g_cdStreamingLbn >= g_cdStreamingEndLbn)
+  PRE:         }
+  PRE: 
+  PRE:         const uint32_t available = runtime != nullptr
+  PRE:                                        ? readableCdStreamSectors(runtime)
+  PRE:                                        : remaining;
+  PRE:         const uint32_t sectors = std::min(remaining, available);
+  PRE:         if (sectors == 0u)
+  PRE:         {
+  POST:             {
+  POST:                 notifyMpegCdStreamEof(runtime);
+  POST:             }
+  POST:             setReturnS32(ctx, 0);
+  POST:             return;
+  POST:         }
+  POST: 
+  POST:         state.requestedSectors = sectors;
+LINE 1000:         std::cerr << "[sceCdStStart] lbn=0x" << std::hex << g_cdStreamingLbn
+  PRE:         restartCdStreamAt(lbn, runtime);
+  PRE:         g_cdStreamTiming.active = true;
+  PRE:         g_cdStreamTiming.paused = false;
+  PRE:         g_cdStreamTiming.sectorsPerSecond = dvdStreamSectorsPerSecond(spindleControl);
+  PRE:         g_cdStReadTraceCount = 0u;
+  PRE: 
+  PRE:         notifyMpegCdStreamStart(runtime);
+  PRE: 
+  POST:                   << " endLbn=0x" << g_cdStreamingEndLbn << std::dec
+  POST:                   << " rate=" << g_cdStreamTiming.sectorsPerSecond << " sectors/s"
+  POST:                   << " buffer=" << g_cdStreamTiming.capacitySectors << " sectors"
+  POST:                   << " bank=" << g_cdStreamTiming.sectorsPerBank << " sectors"
+  POST:                   << std::endl;
+  POST:         setReturnS32(ctx, 1);
+  POST:     }
+  POST: 
+
+============================================================
+SECTION 3 — GENERATED FUNCTION DISCOVERY
+============================================================
+Candidate snapshot folders: 3
+
+SNAPSHOT: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\FlushCache_0x38b0e0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\FlushCache_0x38b0e0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memcpy_0x38240c.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memcpy_0x38240c.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+PATTERN: memcpy
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+LINE 13:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+  PRE:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: #endif
+  PRE:     ctx->pc = getRegU32(ctx, 31);
+  POST: }
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Close__9sysCDFileR7sysFILE_0x3588d0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Close__9sysCDFileR7sysFILE_0x3588d0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 38:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588D4u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetDiskType__9sysCDFile_0x358968.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetDiskType__9sysCDFile_0x358968.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358968u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetStatus__9sysCDFile_0x3588c8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetStatus__9sysCDFile_0x3588c8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588C8u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetUseStreamSafe__9sysCDFile_0x358958.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetUseStreamSafe__9sysCDFile_0x358958.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358958u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetWadFileLsn__9sysCDFile_0x358970.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetWadFileLsn__9sysCDFile_0x358970.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358970u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Init__9sysCDFile_0x3580b8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Init__9sysCDFile_0x3580b8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 75:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38D538u, 0x3580D0u, 0x3580D8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     WRITE64(ADD32(GPR_U32(ctx, 29), 16), GPR_U64(ctx, 17));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38D538u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580D8u;
+LINE 90:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C7A0u, 0x3580D8u, 0x3580E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C7A0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580E0u;
+LINE 99:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CFF0u, 0x3580E0u, 0x3580E8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3580E0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3580E8u);
+  PRE:     ctx->pc = 0x36CFF0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580E8u;
+LINE 158:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358108u, 0x358110u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294954952));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358110u;
+LINE 173:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x37CA40u, 0x358110u, 0x358118u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x37CA40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358118u;
+LINE 196:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x392D30u, 0x358120u, 0x358128u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 17), 4294954992));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x392D30u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358128u;
+LINE 219:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x392CF8u, 0x358130u, 0x358138u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358130u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358138u);
+  PRE:     ctx->pc = 0x392CF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358138u;
+LINE 247:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38D538u, 0x358140u, 0x358148u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38D538u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358148u;
+LINE 256:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x391B30u, 0x358148u, 0x358150u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358148u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358150u);
+  PRE:     ctx->pc = 0x391B30u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358150u;
+LINE 265:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x391FC0u, 0x358150u, 0x358158u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358150u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358158u);
+  PRE:     ctx->pc = 0x391FC0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358158u;
+LINE 280:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C7A0u, 0x358158u, 0x358160u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C7A0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358160u;
+LINE 332:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CC78u, 0x35817Cu, 0x358184u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35817Cu;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358184u);
+  PRE:     ctx->pc = 0x36CC78u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358184u;
+LINE 341:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38ED58u, 0x358184u, 0x35818Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358184u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35818Cu);
+  PRE:     ctx->pc = 0x38ED58u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35818Cu;
+LINE 365:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36BC70u, 0x358198u, 0x3581A0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36BC70u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581A0u;
+LINE 374:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38AD50u, 0x3581A0u, 0x3581A8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3581A0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3581A8u);
+  PRE:     ctx->pc = 0x38AD50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581A8u;
+LINE 395:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38ACF0u, 0x3581B0u, 0x3581B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38ACF0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581B8u;
+LINE 410:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CA80u, 0x3581B8u, 0x3581C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CA80u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581C0u;
+LINE 428:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3585F8u, 0x3581C4u, 0x3581CCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 16) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3585F8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581CCu;
+LINE 475:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3581F4u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadSystemConfiguration__9sysCDFileR16sysConfiguration_0x3585f8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadSystemConfiguration__9sysCDFileR16sysConfiguration_0x3585f8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 453:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3586D8u, 0x3586E0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 19) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 508:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3586F4u, 0x3586FCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3586F4u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3586FCu);
+  PRE:     ctx->pc = 0x3800B0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3586FCu;
+LINE 560:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358714u, 0x35871Cu, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 20) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 619:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358728u, 0x358730u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358730u;
+LINE 681:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358740u, 0x358748u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 19), 31664));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358748u;
+LINE 739:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358754u, 0x35875Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35875Cu;
+LINE 773:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358764u, 0x35876Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35876Cu;
+LINE 827:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358774u, 0x35877Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35877Cu;
+LINE 857:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38318Cu, 0x358780u, 0x358788u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 18) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38318Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358788u;
+LINE 915:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358794u, 0x35879Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31680));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35879Cu;
+LINE 973:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587A8u, 0x3587B0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587B0u;
+LINE 1007:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x3587B8u, 0x3587C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587C0u;
+LINE 1061:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587C8u, 0x3587D0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 29), 32));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587D0u;
+LINE 1087:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3815F0u, 0x3587D0u, 0x3587D8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3815F0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587D8u;
+LINE 1121:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587E0u, 0x3587E8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587E8u;
+LINE 1147:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3815F0u, 0x3587E8u, 0x3587F0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3815F0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587F0u;
+LINE 1205:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x3587FCu, 0x358804u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31688));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358804u;
+LINE 1259:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x35880Cu, 0x358814u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358814u;
+LINE 1293:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x35881Cu, 0x358824u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358824u;
+LINE 1347:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x35882Cu, 0x358834u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358834u;
+LINE 1385:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358840u, 0x358848u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 16) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358848u;
+LINE 1471:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x35885Cu, 0x358864u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31704));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358864u;
+LINE 1537:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358878u, 0x358880u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358880u;
+LINE 1626:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x358894u, 0x35889Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 20) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x380038u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35889Cu;
+LINE 1682:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588B8u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Open__9sysCDFilePCciii_0x358200.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Open__9sysCDFilePCciii_0x358200.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 170:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358278u, 0x358280u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 29), 304));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358280u;
+LINE 274:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x357A78u, 0x3582CCu, 0x3582D4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x357A78u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3582D4u;
+LINE 388:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CA80u, 0x358320u, 0x358328u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CA80u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358328u;
+LINE 415:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358338u, 0x358340u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 19) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358340u;
+LINE 433:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C018u, 0x358344u, 0x35834Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 17), 608));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C018u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35834Cu;
+LINE 467:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358358u, 0x358360u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294955112));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358360u;
+LINE 511:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358378u, 0x358380u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 29), 304));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358380u;
+LINE 635:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3583ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___9sysCDFile_0x358910.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___9sysCDFile_0x358910.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 47:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x358010u, 0x35891Cu, 0x358924u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 16, (uint64_t)GPR_U64(ctx, 4) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x358010u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358924u;
+LINE 94:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35894Cu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2____9sysCDFile_0x358978.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2____9sysCDFile_0x358978.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Read__9sysCDFilePviG7sysFILE_0x3583f8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Read__9sysCDFilePviG7sysFILE_0x3583f8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+LINE 502:     // 0x358578: 0xc0e0903  jal         func_38240C
+  PRE:     // 0x358574: 0x3c0282d  daddu       $a1, $fp, $zero
+  PRE:     ctx->pc = 0x358574u;
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->pc = 0x358578u;
+  POST:     SET_GPR_U32(ctx, 31, 0x358580u);
+  POST:     ctx->pc = 0x35857Cu;
+LINE 503:     ctx->pc = 0x358578u;
+  PRE:     ctx->pc = 0x358574u;
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     // 0x358578: 0xc0e0903  jal         func_38240C
+  POST:     SET_GPR_U32(ctx, 31, 0x358580u);
+  POST:     ctx->pc = 0x35857Cu;
+  POST:     ctx->in_delay_slot = true;
+LINE 507:     ctx->branch_pc = 0x358578u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358580u);
+  PRE:     ctx->pc = 0x35857Cu;
+  PRE:     ctx->in_delay_slot = true;
+  POST:     // 0x35857c: 0x220302d  daddu       $a2, $s1, $zero (Delay Slot)
+  POST:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->in_delay_slot = false;
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+PATTERN: 0x3585EC
+LINE 631:     // 0x3585ec: 0x3e00008  jr          $ra
+  PRE:     // 0x3585e8: 0xdfb00030  ld          $s0, 0x30($sp)
+  PRE:     ctx->pc = 0x3585e8u;
+  PRE:     SET_GPR_U64(ctx, 16, READ64(ADD32(GPR_U32(ctx, 29), 48)));
+  POST:     ctx->pc = 0x3585ECu;
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+LINE 632:     ctx->pc = 0x3585ECu;
+  PRE:     ctx->pc = 0x3585e8u;
+  PRE:     SET_GPR_U64(ctx, 16, READ64(ADD32(GPR_U32(ctx, 29), 48)));
+  PRE:     // 0x3585ec: 0x3e00008  jr          $ra
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  POST:         ctx->pc = 0x3585F0u;
+LINE 637:         ctx->branch_pc = 0x3585ECu;
+  PRE:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  PRE:         ctx->pc = 0x3585F0u;
+  PRE:         ctx->in_delay_slot = true;
+  POST:         // 0x3585f0: 0x27bd00d0  addiu       $sp, $sp, 0xD0 (Delay Slot)
+  POST:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 208));
+  POST:         ctx->in_delay_slot = false;
+LINE 643:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3585ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+PATTERN: 0x38240C
+LINE 511:     ctx->pc = 0x38240Cu;
+  PRE:     // 0x35857c: 0x220302d  daddu       $a2, $s1, $zero (Delay Slot)
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  POST:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  POST:         return;
+  POST:     }
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 204:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CB50u, 0x3584A8u, 0x3584B0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CB50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584B0u;
+LINE 242:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CD40u, 0x3584C0u, 0x3584C8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CD40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584C8u;
+LINE 277:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x3584DCu, 0x3584E4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584E4u;
+LINE 303:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x3584ECu, 0x3584F4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584F4u;
+LINE 385:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CB50u, 0x358524u, 0x35852Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CB50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35852Cu;
+LINE 423:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CD40u, 0x35853Cu, 0x358544u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CD40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358544u;
+LINE 458:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x358558u, 0x358560u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358560u;
+LINE 490:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x358568u, 0x358570u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358570u;
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+LINE 550:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358590u, 0x358598u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294955144));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358598u;
+LINE 643:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3585ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetStatus__9sysCDFilei_0x3588c0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetStatus__9sysCDFilei_0x3588c0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588C0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetUseStreamSafe__9sysCDFileb_0x358960.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetUseStreamSafe__9sysCDFileb_0x358960.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358960u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Write__9sysCDFileR7sysFILEPvi_0x3588e0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Write__9sysCDFileR7sysFILEPvi_0x3588e0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 39:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352F50u, 0x3588E8u, 0x3588F0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3588E8u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3588F0u);
+  PRE:     ctx->pc = 0x352F50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3588F0u;
+LINE 60:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352B18u, 0x3588F8u, 0x358900u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 4294955168));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x352B18u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358900u;
+LINE 83:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358908u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memcpy_0x38240c.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memcpy_0x38240c.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+PATTERN: memcpy
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+LINE 13:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+  PRE:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: #endif
+  PRE:     ctx->pc = getRegU32(ctx, 31);
+  POST: }
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_StreamSafeCdSync_0x35cc10.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_StreamSafeCdSync_0x35cc10.cpp
+PATTERN: 0x3E9488
+LINE 44:     SET_GPR_S32(ctx, 2, (int32_t)FAST_READ32(0x3E9488u));
+  PRE:     WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 16));
+  PRE:     // 0x35cc1c: 0x8c629488  lw          $v0, -0x6B78($v1)
+  PRE:     ctx->pc = 0x35cc1cu;
+  POST:     // 0x35cc20: 0x80802d  daddu       $s0, $a0, $zero
+  POST:     ctx->pc = 0x35cc20u;
+  POST:     SET_GPR_U64(ctx, 16, (uint64_t)GPR_U64(ctx, 4) + (uint64_t)GPR_U64(ctx, 0));
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 71:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x35CC30u, 0x35CC38u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35CC30u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35CC38u);
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC38u;
+LINE 106:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B0E0u, 0x35CC44u, 0x35CC4Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 17, (int32_t)((uint32_t)63 << 16));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38B0E0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC4Cu;
+LINE 205:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35A988u, 0x35CC8Cu, 0x35CC94u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     WRITE32(ADD32(GPR_U32(ctx, 16), 4294939796), GPR_U32(ctx, 2));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35A988u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC94u;
+LINE 259:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35CCB0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_FlushSoundCommands_0x35a988.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_FlushSoundCommands_0x35a988.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 249:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35D110u, 0x35A9B8u, 0x35A9C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35A9B8u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35A9C0u);
+  PRE:     ctx->pc = 0x35D110u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35A9C0u;
+LINE 377:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35A9E8u, 0x35A9F0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, READ64(ADD32(GPR_U32(ctx, 3), 4294939872)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 602:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AA78u, 0x35AA80u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_S32(ctx, 4, (int32_t)READ32(ADD32(GPR_U32(ctx, 6), 4)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 752:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B0E0u, 0x35AABCu, 0x35AAC4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 18, (int32_t)((uint32_t)63 << 16));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38B0E0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AAC4u;
+LINE 852:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AAE4u, 0x35AAECu, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, READ64(ADD32(GPR_U32(ctx, 17), 8)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 1007:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35B638u, 0x35AB3Cu, 0x35AB44u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35AB3Cu;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35AB44u);
+  PRE:     ctx->pc = 0x35B638u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AB44u;
+LINE 1065:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x35AB50u, 0x35AB58u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AB58u;
+LINE 1165:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AB78u, 0x35AB80u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 1298:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35ABC0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+
+SNAPSHOT: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\FlushCache_0x38b0e0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\FlushCache_0x38b0e0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\memcpy_0x38240c.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\memcpy_0x38240c.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+PATTERN: memcpy
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+LINE 13:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+  PRE:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: #endif
+  PRE:     ctx->pc = getRegU32(ctx, 31);
+  POST: }
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Close__9sysCDFileR7sysFILE_0x3588d0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Close__9sysCDFileR7sysFILE_0x3588d0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 38:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588D4u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetDiskType__9sysCDFile_0x358968.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetDiskType__9sysCDFile_0x358968.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358968u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetStatus__9sysCDFile_0x3588c8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetStatus__9sysCDFile_0x3588c8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588C8u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetUseStreamSafe__9sysCDFile_0x358958.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetUseStreamSafe__9sysCDFile_0x358958.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358958u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetWadFileLsn__9sysCDFile_0x358970.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\GetWadFileLsn__9sysCDFile_0x358970.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358970u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Init__9sysCDFile_0x3580b8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Init__9sysCDFile_0x3580b8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 75:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38D538u, 0x3580D0u, 0x3580D8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     WRITE64(ADD32(GPR_U32(ctx, 29), 16), GPR_U64(ctx, 17));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38D538u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580D8u;
+LINE 90:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C7A0u, 0x3580D8u, 0x3580E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C7A0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580E0u;
+LINE 99:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CFF0u, 0x3580E0u, 0x3580E8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3580E0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3580E8u);
+  PRE:     ctx->pc = 0x36CFF0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580E8u;
+LINE 158:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358108u, 0x358110u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294954952));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358110u;
+LINE 173:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x37CA40u, 0x358110u, 0x358118u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x37CA40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358118u;
+LINE 196:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x392D30u, 0x358120u, 0x358128u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 17), 4294954992));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x392D30u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358128u;
+LINE 219:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x392CF8u, 0x358130u, 0x358138u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358130u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358138u);
+  PRE:     ctx->pc = 0x392CF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358138u;
+LINE 247:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38D538u, 0x358140u, 0x358148u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38D538u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358148u;
+LINE 256:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x391B30u, 0x358148u, 0x358150u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358148u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358150u);
+  PRE:     ctx->pc = 0x391B30u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358150u;
+LINE 265:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x391FC0u, 0x358150u, 0x358158u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358150u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358158u);
+  PRE:     ctx->pc = 0x391FC0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358158u;
+LINE 280:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C7A0u, 0x358158u, 0x358160u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C7A0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358160u;
+LINE 332:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CC78u, 0x35817Cu, 0x358184u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35817Cu;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358184u);
+  PRE:     ctx->pc = 0x36CC78u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358184u;
+LINE 341:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38ED58u, 0x358184u, 0x35818Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358184u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35818Cu);
+  PRE:     ctx->pc = 0x38ED58u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35818Cu;
+LINE 365:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36BC70u, 0x358198u, 0x3581A0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36BC70u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581A0u;
+LINE 374:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38AD50u, 0x3581A0u, 0x3581A8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3581A0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3581A8u);
+  PRE:     ctx->pc = 0x38AD50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581A8u;
+LINE 395:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38ACF0u, 0x3581B0u, 0x3581B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38ACF0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581B8u;
+LINE 410:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CA80u, 0x3581B8u, 0x3581C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CA80u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581C0u;
+LINE 428:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3585F8u, 0x3581C4u, 0x3581CCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 16) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3585F8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581CCu;
+LINE 475:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3581F4u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\LoadSystemConfiguration__9sysCDFileR16sysConfiguration_0x3585f8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\LoadSystemConfiguration__9sysCDFileR16sysConfiguration_0x3585f8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 453:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3586D8u, 0x3586E0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 19) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 508:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3586F4u, 0x3586FCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3586F4u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3586FCu);
+  PRE:     ctx->pc = 0x3800B0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3586FCu;
+LINE 560:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358714u, 0x35871Cu, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 20) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 619:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358728u, 0x358730u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358730u;
+LINE 681:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358740u, 0x358748u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 19), 31664));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358748u;
+LINE 739:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358754u, 0x35875Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35875Cu;
+LINE 773:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358764u, 0x35876Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35876Cu;
+LINE 827:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358774u, 0x35877Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35877Cu;
+LINE 857:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38318Cu, 0x358780u, 0x358788u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 18) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38318Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358788u;
+LINE 915:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358794u, 0x35879Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31680));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35879Cu;
+LINE 973:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587A8u, 0x3587B0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587B0u;
+LINE 1007:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x3587B8u, 0x3587C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587C0u;
+LINE 1061:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587C8u, 0x3587D0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 29), 32));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587D0u;
+LINE 1087:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3815F0u, 0x3587D0u, 0x3587D8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3815F0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587D8u;
+LINE 1121:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587E0u, 0x3587E8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587E8u;
+LINE 1147:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3815F0u, 0x3587E8u, 0x3587F0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3815F0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587F0u;
+LINE 1205:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x3587FCu, 0x358804u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31688));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358804u;
+LINE 1259:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x35880Cu, 0x358814u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358814u;
+LINE 1293:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x35881Cu, 0x358824u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358824u;
+LINE 1347:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x35882Cu, 0x358834u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358834u;
+LINE 1385:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358840u, 0x358848u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 16) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358848u;
+LINE 1471:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x35885Cu, 0x358864u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31704));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358864u;
+LINE 1537:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358878u, 0x358880u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358880u;
+LINE 1626:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x358894u, 0x35889Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 20) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x380038u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35889Cu;
+LINE 1682:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588B8u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Open__9sysCDFilePCciii_0x358200.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Open__9sysCDFilePCciii_0x358200.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 170:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358278u, 0x358280u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 29), 304));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358280u;
+LINE 274:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x357A78u, 0x3582CCu, 0x3582D4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x357A78u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3582D4u;
+LINE 388:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CA80u, 0x358320u, 0x358328u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CA80u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358328u;
+LINE 415:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358338u, 0x358340u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 19) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358340u;
+LINE 433:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C018u, 0x358344u, 0x35834Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 17), 608));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C018u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35834Cu;
+LINE 467:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358358u, 0x358360u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294955112));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358360u;
+LINE 511:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358378u, 0x358380u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 29), 304));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358380u;
+LINE 635:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3583ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\ps2___9sysCDFile_0x358910.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\ps2___9sysCDFile_0x358910.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 47:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x358010u, 0x35891Cu, 0x358924u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 16, (uint64_t)GPR_U64(ctx, 4) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x358010u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358924u;
+LINE 94:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35894Cu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\ps2____9sysCDFile_0x358978.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\ps2____9sysCDFile_0x358978.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Read__9sysCDFilePviG7sysFILE_0x3583f8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Read__9sysCDFilePviG7sysFILE_0x3583f8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+LINE 502:     // 0x358578: 0xc0e0903  jal         func_38240C
+  PRE:     // 0x358574: 0x3c0282d  daddu       $a1, $fp, $zero
+  PRE:     ctx->pc = 0x358574u;
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->pc = 0x358578u;
+  POST:     SET_GPR_U32(ctx, 31, 0x358580u);
+  POST:     ctx->pc = 0x35857Cu;
+LINE 503:     ctx->pc = 0x358578u;
+  PRE:     ctx->pc = 0x358574u;
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     // 0x358578: 0xc0e0903  jal         func_38240C
+  POST:     SET_GPR_U32(ctx, 31, 0x358580u);
+  POST:     ctx->pc = 0x35857Cu;
+  POST:     ctx->in_delay_slot = true;
+LINE 507:     ctx->branch_pc = 0x358578u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358580u);
+  PRE:     ctx->pc = 0x35857Cu;
+  PRE:     ctx->in_delay_slot = true;
+  POST:     // 0x35857c: 0x220302d  daddu       $a2, $s1, $zero (Delay Slot)
+  POST:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->in_delay_slot = false;
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+PATTERN: 0x3585EC
+LINE 631:     // 0x3585ec: 0x3e00008  jr          $ra
+  PRE:     // 0x3585e8: 0xdfb00030  ld          $s0, 0x30($sp)
+  PRE:     ctx->pc = 0x3585e8u;
+  PRE:     SET_GPR_U64(ctx, 16, READ64(ADD32(GPR_U32(ctx, 29), 48)));
+  POST:     ctx->pc = 0x3585ECu;
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+LINE 632:     ctx->pc = 0x3585ECu;
+  PRE:     ctx->pc = 0x3585e8u;
+  PRE:     SET_GPR_U64(ctx, 16, READ64(ADD32(GPR_U32(ctx, 29), 48)));
+  PRE:     // 0x3585ec: 0x3e00008  jr          $ra
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  POST:         ctx->pc = 0x3585F0u;
+LINE 637:         ctx->branch_pc = 0x3585ECu;
+  PRE:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  PRE:         ctx->pc = 0x3585F0u;
+  PRE:         ctx->in_delay_slot = true;
+  POST:         // 0x3585f0: 0x27bd00d0  addiu       $sp, $sp, 0xD0 (Delay Slot)
+  POST:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 208));
+  POST:         ctx->in_delay_slot = false;
+LINE 643:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3585ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+PATTERN: 0x38240C
+LINE 511:     ctx->pc = 0x38240Cu;
+  PRE:     // 0x35857c: 0x220302d  daddu       $a2, $s1, $zero (Delay Slot)
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  POST:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  POST:         return;
+  POST:     }
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 204:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CB50u, 0x3584A8u, 0x3584B0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CB50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584B0u;
+LINE 242:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CD40u, 0x3584C0u, 0x3584C8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CD40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584C8u;
+LINE 277:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x3584DCu, 0x3584E4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584E4u;
+LINE 303:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x3584ECu, 0x3584F4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584F4u;
+LINE 385:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CB50u, 0x358524u, 0x35852Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CB50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35852Cu;
+LINE 423:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CD40u, 0x35853Cu, 0x358544u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CD40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358544u;
+LINE 458:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x358558u, 0x358560u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358560u;
+LINE 490:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x358568u, 0x358570u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358570u;
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+LINE 550:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358590u, 0x358598u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294955144));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358598u;
+LINE 643:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3585ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\SetStatus__9sysCDFilei_0x3588c0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\SetStatus__9sysCDFilei_0x3588c0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588C0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\SetUseStreamSafe__9sysCDFileb_0x358960.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\SetUseStreamSafe__9sysCDFileb_0x358960.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358960u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Write__9sysCDFileR7sysFILEPvi_0x3588e0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\Write__9sysCDFileR7sysFILEPvi_0x3588e0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 39:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352F50u, 0x3588E8u, 0x3588F0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3588E8u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3588F0u);
+  PRE:     ctx->pc = 0x352F50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3588F0u;
+LINE 60:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352B18u, 0x3588F8u, 0x358900u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 4294955168));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x352B18u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358900u;
+LINE 83:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358908u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\memcpy_0x38240c.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\memcpy_0x38240c.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+PATTERN: memcpy
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+LINE 13:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+  PRE:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: #endif
+  PRE:     ctx->pc = getRegU32(ctx, 31);
+  POST: }
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\snd_StreamSafeCdSync_0x35cc10.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\snd_StreamSafeCdSync_0x35cc10.cpp
+PATTERN: 0x3E9488
+LINE 44:     SET_GPR_S32(ctx, 2, (int32_t)FAST_READ32(0x3E9488u));
+  PRE:     WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 16));
+  PRE:     // 0x35cc1c: 0x8c629488  lw          $v0, -0x6B78($v1)
+  PRE:     ctx->pc = 0x35cc1cu;
+  POST:     // 0x35cc20: 0x80802d  daddu       $s0, $a0, $zero
+  POST:     ctx->pc = 0x35cc20u;
+  POST:     SET_GPR_U64(ctx, 16, (uint64_t)GPR_U64(ctx, 4) + (uint64_t)GPR_U64(ctx, 0));
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 71:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x35CC30u, 0x35CC38u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35CC30u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35CC38u);
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC38u;
+LINE 106:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B0E0u, 0x35CC44u, 0x35CC4Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 17, (int32_t)((uint32_t)63 << 16));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38B0E0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC4Cu;
+LINE 205:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35A988u, 0x35CC8Cu, 0x35CC94u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     WRITE32(ADD32(GPR_U32(ctx, 16), 4294939796), GPR_U32(ctx, 2));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35A988u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC94u;
+LINE 259:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35CCB0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\snd_FlushSoundCommands_0x35a988.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_101956\generated\snd_FlushSoundCommands_0x35a988.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 249:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35D110u, 0x35A9B8u, 0x35A9C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35A9B8u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35A9C0u);
+  PRE:     ctx->pc = 0x35D110u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35A9C0u;
+LINE 377:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35A9E8u, 0x35A9F0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, READ64(ADD32(GPR_U32(ctx, 3), 4294939872)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 602:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AA78u, 0x35AA80u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_S32(ctx, 4, (int32_t)READ32(ADD32(GPR_U32(ctx, 6), 4)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 752:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B0E0u, 0x35AABCu, 0x35AAC4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 18, (int32_t)((uint32_t)63 << 16));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38B0E0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AAC4u;
+LINE 852:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AAE4u, 0x35AAECu, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, READ64(ADD32(GPR_U32(ctx, 17), 8)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 1007:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35B638u, 0x35AB3Cu, 0x35AB44u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35AB3Cu;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35AB44u);
+  PRE:     ctx->pc = 0x35B638u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AB44u;
+LINE 1065:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x35AB50u, 0x35AB58u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AB58u;
+LINE 1165:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AB78u, 0x35AB80u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 1298:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35ABC0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+
+SNAPSHOT: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\FlushCache_0x38b0e0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\FlushCache_0x38b0e0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\memcpy_0x38240c.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\memcpy_0x38240c.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+PATTERN: memcpy
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+LINE 13:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+  PRE:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: #endif
+  PRE:     ctx->pc = getRegU32(ctx, 31);
+  POST: }
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Close__9sysCDFileR7sysFILE_0x3588d0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Close__9sysCDFileR7sysFILE_0x3588d0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 38:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588D4u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetDiskType__9sysCDFile_0x358968.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetDiskType__9sysCDFile_0x358968.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358968u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetStatus__9sysCDFile_0x3588c8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetStatus__9sysCDFile_0x3588c8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588C8u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetUseStreamSafe__9sysCDFile_0x358958.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetUseStreamSafe__9sysCDFile_0x358958.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358958u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetWadFileLsn__9sysCDFile_0x358970.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\GetWadFileLsn__9sysCDFile_0x358970.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358970u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Init__9sysCDFile_0x3580b8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Init__9sysCDFile_0x3580b8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 75:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38D538u, 0x3580D0u, 0x3580D8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     WRITE64(ADD32(GPR_U32(ctx, 29), 16), GPR_U64(ctx, 17));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38D538u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580D8u;
+LINE 90:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C7A0u, 0x3580D8u, 0x3580E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C7A0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580E0u;
+LINE 99:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CFF0u, 0x3580E0u, 0x3580E8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3580E0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3580E8u);
+  PRE:     ctx->pc = 0x36CFF0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3580E8u;
+LINE 158:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358108u, 0x358110u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294954952));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358110u;
+LINE 173:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x37CA40u, 0x358110u, 0x358118u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x37CA40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358118u;
+LINE 196:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x392D30u, 0x358120u, 0x358128u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 17), 4294954992));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x392D30u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358128u;
+LINE 219:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x392CF8u, 0x358130u, 0x358138u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358130u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358138u);
+  PRE:     ctx->pc = 0x392CF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358138u;
+LINE 247:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38D538u, 0x358140u, 0x358148u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38D538u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358148u;
+LINE 256:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x391B30u, 0x358148u, 0x358150u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358148u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358150u);
+  PRE:     ctx->pc = 0x391B30u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358150u;
+LINE 265:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x391FC0u, 0x358150u, 0x358158u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358150u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358158u);
+  PRE:     ctx->pc = 0x391FC0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358158u;
+LINE 280:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C7A0u, 0x358158u, 0x358160u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C7A0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358160u;
+LINE 332:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CC78u, 0x35817Cu, 0x358184u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35817Cu;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358184u);
+  PRE:     ctx->pc = 0x36CC78u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358184u;
+LINE 341:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38ED58u, 0x358184u, 0x35818Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x358184u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35818Cu);
+  PRE:     ctx->pc = 0x38ED58u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35818Cu;
+LINE 365:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36BC70u, 0x358198u, 0x3581A0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36BC70u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581A0u;
+LINE 374:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38AD50u, 0x3581A0u, 0x3581A8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3581A0u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3581A8u);
+  PRE:     ctx->pc = 0x38AD50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581A8u;
+LINE 395:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38ACF0u, 0x3581B0u, 0x3581B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38ACF0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581B8u;
+LINE 410:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CA80u, 0x3581B8u, 0x3581C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CA80u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581C0u;
+LINE 428:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3585F8u, 0x3581C4u, 0x3581CCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 16) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3585F8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3581CCu;
+LINE 475:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3581F4u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\LoadSystemConfiguration__9sysCDFileR16sysConfiguration_0x3585f8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\LoadSystemConfiguration__9sysCDFileR16sysConfiguration_0x3585f8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 453:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3586D8u, 0x3586E0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 19) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 508:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3586F4u, 0x3586FCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3586F4u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3586FCu);
+  PRE:     ctx->pc = 0x3800B0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3586FCu;
+LINE 560:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358714u, 0x35871Cu, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 20) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 619:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358728u, 0x358730u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358730u;
+LINE 681:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358740u, 0x358748u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 19), 31664));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358748u;
+LINE 739:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358754u, 0x35875Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35875Cu;
+LINE 773:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358764u, 0x35876Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35876Cu;
+LINE 827:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358774u, 0x35877Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35877Cu;
+LINE 857:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38318Cu, 0x358780u, 0x358788u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 18) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38318Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358788u;
+LINE 915:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358794u, 0x35879Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31680));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35879Cu;
+LINE 973:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587A8u, 0x3587B0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587B0u;
+LINE 1007:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x3587B8u, 0x3587C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587C0u;
+LINE 1061:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587C8u, 0x3587D0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 29), 32));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587D0u;
+LINE 1087:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3815F0u, 0x3587D0u, 0x3587D8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3815F0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587D8u;
+LINE 1121:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x3587E0u, 0x3587E8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587E8u;
+LINE 1147:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3815F0u, 0x3587E8u, 0x3587F0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3815F0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3587F0u;
+LINE 1205:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x3587FCu, 0x358804u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31688));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358804u;
+LINE 1259:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x35880Cu, 0x358814u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358814u;
+LINE 1293:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x35881Cu, 0x358824u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31672));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358824u;
+LINE 1347:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x35882Cu, 0x358834u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 21) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358834u;
+LINE 1385:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x358840u, 0x358848u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 16) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358848u;
+LINE 1471:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382CD8u, 0x35885Cu, 0x358864u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 31704));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382CD8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358864u;
+LINE 1537:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x384768u, 0x358878u, 0x358880u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x384768u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358880u;
+LINE 1626:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x358894u, 0x35889Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 20) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x380038u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35889Cu;
+LINE 1682:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588B8u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Open__9sysCDFilePCciii_0x358200.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Open__9sysCDFilePCciii_0x358200.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 170:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358278u, 0x358280u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 29), 304));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358280u;
+LINE 274:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x357A78u, 0x3582CCu, 0x3582D4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x357A78u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3582D4u;
+LINE 388:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CA80u, 0x358320u, 0x358328u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CA80u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358328u;
+LINE 415:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358338u, 0x358340u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 19) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358340u;
+LINE 433:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C018u, 0x358344u, 0x35834Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 17), 608));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C018u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35834Cu;
+LINE 467:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358358u, 0x358360u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294955112));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358360u;
+LINE 511:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x382AF8u, 0x358378u, 0x358380u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 29), 304));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x382AF8u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358380u;
+LINE 635:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3583ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\ps2___9sysCDFile_0x358910.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\ps2___9sysCDFile_0x358910.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 47:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x358010u, 0x35891Cu, 0x358924u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 16, (uint64_t)GPR_U64(ctx, 4) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x358010u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358924u;
+LINE 94:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35894Cu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\ps2____9sysCDFile_0x358978.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\ps2____9sysCDFile_0x358978.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Read__9sysCDFilePviG7sysFILE_0x3583f8.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Read__9sysCDFilePviG7sysFILE_0x3583f8.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+LINE 502:     // 0x358578: 0xc0e0903  jal         func_38240C
+  PRE:     // 0x358574: 0x3c0282d  daddu       $a1, $fp, $zero
+  PRE:     ctx->pc = 0x358574u;
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->pc = 0x358578u;
+  POST:     SET_GPR_U32(ctx, 31, 0x358580u);
+  POST:     ctx->pc = 0x35857Cu;
+LINE 503:     ctx->pc = 0x358578u;
+  PRE:     ctx->pc = 0x358574u;
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     // 0x358578: 0xc0e0903  jal         func_38240C
+  POST:     SET_GPR_U32(ctx, 31, 0x358580u);
+  POST:     ctx->pc = 0x35857Cu;
+  POST:     ctx->in_delay_slot = true;
+LINE 507:     ctx->branch_pc = 0x358578u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x358580u);
+  PRE:     ctx->pc = 0x35857Cu;
+  PRE:     ctx->in_delay_slot = true;
+  POST:     // 0x35857c: 0x220302d  daddu       $a2, $s1, $zero (Delay Slot)
+  POST:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  POST:     ctx->in_delay_slot = false;
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+PATTERN: 0x3585EC
+LINE 631:     // 0x3585ec: 0x3e00008  jr          $ra
+  PRE:     // 0x3585e8: 0xdfb00030  ld          $s0, 0x30($sp)
+  PRE:     ctx->pc = 0x3585e8u;
+  PRE:     SET_GPR_U64(ctx, 16, READ64(ADD32(GPR_U32(ctx, 29), 48)));
+  POST:     ctx->pc = 0x3585ECu;
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+LINE 632:     ctx->pc = 0x3585ECu;
+  PRE:     ctx->pc = 0x3585e8u;
+  PRE:     SET_GPR_U64(ctx, 16, READ64(ADD32(GPR_U32(ctx, 29), 48)));
+  PRE:     // 0x3585ec: 0x3e00008  jr          $ra
+  POST:     {
+  POST:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  POST:         ctx->pc = 0x3585F0u;
+LINE 637:         ctx->branch_pc = 0x3585ECu;
+  PRE:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+  PRE:         ctx->pc = 0x3585F0u;
+  PRE:         ctx->in_delay_slot = true;
+  POST:         // 0x3585f0: 0x27bd00d0  addiu       $sp, $sp, 0xD0 (Delay Slot)
+  POST:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 208));
+  POST:         ctx->in_delay_slot = false;
+LINE 643:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3585ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+PATTERN: 0x38240C
+LINE 511:     ctx->pc = 0x38240Cu;
+  PRE:     // 0x35857c: 0x220302d  daddu       $a2, $s1, $zero (Delay Slot)
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  POST:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  POST:         return;
+  POST:     }
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 204:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CB50u, 0x3584A8u, 0x3584B0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CB50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584B0u;
+LINE 242:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CD40u, 0x3584C0u, 0x3584C8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 5, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CD40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584C8u;
+LINE 277:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x3584DCu, 0x3584E4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584E4u;
+LINE 303:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x3584ECu, 0x3584F4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3584F4u;
+LINE 385:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CB50u, 0x358524u, 0x35852Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CB50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35852Cu;
+LINE 423:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36CD40u, 0x35853Cu, 0x358544u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 30) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36CD40u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358544u;
+LINE 458:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x358558u, 0x358560u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358560u;
+LINE 490:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x358568u, 0x358570u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358570u;
+LINE 512:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38240Cu, 0x358578u, 0x358580u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 17) + (uint64_t)GPR_U64(ctx, 0));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38240Cu;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358580u;
+LINE 550:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3825D0u, 0x358590u, 0x358598u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 4294955144));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x3825D0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358598u;
+LINE 643:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3585ECu, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\SetStatus__9sysCDFilei_0x3588c0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\SetStatus__9sysCDFilei_0x3588c0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x3588C0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\SetUseStreamSafe__9sysCDFileb_0x358960.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\SetUseStreamSafe__9sysCDFileb_0x358960.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 35:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358960u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Write__9sysCDFileR7sysFILEPvi_0x3588e0.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\Write__9sysCDFileR7sysFILEPvi_0x3588e0.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 39:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352F50u, 0x3588E8u, 0x3588F0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x3588E8u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x3588F0u);
+  PRE:     ctx->pc = 0x352F50u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x3588F0u;
+LINE 60:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352B18u, 0x3588F8u, 0x358900u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 4294955168));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x352B18u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x358900u;
+LINE 83:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x358908u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\memcpy_0x38240c.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\memcpy_0x38240c.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+PATTERN: memcpy
+LINE 8: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #include "ps2_log.h"
+  PRE: #endif
+  PRE: 
+  POST: #ifdef _DEBUG
+  POST:     PS_LOG_ENTRY("memcpy_0x38240c");
+  POST: #endif
+LINE 10:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: 
+  PRE: void memcpy_0x38240c(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+  PRE: #ifdef _DEBUG
+  POST: #endif
+  POST:     ctx->pc = getRegU32(ctx, 31);
+  POST:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+LINE 13:     ps2_stubs::memcpy(rdram, ctx, runtime); 
+  PRE:     PS_LOG_ENTRY("memcpy_0x38240c");
+  PRE: #endif
+  PRE:     ctx->pc = getRegU32(ctx, 31);
+  POST: }
+PATTERN: dispatchGuestBranch
+NO MATCH
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\snd_StreamSafeCdSync_0x35cc10.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\snd_StreamSafeCdSync_0x35cc10.cpp
+PATTERN: 0x3E9488
+LINE 44:     SET_GPR_S32(ctx, 2, (int32_t)FAST_READ32(0x3E9488u));
+  PRE:     WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 16));
+  PRE:     // 0x35cc1c: 0x8c629488  lw          $v0, -0x6B78($v1)
+  PRE:     ctx->pc = 0x35cc1cu;
+  POST:     // 0x35cc20: 0x80802d  daddu       $s0, $a0, $zero
+  POST:     ctx->pc = 0x35cc20u;
+  POST:     SET_GPR_U64(ctx, 16, (uint64_t)GPR_U64(ctx, 4) + (uint64_t)GPR_U64(ctx, 0));
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 71:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x36C520u, 0x35CC30u, 0x35CC38u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35CC30u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35CC38u);
+  PRE:     ctx->pc = 0x36C520u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC38u;
+LINE 106:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B0E0u, 0x35CC44u, 0x35CC4Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 17, (int32_t)((uint32_t)63 << 16));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38B0E0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC4Cu;
+LINE 205:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35A988u, 0x35CC8Cu, 0x35CC94u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     WRITE32(ADD32(GPR_U32(ctx, 16), 4294939796), GPR_U32(ctx, 2));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35A988u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35CC94u;
+LINE 259:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35CCB0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\snd_FlushSoundCommands_0x35a988.cpp
+
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate.old_20261129_103036\generated\snd_FlushSoundCommands_0x35a988.cpp
+PATTERN: 0x3E9488
+NO MATCH
+PATTERN: 0x3ECB80
+NO MATCH
+PATTERN: 0x358578
+NO MATCH
+PATTERN: 0x3585EC
+NO MATCH
+PATTERN: 0x38240C
+NO MATCH
+PATTERN: memcpy
+NO MATCH
+PATTERN: dispatchGuestBranch
+LINE 249:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35D110u, 0x35A9B8u, 0x35A9C0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35A9B8u;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35A9C0u);
+  PRE:     ctx->pc = 0x35D110u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35A9C0u;
+LINE 377:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35A9E8u, 0x35A9F0u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, READ64(ADD32(GPR_U32(ctx, 3), 4294939872)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 602:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AA78u, 0x35AA80u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_S32(ctx, 4, (int32_t)READ32(ADD32(GPR_U32(ctx, 6), 4)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 752:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B0E0u, 0x35AABCu, 0x35AAC4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 18, (int32_t)((uint32_t)63 << 16));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x38B0E0u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AAC4u;
+LINE 852:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AAE4u, 0x35AAECu, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_U64(ctx, 5, READ64(ADD32(GPR_U32(ctx, 17), 8)));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 1007:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35B638u, 0x35AB3Cu, 0x35AB44u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     ctx->pc = 0x35AB3Cu;
+  PRE:     SET_GPR_U32(ctx, 31, 0x35AB44u);
+  PRE:     ctx->pc = 0x35B638u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AB44u;
+LINE 1065:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x35CC10u, 0x35AB50u, 0x35AB58u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+  PRE:     SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+  PRE:     ctx->in_delay_slot = false;
+  PRE:     ctx->pc = 0x35CC10u;
+  POST:         return;
+  POST:     }
+  POST:     ctx->pc = 0x35AB58u;
+LINE 1165:         if (!runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35AB78u, 0x35AB80u, PS2Runtime::GuestBranchKind::IndirectCall, "JALR")) {
+  PRE:         SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  POST:             return;
+  POST:         }
+  POST:     }
+LINE 1298:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x35ABC0u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+  PRE:         ctx->in_delay_slot = false;
+  PRE:         ctx->pc = jumpTarget;
+  PRE:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+  POST:         return;
+  POST:         #else
+  POST:         ctx->pc = jumpTarget;
+
+============================================================
+SECTION 4 — HISTORICAL V95 LOG CORRELATION
+============================================================
+
+FILE: D:\Downloads\MarkOfKri_Audits\V95_HEAP_BUILD_BOOT_20261130_061946_FULL_LOGS\runner_stderr.log
+PATTERN: memcpy.*size clamp
+LINE 61239: [memcpy] size clamp from 0xea7a5800 to 0x2000000
+  PRE: [trace-dispatch] 61195 kind=1 src=0x35ab50 tgt=0x35cc10
+  PRE: [trace-dispatch] 61196 kind=1 src=0x35cc44 tgt=0x38b0e0
+  PRE: [trace-dispatch] 61197 kind=1 src=0x35cc8c tgt=0x35a988
+  PRE: [trace-dispatch] 61198 kind=1 src=0x358578 tgt=0x38240c
+  POST: [EeScheduler] thread 1 reached pc=0 from branch_pc=0x3585ec ra=0x0; treating as thread exit
+  POST: [async-stack-reserve] event=success requested=0x4000 allocated=0x4000 floor=0x1f62000 old_top=0x1fec000 base=0x1fe8000 returned_sp=0x1febff0 new_top=0x1fe8000 remaining_before=0x8a000 remaining_after=0x86000
+  POST: [async-stack-cache] event=new-key inserted=1 owner_id=-1 depth=0 key=0xffffffff00000000 stack_sp=0x1febff0 cache_size=2
+PATTERN: branch_pc=0x3585ec
+LINE 61240: [EeScheduler] thread 1 reached pc=0 from branch_pc=0x3585ec ra=0x0; treating as thread exit
+  PRE: [trace-dispatch] 61196 kind=1 src=0x35cc44 tgt=0x38b0e0
+  PRE: [trace-dispatch] 61197 kind=1 src=0x35cc8c tgt=0x35a988
+  PRE: [trace-dispatch] 61198 kind=1 src=0x358578 tgt=0x38240c
+  PRE: [memcpy] size clamp from 0xea7a5800 to 0x2000000
+  POST: [async-stack-reserve] event=success requested=0x4000 allocated=0x4000 floor=0x1f62000 old_top=0x1fec000 base=0x1fe8000 returned_sp=0x1febff0 new_top=0x1fe8000 remaining_before=0x8a000 remaining_after=0x86000
+  POST: [async-stack-cache] event=new-key inserted=1 owner_id=-1 depth=0 key=0xffffffff00000000 stack_sp=0x1febff0 cache_size=2
+PATTERN: src=0x358578
+LINE 15948: [trace-dispatch] 15943 kind=1 src=0x358578 tgt=0x38240c
+  PRE: [trace-dispatch] 15939 kind=1 src=0x358524 tgt=0x35cb50
+  PRE: [trace-dispatch] 15940 kind=1 src=0x35cb80 tgt=0x36cd40
+  PRE: [trace-dispatch] 15941 kind=1 src=0x358558 tgt=0x35cc10
+  PRE: [trace-dispatch] 15942 kind=1 src=0x35cc30 tgt=0x36c520
+  POST: [trace-dispatch] 15944 kind=1 src=0x358728 tgt=0x384768
+  POST: [trace-dispatch] 15945 kind=1 src=0x384778 tgt=0x384790
+  POST: [trace-dispatch] 15946 kind=1 src=0x358740 tgt=0x382cd8
+  POST: [trace-dispatch] 15947 kind=1 src=0x358754 tgt=0x384768
+LINE 61010: [trace-dispatch] 60970 kind=1 src=0x358578 tgt=0x38240c
+  PRE: [trace-dispatch] 60966 kind=1 src=0x35cc8c tgt=0x35a988
+  PRE: [trace-dispatch] 60967 kind=1 src=0x35ab50 tgt=0x35cc10
+  PRE: [trace-dispatch] 60968 kind=1 src=0x35cc44 tgt=0x38b0e0
+  PRE: [trace-dispatch] 60969 kind=1 src=0x35cc8c tgt=0x35a988
+  POST: [trace-dispatch] 60971 kind=1 src=0x357930 tgt=0x381998
+  POST: [trace-dispatch] 60972 kind=3 src=0x357944 tgt=0x3588d0
+  POST: [trace-dispatch] 60973 kind=3 src=0x357980 tgt=0x358200
+  POST: [trace-dispatch] 60974 kind=1 src=0x358320 tgt=0x36ca80
+LINE 61238: [trace-dispatch] 61198 kind=1 src=0x358578 tgt=0x38240c
+  PRE: [trace-dispatch] 61194 kind=1 src=0x35cc8c tgt=0x35a988
+  PRE: [trace-dispatch] 61195 kind=1 src=0x35ab50 tgt=0x35cc10
+  PRE: [trace-dispatch] 61196 kind=1 src=0x35cc44 tgt=0x38b0e0
+  PRE: [trace-dispatch] 61197 kind=1 src=0x35cc8c tgt=0x35a988
+  POST: [memcpy] size clamp from 0xea7a5800 to 0x2000000
+  POST: [EeScheduler] thread 1 reached pc=0 from branch_pc=0x3585ec ra=0x0; treating as thread exit
+  POST: [async-stack-reserve] event=success requested=0x4000 allocated=0x4000 floor=0x1f62000 old_top=0x1fec000 base=0x1fe8000 returned_sp=0x1febff0 new_top=0x1fe8000 remaining_before=0x8a000 remaining_after=0x86000
+  POST: [async-stack-cache] event=new-key inserted=1 owner_id=-1 depth=0 key=0xffffffff00000000 stack_sp=0x1febff0 cache_size=2
+PATTERN: snd_StreamSafeCdSync
+NO MATCH
+PATTERN: snd_FlushSoundCommands
+NO MATCH
+PATTERN: sceCdRead
+NO MATCH
+PATTERN: sceCdSync
+NO MATCH
+
+FILE: D:\Downloads\MarkOfKri_Audits\V95_HEAP_BUILD_BOOT_20261130_061946_FULL_LOGS\runner_stdout.log
+PATTERN: memcpy.*size clamp
+NO MATCH
+PATTERN: branch_pc=0x3585ec
+NO MATCH
+PATTERN: src=0x358578
+NO MATCH
+PATTERN: snd_StreamSafeCdSync
+NO MATCH
+PATTERN: snd_FlushSoundCommands
+NO MATCH
+PATTERN: sceCdRead
+NO MATCH
+PATTERN: sceCdSync
+NO MATCH
+
+============================================================
+SECTION 5 — EXECUTION SUMMARY
+============================================================
+Source files modified: NO
+Build started: NO
+Runner/game launched: NO
+Processes terminated: NO
+ISO content rehashed: NO — prior V96 full-hash result referenced
+Report: D:\Downloads\MarkOfKri_Audits\V98_SOUND_STATE_MEMCPY_20261130_065939\V98_REPORT.txt
+Clipboard status: SUCCESS
+Actual duration: 0.8 seconds
