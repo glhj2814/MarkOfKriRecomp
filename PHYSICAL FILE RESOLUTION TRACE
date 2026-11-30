@@ -1,0 +1,1704 @@
+MARK OF KRI — IOP MODULE LOADER / PHYSICAL FILE RESOLUTION TRACE
+Timestamp: 2026-11-30 05:32:15
+Mode: READ ONLY
+Source root: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src
+Estimated execution time: 5–30 seconds
+
+Source files scanned: 90
+
+========== SEARCH: ModuleLoadResult\s+.*loadModule\s*\( ==========
+(no matches)
+
+========== SEARCH: loadModule\s*\(\s*std::string_view ==========
+(no matches)
+
+========== SEARCH: normalizePs2PathSuffix ==========
+Matches: 3
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Loader.h
+MATCH LINE: 26
+    18:             }
+    19:             out.push_back(ch);
+    20:         }
+    21:         return out;
+    22:     }
+    23: 
+    24:     std::string normalizeSifModulePathKey(const std::string &path)
+    25:     {
+    26:         return toLowerAscii(normalizePs2PathSuffix(path));
+    27:     }
+    28: 
+    29:     uint64_t hashGuestBytesFnv1a64(const uint8_t *rdram, uint32_t guestAddr, size_t byteCount)
+    30:     {
+    31:         constexpr uint64_t kOffset = 1469598103934665603ull;
+    32:         constexpr uint64_t kPrime = 1099511628211ull;
+    33: 
+    34:         if (!rdram || guestAddr == 0 || byteCount == 0)
+    35:         {
+    36:             return 0ull;
+    37:         }
+    38: 
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Path.h
+MATCH LINE: 38
+    30: 
+    31:         if (numericSuffix)
+    32:         {
+    33:             value.erase(semicolon);
+    34:         }
+    35:         return value;
+    36:     }
+    37: 
+    38:     std::string normalizePs2PathSuffix(std::string suffix)
+    39:     {
+    40:         std::replace(suffix.begin(), suffix.end(), '\\', '/');
+    41:         suffix = stripIsoVersionSuffix(std::move(suffix));
+    42:         while (!suffix.empty() && (suffix.front() == '/' || suffix.front() == '\\'))
+    43:         {
+    44:             suffix.erase(suffix.begin());
+    45:         }
+    46:         return suffix;
+    47:     }
+    48: 
+    49:     std::filesystem::path getConfiguredHostRoot()
+    50:     {
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Runtime.h
+MATCH LINE: 123
+   115:     const ps2x::iop::ParsedPs2Path parsed = ps2x::iop::parsePs2Path(ps2Path);
+   116:     if (!parsed)
+   117:     {
+   118:         return {};
+   119:     }
+   120: 
+   121:     auto resolveWithBase = [&](const std::filesystem::path &base, const std::string &suffix) -> std::string
+   122:     {
+   123:         const std::string normalizedSuffix = normalizePs2PathSuffix(suffix);
+   124:         std::filesystem::path resolved = base;
+   125:         if (!normalizedSuffix.empty())
+   126:         {
+   127:             resolved /= std::filesystem::path(normalizedSuffix);
+   128:         }
+   129:         return resolved.lexically_normal().string();
+   130:     };
+   131: 
+   132:     switch (parsed.device)
+   133:     {
+   134:     case ps2x::iop::Ps2PathDevice::Host:
+   135:         return resolveWithBase(getConfiguredHostRoot(), parsed.path);
+
+========== SEARCH: getConfiguredCdRoot ==========
+Matches: 2
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Path.h
+MATCH LINE: 66
+    58:             return paths.elfDirectory;
+    59:         }
+    60: 
+    61:         std::error_code ec;
+    62:         const std::filesystem::path cwd = std::filesystem::current_path(ec);
+    63:         return ec ? std::filesystem::path(".") : cwd.lexically_normal();
+    64:     }
+    65: 
+    66:     std::filesystem::path getConfiguredCdRoot()
+    67:     {
+    68:         const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+    69:         if (!paths.cdRoot.empty())
+    70:         {
+    71:             return paths.cdRoot;
+    72:         }
+    73:         if (!paths.elfDirectory.empty())
+    74:         {
+    75:             return paths.elfDirectory;
+    76:         }
+    77: 
+    78:         std::error_code ec;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Runtime.h
+MATCH LINE: 137
+   129:         return resolved.lexically_normal().string();
+   130:     };
+   131: 
+   132:     switch (parsed.device)
+   133:     {
+   134:     case ps2x::iop::Ps2PathDevice::Host:
+   135:         return resolveWithBase(getConfiguredHostRoot(), parsed.path);
+   136:     case ps2x::iop::Ps2PathDevice::Cdrom:
+   137:         return resolveWithBase(getConfiguredCdRoot(), parsed.path);
+   138:     case ps2x::iop::Ps2PathDevice::MemoryCard0:
+   139:         return resolveWithBase(getConfiguredMcRoot(), parsed.path);
+   140:     case ps2x::iop::Ps2PathDevice::NativeHost:
+   141:         return std::filesystem::path(parsed.path).lexically_normal().string();
+   142:     default:
+   143:         return {};
+   144:     }
+   145: }
+   146: 
+   147: static bool localtimeSafe(const std::time_t *t, std::tm *out)
+   148: {
+   149: #ifdef _WIN32
+
+========== SEARCH: getConfiguredHostRoot ==========
+Matches: 2
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Path.h
+MATCH LINE: 49
+    41:         suffix = stripIsoVersionSuffix(std::move(suffix));
+    42:         while (!suffix.empty() && (suffix.front() == '/' || suffix.front() == '\\'))
+    43:         {
+    44:             suffix.erase(suffix.begin());
+    45:         }
+    46:         return suffix;
+    47:     }
+    48: 
+    49:     std::filesystem::path getConfiguredHostRoot()
+    50:     {
+    51:         const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+    52:         if (!paths.hostRoot.empty())
+    53:         {
+    54:             return paths.hostRoot;
+    55:         }
+    56:         if (!paths.elfDirectory.empty())
+    57:         {
+    58:             return paths.elfDirectory;
+    59:         }
+    60: 
+    61:         std::error_code ec;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Runtime.h
+MATCH LINE: 135
+   127:             resolved /= std::filesystem::path(normalizedSuffix);
+   128:         }
+   129:         return resolved.lexically_normal().string();
+   130:     };
+   131: 
+   132:     switch (parsed.device)
+   133:     {
+   134:     case ps2x::iop::Ps2PathDevice::Host:
+   135:         return resolveWithBase(getConfiguredHostRoot(), parsed.path);
+   136:     case ps2x::iop::Ps2PathDevice::Cdrom:
+   137:         return resolveWithBase(getConfiguredCdRoot(), parsed.path);
+   138:     case ps2x::iop::Ps2PathDevice::MemoryCard0:
+   139:         return resolveWithBase(getConfiguredMcRoot(), parsed.path);
+   140:     case ps2x::iop::Ps2PathDevice::NativeHost:
+   141:         return std::filesystem::path(parsed.path).lexically_normal().string();
+   142:     default:
+   143:         return {};
+   144:     }
+   145: }
+   146: 
+   147: static bool localtimeSafe(const std::time_t *t, std::tm *out)
+
+========== SEARCH: loadModuleBuffer\s*\( ==========
+Matches: 6
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+MATCH LINE: 656
+   648: {
+   649:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+   650:     return m_iopSubsystem->loadModule(path, arguments, argumentSize);
+   651: }
+   652: 
+   653: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+   654: {
+   655:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+   656:     return m_iopSubsystem->loadModuleBuffer(guestAddress, arguments, argumentSize);
+   657: }
+   658: 
+   659: bool PS2Runtime::stopIopModule(int32_t moduleId, int32_t *result)
+   660: {
+   661:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+   662:     return m_iopSubsystem->stopModule(moduleId, result);
+   663: }
+   664: 
+   665: ps2x::iop::RpcAbi PS2Runtime::selectIopRpcAbi(const ps2x::iop::RpcAbiRequest &request) const
+   666: {
+   667:     return m_iopSubsystem->selectRpcAbi(request);
+   668: }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.cpp
+MATCH LINE: 555
+   547:         setReturnS32(ctx, 0);
+   548:     }
+   549: 
+   550:     void sceSifLoadIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   551:     {
+   552:         setReturnS32(ctx, 0);
+   553:     }
+   554: 
+   555:     void sceSifLoadModuleBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   556:     {
+   557:         ps2_syscalls::sceSifLoadModuleBuffer(rdram, ctx, runtime);
+   558:     }
+   559: 
+   560:     void sceSifRebootIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   561:     {
+   562:         PS2IopTransport::reset(runtime);
+   563:         setReturnS32(ctx, 1);
+   564:     }
+   565: 
+   566:     void sceSifRegisterRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   567:     {
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.cpp
+MATCH LINE: 557
+   549: 
+   550:     void sceSifLoadIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   551:     {
+   552:         setReturnS32(ctx, 0);
+   553:     }
+   554: 
+   555:     void sceSifLoadModuleBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   556:     {
+   557:         ps2_syscalls::sceSifLoadModuleBuffer(rdram, ctx, runtime);
+   558:     }
+   559: 
+   560:     void sceSifRebootIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   561:     {
+   562:         PS2IopTransport::reset(runtime);
+   563:         setReturnS32(ctx, 1);
+   564:     }
+   565: 
+   566:     void sceSifRegisterRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   567:     {
+   568:         ps2_syscalls::SifRegisterRpc(rdram, ctx, runtime);
+   569:     }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.h
+MATCH LINE: 37
+    29:     void sceSifInitCmd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    30:     void sceSifInitIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    31:     void sceSifInitRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    32:     void sceSifIsAliveIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    33:     void sceSifLoadElf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    34:     void sceSifLoadElfPart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    35:     void sceSifLoadFileReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    36:     void sceSifLoadIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    37:     void sceSifLoadModuleBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    38:     void sceSifRebootIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    39:     void sceSifRegisterRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    40:     void sceSifRemoveCmdHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    41:     void sceSifRemoveRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    42:     void sceSifRemoveRpcQueue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    43:     void sceSifResetIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    44:     void sceSifRpcLoop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    45:     void sceSifSearchModuleByAddress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    46:     void sceSifSetCmdBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    47:     void isceSifSetDChain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    48:     void isceSifSetDma(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    49:     void sceSifSetDChain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp
+MATCH LINE: 288
+   280:     }
+   281: 
+   282:     void sceSifLoadModule(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   283:     {
+   284:         // Use the same tracker as SifLoadModule so both APIs return the same module IDs.
+   285:         SifLoadModule(rdram, ctx, runtime);
+   286:     }
+   287: 
+   288:     void sceSifLoadModuleBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   289:     {
+   290:         const uint32_t bufferAddr = getRegU32(ctx, 4);   // $a0
+   291:         const uint32_t argumentSize = getRegU32(ctx, 5); // $a1
+   292:         const uint32_t argumentAddr = getRegU32(ctx, 6); // $a2
+   293:         if (!rdram || bufferAddr == 0u)
+   294:         {
+   295:             setReturnS32(ctx, -1);
+   296:             return;
+   297:         }
+   298: 
+   299:         const std::string moduleTag = makeSifModuleBufferTag(rdram, bufferAddr);
+   300:         std::vector<uint8_t> arguments;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.h
+MATCH LINE: 23
+    15:     void GetOsdConfigParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    16:     void SetOsdConfigParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    17:     void SetOsdConfigParam2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    18:     void GetOsdConfigParam2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    19:     void SifLoadElfPart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    20:     void sceSifLoadElf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    21:     void sceSifLoadElfPart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    22:     void sceSifLoadModule(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    23:     void sceSifLoadModuleBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    24:     void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t encodedSyscallId);
+    25:     void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime);
+    26:     void SetSyscall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    27:     void SetupThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    28:     void SetupHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    29:     void EndOfHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    30:     void GetMemorySize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    31:     void InitTLB(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    32:     void FindAddress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    33:     void Deci2Call(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    34:     void QueryBootMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    35:     void GetThreadTLS(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
+========== SEARCH: load.*Irx|load.*IRX|IRX.*load ==========
+(no matches)
+
+========== SEARCH: ifstream|fopen|CreateFile|filesystem::exists ==========
+Matches: 38
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_audio_stream.cpp
+MATCH LINE: 225
+   217:     class Spu2WavCapture
+   218:     {
+   219:     public:
+   220:         Spu2WavCapture()
+   221:         {
+   222:             const char *path = std::getenv("PS2X_AUDIO_CAPTURE");
+   223:             if (!path || !*path)
+   224:                 return;
+   225:             m_file = std::fopen(path, "wb");
+   226:             if (!m_file)
+   227:             {
+   228:                 std::fprintf(stderr, "[audio] PS2X_AUDIO_CAPTURE: cannot open '%s' for writing\n", path);
+   229:                 return;
+   230:             }
+   231:             writeHeader();
+   232:         }
+   233: 
+   234:         ~Spu2WavCapture()
+   235:         {
+   236:             if (m_file)
+   237:                 std::fclose(m_file);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 313
+   305: {
+   306:     if (path.empty())
+   307:     {
+   308:         return 0u;
+   309:     }
+   310: 
+   311:     const std::filesystem::path hostPath{std::string(path)};
+   312: #if defined(_WIN32)
+   313:     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
+   314: #else
+   315:     std::FILE *stream = std::fopen(hostPath.string().c_str(), "rb");
+   316: #endif
+   317:     if (!stream)
+   318:     {
+   319:         return 0u;
+   320:     }
+   321: 
+   322:     std::error_code error;
+   323:     const uint64_t size = std::filesystem::file_size(hostPath, error);
+   324:     if (error)
+   325:     {
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 315
+   307:     {
+   308:         return 0u;
+   309:     }
+   310: 
+   311:     const std::filesystem::path hostPath{std::string(path)};
+   312: #if defined(_WIN32)
+   313:     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
+   314: #else
+   315:     std::FILE *stream = std::fopen(hostPath.string().c_str(), "rb");
+   316: #endif
+   317:     if (!stream)
+   318:     {
+   319:         return 0u;
+   320:     }
+   321: 
+   322:     std::error_code error;
+   323:     const uint64_t size = std::filesystem::file_size(hostPath, error);
+   324:     if (error)
+   325:     {
+   326:         std::fclose(stream);
+   327:         return 0u;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+MATCH LINE: 118
+   110:         uint32_t next = 0u;
+   111:         bool wrapped = false;
+   112:     };
+   113: 
+   114:     thread_local DispatchHistory g_dispatchHistory;
+   115: 
+   116:     bool computeFileCrc32(const std::string &path, uint32_t &crcOut)
+   117:     {
+   118:         std::ifstream file(path, std::ios::binary);
+   119:         if (!file.is_open())
+   120:         {
+   121:             return false;
+   122:         }
+   123: 
+   124:         static const std::array<uint32_t, 256> table = []
+   125:         {
+   126:             std::array<uint32_t, 256> values{};
+   127:             for (uint32_t i = 0; i < values.size(); ++i)
+   128:             {
+   129:                 uint32_t value = i;
+   130:                 for (uint32_t bit = 0; bit < 8; ++bit)
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+MATCH LINE: 849
+   841: 
+   842:     return false;
+   843: }
+   844: 
+   845: bool PS2Runtime::loadELF(const std::string &elfPath)
+   846: {
+   847:     configureIoPathsFromElf(elfPath);
+   848: 
+   849:     std::ifstream file(elfPath, std::ios::binary);
+   850:     if (!file)
+   851:     {
+   852:         std::cerr << "Failed to open ELF file: " << elfPath << std::endl;
+   853:         return false;
+   854:     }
+   855: 
+   856:     file.seekg(0, std::ios::end);
+   857:     const std::streamoff fileSize = file.tellg();
+   858:     if (fileSize < static_cast<std::streamoff>(sizeof(ElfHeader)))
+   859:     {
+   860:         std::cerr << "ELF file is too small: " << elfPath << std::endl;
+   861:         return false;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_vfs.cpp
+MATCH LINE: 181
+   173:     }
+   174:     else
+   175:     {
+   176:         std::filesystem::path hostPath;
+   177:         if (!resolveHostPath(path, mounts, hostPath))
+   178:             return -1;
+   179: 
+   180:         std::error_code existsError;
+   181:         const bool exists = std::filesystem::exists(hostPath, existsError);
+   182:         if (existsError || (exists && (flags & (PS2_FIO_O_CREAT | PS2_FIO_O_EXCL)) == (PS2_FIO_O_CREAT | PS2_FIO_O_EXCL)))
+   183:         {
+   184:             return -1;
+   185:         }
+   186: 
+   187:         FILE *stream = std::fopen(hostPath.string().c_str(), hostMode(flags));
+   188:         const uint32_t access = flags & PS2_FIO_O_RDWR;
+   189:         if (!stream && !exists && (flags & PS2_FIO_O_CREAT) != 0u &&
+   190:             access == PS2_FIO_O_RDWR &&
+   191:             (flags & (PS2_FIO_O_TRUNC | PS2_FIO_O_APPEND)) == 0u)
+   192:         {
+   193:             stream = std::fopen(hostPath.string().c_str(), "w+b");
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_vfs.cpp
+MATCH LINE: 187
+   179: 
+   180:         std::error_code existsError;
+   181:         const bool exists = std::filesystem::exists(hostPath, existsError);
+   182:         if (existsError || (exists && (flags & (PS2_FIO_O_CREAT | PS2_FIO_O_EXCL)) == (PS2_FIO_O_CREAT | PS2_FIO_O_EXCL)))
+   183:         {
+   184:             return -1;
+   185:         }
+   186: 
+   187:         FILE *stream = std::fopen(hostPath.string().c_str(), hostMode(flags));
+   188:         const uint32_t access = flags & PS2_FIO_O_RDWR;
+   189:         if (!stream && !exists && (flags & PS2_FIO_O_CREAT) != 0u &&
+   190:             access == PS2_FIO_O_RDWR &&
+   191:             (flags & (PS2_FIO_O_TRUNC | PS2_FIO_O_APPEND)) == 0u)
+   192:         {
+   193:             stream = std::fopen(hostPath.string().c_str(), "w+b");
+   194:         }
+   195:         if (!stream)
+   196:             return -1;
+   197:         file = std::make_unique<HostOpenFile>(stream);
+   198:     }
+   199: 
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_vfs.cpp
+MATCH LINE: 193
+   185:         }
+   186: 
+   187:         FILE *stream = std::fopen(hostPath.string().c_str(), hostMode(flags));
+   188:         const uint32_t access = flags & PS2_FIO_O_RDWR;
+   189:         if (!stream && !exists && (flags & PS2_FIO_O_CREAT) != 0u &&
+   190:             access == PS2_FIO_O_RDWR &&
+   191:             (flags & (PS2_FIO_O_TRUNC | PS2_FIO_O_APPEND)) == 0u)
+   192:         {
+   193:             stream = std::fopen(hostPath.string().c_str(), "w+b");
+   194:         }
+   195:         if (!stream)
+   196:             return -1;
+   197:         file = std::make_unique<HostOpenFile>(stream);
+   198:     }
+   199: 
+   200:     std::lock_guard<std::mutex> lock(m_mutex);
+   201:     if (m_nextDescriptor < 3)
+   202:         m_nextDescriptor = 3;
+   203:     const int32_t descriptor = m_nextDescriptor++;
+   204:     m_descriptors.emplace(descriptor, OpenDescriptor{std::move(file), parsed.deviceName, std::string(path)});
+   205:     return descriptor;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_vfs.cpp
+MATCH LINE: 254
+   246:         return true;
+   247:     }
+   248: 
+   249:     std::filesystem::path hostPath;
+   250:     if (!resolveHostPath(path, mounts, hostPath))
+   251:         return false;
+   252:     std::error_code error;
+   253:     const auto status = std::filesystem::status(hostPath, error);
+   254:     if (error || !std::filesystem::exists(status))
+   255:         return false;
+   256:     result.directory = std::filesystem::is_directory(status);
+   257:     if (!result.directory)
+   258:     {
+   259:         result.size = std::filesystem::file_size(hostPath, error);
+   260:         if (error)
+   261:             return false;
+   262:     }
+   263:     const auto modified = std::filesystem::last_write_time(hostPath, error);
+   264:     if (!error)
+   265:         result.created = result.accessed = result.modified = toTimeT(modified);
+   266:     result.readOnly = (status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+MATCH LINE: 722
+   714:         {
+   715:             std::cerr << "puts error: Invalid address provided: 0x" << std::hex << strAddr << std::dec << std::endl;
+   716:         }
+   717: 
+   718:         // returns non-negative on success, EOF on error.
+   719:         setReturnS32(ctx, result >= 0 ? 0 : -1); // PS2 might expect 0/-1 rather than EOF
+   720:     }
+   721: 
+   722:     void fopen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   723:     {
+   724:         uint32_t pathAddr = getRegU32(ctx, 4); // $a0
+   725:         uint32_t modeAddr = getRegU32(ctx, 5); // $a1
+   726: 
+   727:         const char *hostPath = reinterpret_cast<const char *>(getConstMemPtr(rdram, pathAddr));
+   728:         const char *hostMode = reinterpret_cast<const char *>(getConstMemPtr(rdram, modeAddr));
+   729:         uint32_t file_handle = 0;
+   730: 
+   731:         if (hostPath && hostMode)
+   732:         {
+   733:             // TODO: Add translation for PS2 paths like mc0:, host:, cdrom:, etc.
+   734:             // treating as direct host path
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+MATCH LINE: 735
+   727:         const char *hostPath = reinterpret_cast<const char *>(getConstMemPtr(rdram, pathAddr));
+   728:         const char *hostMode = reinterpret_cast<const char *>(getConstMemPtr(rdram, modeAddr));
+   729:         uint32_t file_handle = 0;
+   730: 
+   731:         if (hostPath && hostMode)
+   732:         {
+   733:             // TODO: Add translation for PS2 paths like mc0:, host:, cdrom:, etc.
+   734:             // treating as direct host path
+   735:             RUNTIME_LOG("ps2_stub fopen: path='" << hostPath << "', mode='" << hostMode << "'");
+   736:             FILE *fp = ::fopen(hostPath, hostMode);
+   737:             if (fp)
+   738:             {
+   739:                 std::lock_guard<std::mutex> lock(g_file_mutex);
+   740:                 file_handle = generate_file_handle();
+   741:                 g_file_map[file_handle] = fp;
+   742:                 RUNTIME_LOG("  -> handle=0x" << std::hex << file_handle << std::dec);
+   743:             }
+   744:             else
+   745:             {
+   746:                 std::cerr << "ps2_stub fopen error: Failed to open '" << hostPath << "' with mode '" << hostMode << "'. Error: " << strerror(errno) << std::endl;
+   747:             }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+MATCH LINE: 736
+   728:         const char *hostMode = reinterpret_cast<const char *>(getConstMemPtr(rdram, modeAddr));
+   729:         uint32_t file_handle = 0;
+   730: 
+   731:         if (hostPath && hostMode)
+   732:         {
+   733:             // TODO: Add translation for PS2 paths like mc0:, host:, cdrom:, etc.
+   734:             // treating as direct host path
+   735:             RUNTIME_LOG("ps2_stub fopen: path='" << hostPath << "', mode='" << hostMode << "'");
+   736:             FILE *fp = ::fopen(hostPath, hostMode);
+   737:             if (fp)
+   738:             {
+   739:                 std::lock_guard<std::mutex> lock(g_file_mutex);
+   740:                 file_handle = generate_file_handle();
+   741:                 g_file_map[file_handle] = fp;
+   742:                 RUNTIME_LOG("  -> handle=0x" << std::hex << file_handle << std::dec);
+   743:             }
+   744:             else
+   745:             {
+   746:                 std::cerr << "ps2_stub fopen error: Failed to open '" << hostPath << "' with mode '" << hostMode << "'. Error: " << strerror(errno) << std::endl;
+   747:             }
+   748:         }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+MATCH LINE: 746
+   738:             {
+   739:                 std::lock_guard<std::mutex> lock(g_file_mutex);
+   740:                 file_handle = generate_file_handle();
+   741:                 g_file_map[file_handle] = fp;
+   742:                 RUNTIME_LOG("  -> handle=0x" << std::hex << file_handle << std::dec);
+   743:             }
+   744:             else
+   745:             {
+   746:                 std::cerr << "ps2_stub fopen error: Failed to open '" << hostPath << "' with mode '" << hostMode << "'. Error: " << strerror(errno) << std::endl;
+   747:             }
+   748:         }
+   749:         else
+   750:         {
+   751:             std::cerr << "fopen error: Invalid address provided for path or mode."
+   752:                       << " Path: 0x" << std::hex << pathAddr << " (host ptr valid: " << (hostPath != nullptr) << ")"
+   753:                       << ", Mode: 0x" << modeAddr << " (host ptr valid: " << (hostMode != nullptr) << ")" << std::dec
+   754:                       << std::endl;
+   755:         }
+   756:         // returns a file handle (non-zero) on success, or NULL (0) on error.
+   757:         setReturnU32(ctx, file_handle);
+   758:     }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp
+MATCH LINE: 751
+   743:             }
+   744:             else
+   745:             {
+   746:                 std::cerr << "ps2_stub fopen error: Failed to open '" << hostPath << "' with mode '" << hostMode << "'. Error: " << strerror(errno) << std::endl;
+   747:             }
+   748:         }
+   749:         else
+   750:         {
+   751:             std::cerr << "fopen error: Invalid address provided for path or mode."
+   752:                       << " Path: 0x" << std::hex << pathAddr << " (host ptr valid: " << (hostPath != nullptr) << ")"
+   753:                       << ", Mode: 0x" << modeAddr << " (host ptr valid: " << (hostMode != nullptr) << ")" << std::dec
+   754:                       << std::endl;
+   755:         }
+   756:         // returns a file handle (non-zero) on success, or NULL (0) on error.
+   757:         setReturnU32(ctx, file_handle);
+   758:     }
+   759: 
+   760:     void fclose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   761:     {
+   762:         uint32_t file_handle = getRegU32(ctx, 4); // $a0
+   763:         int ret = EOF;                            // Default to error
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.h
+MATCH LINE: 31
+    23:     void strncat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    24:     void strchr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    25:     void strrchr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    26:     void strstr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    27:     void printf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    28:     void sprintf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    29:     void snprintf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    30:     void puts(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    31:     void fopen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    32:     void fclose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    33:     void fread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    34:     void fwrite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    35:     void fprintf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    36:     void fseek(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    37:     void ftell(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    38:     void fflush(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    39:     void sqrt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    40:     void sin(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    41:     void __kernel_sinf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    42:     void cos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    43:     void __kernel_cosf(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MemoryCard.cpp
+MATCH LINE: 443
+   435:             const uint32_t access = flags & PS2_FIO_O_RDWR;
+   436:             const bool read = (access == PS2_FIO_O_RDONLY) || (access == PS2_FIO_O_RDWR);
+   437:             const bool write = (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
+   438:             const bool append = (flags & PS2_FIO_O_APPEND) != 0u;
+   439:             const bool create = (flags & PS2_FIO_O_CREAT) != 0u;
+   440:             const bool truncate = (flags & PS2_FIO_O_TRUNC) != 0u;
+   441: 
+   442:             std::error_code ec;
+   443:             const bool exists = std::filesystem::exists(hostPath, ec) && !ec;
+   444: 
+   445:             const char *mode = "rb";
+   446:             if (read && write)
+   447:             {
+   448:                 if (append)
+   449:                 {
+   450:                     mode = exists ? "a+b" : "w+b";
+   451:                 }
+   452:                 else if (truncate || (create && !exists))
+   453:                 {
+   454:                     mode = "w+b";
+   455:                 }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MemoryCard.cpp
+MATCH LINE: 477
+   469:                     mode = "wb";
+   470:                 }
+   471:                 else
+   472:                 {
+   473:                     mode = "r+b";
+   474:                 }
+   475:             }
+   476: 
+   477:             return std::fopen(hostPath.string().c_str(), mode);
+   478:         }
+   479:     }
+   480: 
+   481:     MemoryCardDebugSnapshot getMemoryCardDebugSnapshot()
+   482:     {
+   483:         MemoryCardDebugSnapshot snapshot{};
+   484:         std::lock_guard<std::mutex> lock(g_mcStateMutex);
+   485:         snapshot.nextFd = g_mcNextFd;
+   486:         snapshot.lastCmd = g_mcLastCmd;
+   487:         snapshot.lastResult = g_mcLastResult;
+   488:         snapshot.cvFileCursor = g_cvMcFileCursor;
+   489: 
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MemoryCard.cpp
+MATCH LINE: 545
+   537:                 }
+   538:                 else
+   539:                 {
+   540:                     ensureMcRootExists(port);
+   541:                     const std::string resolvedDir =
+   542:                         requestedDir.empty() ? state.currentDir : normalizeGuestMcPathLocked(port, requestedDir);
+   543:                     const std::filesystem::path hostDir = guestMcPathToHostPath(port, resolvedDir);
+   544:                     std::error_code ec;
+   545:                     if (std::filesystem::exists(hostDir, ec) && !ec &&
+   546:                         std::filesystem::is_directory(hostDir, ec))
+   547:                     {
+   548:                         state.currentDir = resolvedDir;
+   549:                         currentDir = resolvedDir;
+   550:                         result = kMcResultSucceed;
+   551:                     }
+   552:                 }
+   553:             }
+   554: 
+   555:             setMcCommandResultLocked(kMcCmdChdir, result);
+   556:         }
+   557: 
+Additional matches omitted: 20
+
+========== SEARCH: readCdRange|findRegisteredCdFileForLbn ==========
+Matches: 2
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Helpers\Support.h
+MATCH LINE: 1063
+  1055:         if (tryGetCdImageTotalSectors(totalSectors))
+  1056:         {
+  1057:             return static_cast<uint64_t>(lbn) < totalSectors;
+  1058:         }
+  1059: 
+  1060:         return false;
+  1061:     }
+  1062: 
+  1063:     bool findRegisteredCdFileForLbn(uint32_t lbn, CdFileEntry &entryOut)
+  1064:     {
+  1065:         if (!ensureCdSourceState())
+  1066:         {
+  1067:             return false;
+  1068:         }
+  1069: 
+  1070:         for (const auto &[key, entry] : g_cdFilesByKey)
+  1071:         {
+  1072:             const uint64_t start = entry.baseLbn;
+  1073:             const uint64_t end = start + entry.sectors;
+  1074: 
+  1075:             if (static_cast<uint64_t>(lbn) >= start &&
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Helpers\Support.h
+MATCH LINE: 1089
+  1081:         }
+  1082: 
+  1083:         return false;
+  1084:     }
+  1085: 
+  1086:     uint32_t cdStreamingEndLbnForStart(uint32_t lbn)
+  1087:     {
+  1088:         CdFileEntry entry{};
+  1089:         if (findRegisteredCdFileForLbn(lbn, entry))
+  1090:         {
+  1091:             return entry.baseLbn + entry.sectors;
+  1092:         }
+  1093:         return 0xFFFFFFFFu;
+  1094:     }
+  1095: 
+  1096:     bool writeCdSearchResult(uint8_t *rdram, uint32_t fileAddr, const std::string &ps2Path, const CdFileEntry &entry)
+  1097:     {
+  1098:         // sceCdlFILE layout: u32 lsn, u32 size, char name[16], u8 date[8]
+  1099:         uint8_t *fileStruct = getMemPtr(rdram, fileAddr);
+  1100:         if (!fileStruct)
+  1101:         {
+
+========== SEARCH: CdImage|hostPath|baseLbn ==========
+Matches: 157
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+MATCH LINE: 228
+   220:         {
+   221:             std::cerr << "Failed to initialize PS2 runtime" << std::endl;
+   222:             return 1;
+   223:         }
+   224: 
+   225:         if (argc >= 3 && argv[2] && argv[2][0] != '\0')
+   226:         {
+   227:             PS2Runtime::IoPaths ioPaths = PS2Runtime::getIoPaths();
+   228:             ioPaths.cdImage = std::filesystem::path(argv[2]);
+   229: 
+   230:             PS2Runtime::setIoPaths(ioPaths);
+   231: 
+   232:             std::cout << "Using argv CD image path" << std::endl;
+   233:             std::cout << "CD image: " << ioPaths.cdImage << std::endl;
+   234:         }
+   235: 
+   236:         if (!runtime.loadELF(filePathStr))
+   237:         {
+   238:             std::cerr << "Failed to load ELF file: " << filePathStr << std::endl;
+   239:             return 1;
+   240:         }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+MATCH LINE: 233
+   225:         if (argc >= 3 && argv[2] && argv[2][0] != '\0')
+   226:         {
+   227:             PS2Runtime::IoPaths ioPaths = PS2Runtime::getIoPaths();
+   228:             ioPaths.cdImage = std::filesystem::path(argv[2]);
+   229: 
+   230:             PS2Runtime::setIoPaths(ioPaths);
+   231: 
+   232:             std::cout << "Using argv CD image path" << std::endl;
+   233:             std::cout << "CD image: " << ioPaths.cdImage << std::endl;
+   234:         }
+   235: 
+   236:         if (!runtime.loadELF(filePathStr))
+   237:         {
+   238:             std::cerr << "Failed to load ELF file: " << filePathStr << std::endl;
+   239:             return 1;
+   240:         }
+   241: 
+   242:         if (!RegisterMarkOfKriFunctions(runtime))
+   243:         {
+   244:             std::cerr << "Failed to register Mark of Kri recompiled functions" << std::endl;
+   245:             return 1;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1770
+  1762:         (void)runtime;
+  1763: 
+  1764:         const PS2Runtime::IoPaths &ioPaths = PS2Runtime::getIoPaths();
+  1765:         ImGui::SeparatorText("Runtime IO paths");
+  1766:         textPath("ELF", ioPaths.elfPath);
+  1767:         textPath("ELF dir", ioPaths.elfDirectory);
+  1768:         textPath("Host root", ioPaths.hostRoot);
+  1769:         textPath("CD root", ioPaths.cdRoot);
+  1770:         textPath("CD image", ioPaths.cdImage);
+  1771:         textPath("MC root", ioPaths.mcRoot);
+  1772: 
+  1773:         bool pathsInitialized = false;
+  1774:         std::filesystem::path hostBase;
+  1775:         std::filesystem::path cdromBase;
+  1776:         std::filesystem::path hostCwd;
+  1777:         std::filesystem::path cdromCwd;
+  1778:         std::string cwdDevice;
+  1779:         {
+  1780:             std::lock_guard<std::mutex> lock(g_ps2_path_mutex);
+  1781:             pathsInitialized = g_ps2_paths_initialized;
+  1782:             hostBase = g_host_base;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1849
+  1841:         ImGui::Text("imageValid=%u imageSize=%llu leafIndexBuilt=%u leafIndex=%zu looseIndex=%zu registeredFiles=%zu",
+  1842:                     cd.imageSizeValid ? 1u : 0u,
+  1843:                     static_cast<unsigned long long>(cd.imageSizeBytes),
+  1844:                     cd.leafIndexBuilt ? 1u : 0u,
+  1845:                     cd.leafIndexCount,
+  1846:                     cd.loosePathIndexCount,
+  1847:                     cd.files.size());
+  1848:         textPath("CD resolved root", cd.cdRoot);
+  1849:         textPath("CD image path", cd.cdImage);
+  1850:         textPath("CD image size path", cd.imageSizePath);
+  1851:         textPath("CD leaf index root", cd.leafIndexRoot);
+  1852: 
+  1853:         if (ImGui::BeginTable("cd_files", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1854:         {
+  1855:             ImGui::TableSetupColumn("Key");
+  1856:             ImGui::TableSetupColumn("Base LBN");
+  1857:             ImGui::TableSetupColumn("End LBN");
+  1858:             ImGui::TableSetupColumn("Sectors");
+  1859:             ImGui::TableSetupColumn("Bytes");
+  1860:             ImGui::TableSetupColumn("Host path");
+  1861:             ImGui::TableHeadersRow();
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1864
+  1856:             ImGui::TableSetupColumn("Base LBN");
+  1857:             ImGui::TableSetupColumn("End LBN");
+  1858:             ImGui::TableSetupColumn("Sectors");
+  1859:             ImGui::TableSetupColumn("Bytes");
+  1860:             ImGui::TableSetupColumn("Host path");
+  1861:             ImGui::TableHeadersRow();
+  1862:             for (const ps2_stubs::CdDebugFileEntry &row : cd.files)
+  1863:             {
+  1864:                 const uint32_t endLbn = row.baseLbn + row.sectors;
+  1865:                 const std::string hostPath = pathToString(row.hostPath);
+  1866:                 ImGui::TableNextRow();
+  1867:                 ImGui::TableNextColumn();
+  1868:                 ImGui::TextUnformatted(row.key.c_str());
+  1869:                 ImGui::TableNextColumn();
+  1870:                 ImGui::Text("0x%08X", row.baseLbn);
+  1871:                 ImGui::TableNextColumn();
+  1872:                 ImGui::Text("0x%08X", endLbn);
+  1873:                 ImGui::TableNextColumn();
+  1874:                 ImGui::Text("%u", row.sectors);
+  1875:                 ImGui::TableNextColumn();
+  1876:                 ImGui::Text("%u", row.sizeBytes);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1865
+  1857:             ImGui::TableSetupColumn("End LBN");
+  1858:             ImGui::TableSetupColumn("Sectors");
+  1859:             ImGui::TableSetupColumn("Bytes");
+  1860:             ImGui::TableSetupColumn("Host path");
+  1861:             ImGui::TableHeadersRow();
+  1862:             for (const ps2_stubs::CdDebugFileEntry &row : cd.files)
+  1863:             {
+  1864:                 const uint32_t endLbn = row.baseLbn + row.sectors;
+  1865:                 const std::string hostPath = pathToString(row.hostPath);
+  1866:                 ImGui::TableNextRow();
+  1867:                 ImGui::TableNextColumn();
+  1868:                 ImGui::TextUnformatted(row.key.c_str());
+  1869:                 ImGui::TableNextColumn();
+  1870:                 ImGui::Text("0x%08X", row.baseLbn);
+  1871:                 ImGui::TableNextColumn();
+  1872:                 ImGui::Text("0x%08X", endLbn);
+  1873:                 ImGui::TableNextColumn();
+  1874:                 ImGui::Text("%u", row.sectors);
+  1875:                 ImGui::TableNextColumn();
+  1876:                 ImGui::Text("%u", row.sizeBytes);
+  1877:                 ImGui::TableNextColumn();
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1870
+  1862:             for (const ps2_stubs::CdDebugFileEntry &row : cd.files)
+  1863:             {
+  1864:                 const uint32_t endLbn = row.baseLbn + row.sectors;
+  1865:                 const std::string hostPath = pathToString(row.hostPath);
+  1866:                 ImGui::TableNextRow();
+  1867:                 ImGui::TableNextColumn();
+  1868:                 ImGui::TextUnformatted(row.key.c_str());
+  1869:                 ImGui::TableNextColumn();
+  1870:                 ImGui::Text("0x%08X", row.baseLbn);
+  1871:                 ImGui::TableNextColumn();
+  1872:                 ImGui::Text("0x%08X", endLbn);
+  1873:                 ImGui::TableNextColumn();
+  1874:                 ImGui::Text("%u", row.sectors);
+  1875:                 ImGui::TableNextColumn();
+  1876:                 ImGui::Text("%u", row.sizeBytes);
+  1877:                 ImGui::TableNextColumn();
+  1878:                 ImGui::TextUnformatted(hostPath.c_str());
+  1879:             }
+  1880:             ImGui::EndTable();
+  1881:         }
+  1882: 
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1878
+  1870:                 ImGui::Text("0x%08X", row.baseLbn);
+  1871:                 ImGui::TableNextColumn();
+  1872:                 ImGui::Text("0x%08X", endLbn);
+  1873:                 ImGui::TableNextColumn();
+  1874:                 ImGui::Text("%u", row.sectors);
+  1875:                 ImGui::TableNextColumn();
+  1876:                 ImGui::Text("%u", row.sizeBytes);
+  1877:                 ImGui::TableNextColumn();
+  1878:                 ImGui::TextUnformatted(hostPath.c_str());
+  1879:             }
+  1880:             ImGui::EndTable();
+  1881:         }
+  1882: 
+  1883:         const ps2_stubs::MemoryCardDebugSnapshot mc = ps2_stubs::getMemoryCardDebugSnapshot();
+  1884:         ImGui::SeparatorText("Memory card state");
+  1885:         ImGui::Text("lastCmd=0x%X lastResult=%d nextFd=%d cvCursor=%d openFiles=%zu",
+  1886:                     mc.lastCmd,
+  1887:                     mc.lastResult,
+  1888:                     mc.nextFd,
+  1889:                     mc.cvFileCursor,
+  1890:                     mc.openFiles.size());
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1923
+  1915:         if (ImGui::BeginTable("mc_open_files", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 120)))
+  1916:         {
+  1917:             ImGui::TableSetupColumn("FD");
+  1918:             ImGui::TableSetupColumn("Port");
+  1919:             ImGui::TableSetupColumn("Host path");
+  1920:             ImGui::TableHeadersRow();
+  1921:             for (const ps2_stubs::MemoryCardDebugOpenFile &row : mc.openFiles)
+  1922:             {
+  1923:                 const std::string path = pathToString(row.hostPath);
+  1924:                 ImGui::TableNextRow();
+  1925:                 ImGui::TableNextColumn();
+  1926:                 ImGui::Text("%d", row.fd);
+  1927:                 ImGui::TableNextColumn();
+  1928:                 ImGui::Text("%d", row.port);
+  1929:                 ImGui::TableNextColumn();
+  1930:                 ImGui::TextUnformatted(path.c_str());
+  1931:             }
+  1932:             ImGui::EndTable();
+  1933:         }
+  1934:     }
+  1935: 
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 275
+   267:                                             receive.size);
+   268: }
+   269: 
+   270: void PS2IopHostAdapter::audioOutput(const int16_t *samples, size_t frames)
+   271: {
+   272:     m_audioOutput.submit(samples, frames);
+   273: }
+   274: 
+   275: std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 280
+   272:     m_audioOutput.submit(samples, frames);
+   273: }
+   274: 
+   275: std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 282
+   274: 
+   275: std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 283
+   275: std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 284
+   276: {
+   277:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 286
+   278:     switch (kind)
+   279:     {
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+   298:     std::filesystem::path hostPath;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 288
+   280:     case ps2x::iop::HostPathKind::CdRoot:
+   281:         return paths.cdRoot.string();
+   282:     case ps2x::iop::HostPathKind::CdImage:
+   283:         return paths.cdImage.string();
+   284:     case ps2x::iop::HostPathKind::HostRoot:
+   285:         return paths.hostRoot.string();
+   286:     case ps2x::iop::HostPathKind::MemoryCardRoot:
+   287:         return paths.mcRoot.string();
+   288:     case ps2x::iop::HostPathKind::ElfDirectory:
+   289:     default:
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+   298:     std::filesystem::path hostPath;
+   299:     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+   300:         return {};
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 298
+   290:         return paths.elfDirectory.string();
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+   298:     std::filesystem::path hostPath;
+   299:     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+   300:         return {};
+   301:     return hostPath.string();
+   302: }
+   303: 
+   304: uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+   305: {
+   306:     if (path.empty())
+   307:     {
+   308:         return 0u;
+   309:     }
+   310: 
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+MATCH LINE: 299
+   291:     }
+   292: }
+   293: 
+   294: std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
+   295: {
+   296:     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+   297:     const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+   298:     std::filesystem::path hostPath;
+   299:     if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+   300:         return {};
+   301:     return hostPath.string();
+   302: }
+   303: 
+   304: uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+   305: {
+   306:     if (path.empty())
+   307:     {
+   308:         return 0u;
+   309:     }
+   310: 
+   311:     const std::filesystem::path hostPath{std::string(path)};
+Additional matches omitted: 139
+
+========== SEARCH: cdrom0:|MODULES ==========
+Matches: 30
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 948
+   940:         {
+   941:             int32_t id = 0;
+   942:             std::string path;
+   943:             std::string pathKey;
+   944:             uint32_t refCount = 0;
+   945:             bool loaded = false;
+   946:         };
+   947: 
+   948:         std::vector<ModuleRow> modules;
+   949:         uint32_t moduleLogCount = 0;
+   950:         int32_t nextModuleId = 0;
+   951:         {
+   952:             std::lock_guard<std::mutex> lock(g_sif_module_mutex);
+   953:             modules.reserve(g_sif_modules_by_id.size());
+   954:             for (const auto &[id, record] : g_sif_modules_by_id)
+   955:             {
+   956:                 ModuleRow row{};
+   957:                 row.id = id;
+   958:                 row.path = record.path;
+   959:                 row.pathKey = record.pathKey;
+   960:                 row.refCount = record.refCount;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 953
+   945:             bool loaded = false;
+   946:         };
+   947: 
+   948:         std::vector<ModuleRow> modules;
+   949:         uint32_t moduleLogCount = 0;
+   950:         int32_t nextModuleId = 0;
+   951:         {
+   952:             std::lock_guard<std::mutex> lock(g_sif_module_mutex);
+   953:             modules.reserve(g_sif_modules_by_id.size());
+   954:             for (const auto &[id, record] : g_sif_modules_by_id)
+   955:             {
+   956:                 ModuleRow row{};
+   957:                 row.id = id;
+   958:                 row.path = record.path;
+   959:                 row.pathKey = record.pathKey;
+   960:                 row.refCount = record.refCount;
+   961:                 row.loaded = record.loaded;
+   962:                 modules.push_back(std::move(row));
+   963:             }
+   964:             moduleLogCount = g_sif_module_log_count;
+   965:             nextModuleId = g_next_sif_module_id;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 954
+   946:         };
+   947: 
+   948:         std::vector<ModuleRow> modules;
+   949:         uint32_t moduleLogCount = 0;
+   950:         int32_t nextModuleId = 0;
+   951:         {
+   952:             std::lock_guard<std::mutex> lock(g_sif_module_mutex);
+   953:             modules.reserve(g_sif_modules_by_id.size());
+   954:             for (const auto &[id, record] : g_sif_modules_by_id)
+   955:             {
+   956:                 ModuleRow row{};
+   957:                 row.id = id;
+   958:                 row.path = record.path;
+   959:                 row.pathKey = record.pathKey;
+   960:                 row.refCount = record.refCount;
+   961:                 row.loaded = record.loaded;
+   962:                 modules.push_back(std::move(row));
+   963:             }
+   964:             moduleLogCount = g_sif_module_log_count;
+   965:             nextModuleId = g_next_sif_module_id;
+   966:         }
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 962
+   954:             for (const auto &[id, record] : g_sif_modules_by_id)
+   955:             {
+   956:                 ModuleRow row{};
+   957:                 row.id = id;
+   958:                 row.path = record.path;
+   959:                 row.pathKey = record.pathKey;
+   960:                 row.refCount = record.refCount;
+   961:                 row.loaded = record.loaded;
+   962:                 modules.push_back(std::move(row));
+   963:             }
+   964:             moduleLogCount = g_sif_module_log_count;
+   965:             nextModuleId = g_next_sif_module_id;
+   966:         }
+   967:         std::sort(modules.begin(), modules.end(), [](const ModuleRow &a, const ModuleRow &b)
+   968:                   { return a.id < b.id; });
+   969: 
+   970:         struct RpcServerRow
+   971:         {
+   972:             uint32_t sid = 0;
+   973:             uint32_t sdPtr = 0;
+   974:             bool readable = false;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 967
+   959:                 row.pathKey = record.pathKey;
+   960:                 row.refCount = record.refCount;
+   961:                 row.loaded = record.loaded;
+   962:                 modules.push_back(std::move(row));
+   963:             }
+   964:             moduleLogCount = g_sif_module_log_count;
+   965:             nextModuleId = g_next_sif_module_id;
+   966:         }
+   967:         std::sort(modules.begin(), modules.end(), [](const ModuleRow &a, const ModuleRow &b)
+   968:                   { return a.id < b.id; });
+   969: 
+   970:         struct RpcServerRow
+   971:         {
+   972:             uint32_t sid = 0;
+   973:             uint32_t sdPtr = 0;
+   974:             bool readable = false;
+   975:             t_SifRpcServerData sd{};
+   976:         };
+   977: 
+   978:         struct RpcClientRow
+   979:         {
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1035
+  1027:                   { return a.clientPtr < b.clientPtr; });
+  1028: 
+  1029:         auto hasServer = [&](uint32_t sid)
+  1030:         {
+  1031:             return std::any_of(servers.begin(), servers.end(), [sid](const RpcServerRow &row)
+  1032:                                { return row.sid == sid; });
+  1033:         };
+  1034: 
+  1035:         ImGui::SeparatorText("IOP / SIF modules");
+  1036:         ImGui::Text("Tracked modules: %zu loaded=%zu nextId=%d moduleLogs=%u",
+  1037:                     modules.size(),
+  1038:                     static_cast<size_t>(std::count_if(modules.begin(), modules.end(), [](const ModuleRow &row)
+  1039:                                                       { return row.loaded; })),
+  1040:                     nextModuleId,
+  1041:                     moduleLogCount);
+  1042:         ImGui::TextDisabled("This table is fed by SifLoadModule/SifLoadModuleBuffer/SifStopModule tracking.");
+  1043: 
+  1044:         if (ImGui::BeginTable("iop_modules", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1045:         {
+  1046:             ImGui::TableSetupColumn("ID");
+  1047:             ImGui::TableSetupColumn("Loaded");
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1036
+  1028: 
+  1029:         auto hasServer = [&](uint32_t sid)
+  1030:         {
+  1031:             return std::any_of(servers.begin(), servers.end(), [sid](const RpcServerRow &row)
+  1032:                                { return row.sid == sid; });
+  1033:         };
+  1034: 
+  1035:         ImGui::SeparatorText("IOP / SIF modules");
+  1036:         ImGui::Text("Tracked modules: %zu loaded=%zu nextId=%d moduleLogs=%u",
+  1037:                     modules.size(),
+  1038:                     static_cast<size_t>(std::count_if(modules.begin(), modules.end(), [](const ModuleRow &row)
+  1039:                                                       { return row.loaded; })),
+  1040:                     nextModuleId,
+  1041:                     moduleLogCount);
+  1042:         ImGui::TextDisabled("This table is fed by SifLoadModule/SifLoadModuleBuffer/SifStopModule tracking.");
+  1043: 
+  1044:         if (ImGui::BeginTable("iop_modules", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1045:         {
+  1046:             ImGui::TableSetupColumn("ID");
+  1047:             ImGui::TableSetupColumn("Loaded");
+  1048:             ImGui::TableSetupColumn("Refs");
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1037
+  1029:         auto hasServer = [&](uint32_t sid)
+  1030:         {
+  1031:             return std::any_of(servers.begin(), servers.end(), [sid](const RpcServerRow &row)
+  1032:                                { return row.sid == sid; });
+  1033:         };
+  1034: 
+  1035:         ImGui::SeparatorText("IOP / SIF modules");
+  1036:         ImGui::Text("Tracked modules: %zu loaded=%zu nextId=%d moduleLogs=%u",
+  1037:                     modules.size(),
+  1038:                     static_cast<size_t>(std::count_if(modules.begin(), modules.end(), [](const ModuleRow &row)
+  1039:                                                       { return row.loaded; })),
+  1040:                     nextModuleId,
+  1041:                     moduleLogCount);
+  1042:         ImGui::TextDisabled("This table is fed by SifLoadModule/SifLoadModuleBuffer/SifStopModule tracking.");
+  1043: 
+  1044:         if (ImGui::BeginTable("iop_modules", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1045:         {
+  1046:             ImGui::TableSetupColumn("ID");
+  1047:             ImGui::TableSetupColumn("Loaded");
+  1048:             ImGui::TableSetupColumn("Refs");
+  1049:             ImGui::TableSetupColumn("Key");
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1038
+  1030:         {
+  1031:             return std::any_of(servers.begin(), servers.end(), [sid](const RpcServerRow &row)
+  1032:                                { return row.sid == sid; });
+  1033:         };
+  1034: 
+  1035:         ImGui::SeparatorText("IOP / SIF modules");
+  1036:         ImGui::Text("Tracked modules: %zu loaded=%zu nextId=%d moduleLogs=%u",
+  1037:                     modules.size(),
+  1038:                     static_cast<size_t>(std::count_if(modules.begin(), modules.end(), [](const ModuleRow &row)
+  1039:                                                       { return row.loaded; })),
+  1040:                     nextModuleId,
+  1041:                     moduleLogCount);
+  1042:         ImGui::TextDisabled("This table is fed by SifLoadModule/SifLoadModuleBuffer/SifStopModule tracking.");
+  1043: 
+  1044:         if (ImGui::BeginTable("iop_modules", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1045:         {
+  1046:             ImGui::TableSetupColumn("ID");
+  1047:             ImGui::TableSetupColumn("Loaded");
+  1048:             ImGui::TableSetupColumn("Refs");
+  1049:             ImGui::TableSetupColumn("Key");
+  1050:             ImGui::TableSetupColumn("Path");
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1044
+  1036:         ImGui::Text("Tracked modules: %zu loaded=%zu nextId=%d moduleLogs=%u",
+  1037:                     modules.size(),
+  1038:                     static_cast<size_t>(std::count_if(modules.begin(), modules.end(), [](const ModuleRow &row)
+  1039:                                                       { return row.loaded; })),
+  1040:                     nextModuleId,
+  1041:                     moduleLogCount);
+  1042:         ImGui::TextDisabled("This table is fed by SifLoadModule/SifLoadModuleBuffer/SifStopModule tracking.");
+  1043: 
+  1044:         if (ImGui::BeginTable("iop_modules", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1045:         {
+  1046:             ImGui::TableSetupColumn("ID");
+  1047:             ImGui::TableSetupColumn("Loaded");
+  1048:             ImGui::TableSetupColumn("Refs");
+  1049:             ImGui::TableSetupColumn("Key");
+  1050:             ImGui::TableSetupColumn("Path");
+  1051:             ImGui::TableHeadersRow();
+  1052:             for (const ModuleRow &row : modules)
+  1053:             {
+  1054:                 ImGui::TableNextRow();
+  1055:                 ImGui::TableNextColumn();
+  1056:                 ImGui::Text("%d", row.id);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_debug_panel.cpp
+MATCH LINE: 1052
+  1044:         if (ImGui::BeginTable("iop_modules", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 180)))
+  1045:         {
+  1046:             ImGui::TableSetupColumn("ID");
+  1047:             ImGui::TableSetupColumn("Loaded");
+  1048:             ImGui::TableSetupColumn("Refs");
+  1049:             ImGui::TableSetupColumn("Key");
+  1050:             ImGui::TableSetupColumn("Path");
+  1051:             ImGui::TableHeadersRow();
+  1052:             for (const ModuleRow &row : modules)
+  1053:             {
+  1054:                 ImGui::TableNextRow();
+  1055:                 ImGui::TableNextColumn();
+  1056:                 ImGui::Text("%d", row.id);
+  1057:                 ImGui::TableNextColumn();
+  1058:                 ImGui::Text("%s", row.loaded ? "yes" : "no");
+  1059:                 ImGui::TableNextColumn();
+  1060:                 ImGui::Text("%u", row.refCount);
+  1061:                 ImGui::TableNextColumn();
+  1062:                 ImGui::TextUnformatted(row.pathKey.c_str());
+  1063:                 ImGui::TableNextColumn();
+  1064:                 ImGui::TextUnformatted(row.path.c_str());
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+MATCH LINE: 578
+   570:     // R0 is always zero in MIPS
+   571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+   572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_markOfKriHeapMode = false;
+   586:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   587:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   588: }
+   589: 
+   590: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+MATCH LINE: 635
+   627:             m_debugUiInitialized = false;
+   628:         }
+   629: 
+   630:         if (IsWindowReady())
+   631:         {
+   632:             raylib_CloseWindow();
+   633:         }
+   634: 
+   635:         m_loadedModules.clear();
+   636:     }
+   637:     catch (const std::exception &e)
+   638:     {
+   639:         std::cerr << "[~PS2Runtime] cleanup exception: " << e.what() << std::endl;
+   640:     }
+   641:     catch (...)
+   642:     {
+   643:         std::cerr << "[~PS2Runtime] cleanup exception: unknown" << std::endl;
+   644:     }
+   645: }
+   646: 
+   647: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+MATCH LINE: 1071
+  1063:     }
+  1064: 
+  1065:     LoadedModule module;
+  1066:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1067:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1068:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1069:     module.active = true;
+  1070: 
+  1071:     m_loadedModules.push_back(module);
+  1072: 
+  1073:     uint32_t elfCrc32 = 0u;
+  1074:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1075:     if (!elfCrc32Valid)
+  1076:     {
+  1077:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1078:     }
+  1079:     ps2x::iop::GameIdentity identity;
+  1080:     identity.elfName = module.name;
+  1081:     identity.entryPoint = m_cpuContext.pc;
+  1082:     identity.crc32 = elfCrc32;
+  1083:     std::string romError;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Helpers\Support.h
+MATCH LINE: 101
+    93:             value.erase(value.begin());
+    94:         }
+    95:     }
+    96: 
+    97:     std::string normalizeCdPathNoPrefix(std::string path)
+    98:     {
+    99:         path = normalizePathSeparators(std::move(path));
+   100:         std::string lower = toLowerAscii(path);
+   101:         if (lower.rfind("cdrom0:", 0) == 0)
+   102:         {
+   103:             path = path.substr(7);
+   104:         }
+   105:         else if (lower.rfind("cdrom:", 0) == 0)
+   106:         {
+   107:             path = path.substr(6);
+   108:         }
+   109: 
+   110:         trimLeadingSeparators(path);
+   111:         while (!path.empty() && std::isspace(static_cast<unsigned char>(path.front())))
+   112:         {
+   113:             path.erase(path.begin());
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+MATCH LINE: 83
+    75: #endif
+    76: 
+    77: #if PS2X_ENABLE_IOP_RPC_TRACE
+    78:         std::string loadedIopModuleTraceSummary()
+    79:         {
+    80:             std::lock_guard<std::mutex> lock(g_sif_module_mutex);
+    81:             std::string out;
+    82:             uint32_t count = 0u;
+    83:             for (const auto &entry : g_sif_modules_by_id)
+    84:             {
+    85:                 const SifModuleRecord &module = entry.second;
+    86:                 if (!module.loaded)
+    87:                 {
+    88:                     continue;
+    89:                 }
+    90: 
+    91:                 if (!out.empty())
+    92:                 {
+    93:                     out += "; ";
+    94:                 }
+    95:                 out += module.pathKey.empty() ? module.path : module.pathKey;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+MATCH LINE: 128
+   120:             mixSignature(event.rpcNum);
+   121:             mixSignature(event.sendSize);
+   122:             mixSignature(event.recvSize);
+   123:             if (!loggedSignatures.insert(signature).second || loggedSignatures.size() > 128u)
+   124:             {
+   125:                 return;
+   126:             }
+   127: 
+   128:             const std::string modules = loadedIopModuleTraceSummary();
+   129:             std::cerr << "[IOP/RPC trace:unhandled]"
+   130:                       << " sid=0x" << std::hex << event.sid
+   131:                       << " rpc=0x" << event.rpcNum
+   132:                       << " pc=0x" << event.pc
+   133:                       << " ra=0x" << event.ra
+   134:                       << " send=0x" << event.sendBuf << "/" << std::dec << event.sendSize
+   135:                       << " recv=0x" << std::hex << event.recvBuf << "/" << std::dec << event.recvSize
+   136:                       << " sendBytes=[" << formatRpcTraceBytes(event.sendPreview, event.sendPreviewSize) << "]"
+   137:                       << " loadedModules=[" << modules << "]"
+   138:                       << std::dec << std::endl;
+   139:         }
+   140: #endif
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+MATCH LINE: 137
+   129:             std::cerr << "[IOP/RPC trace:unhandled]"
+   130:                       << " sid=0x" << std::hex << event.sid
+   131:                       << " rpc=0x" << event.rpcNum
+   132:                       << " pc=0x" << event.pc
+   133:                       << " ra=0x" << event.ra
+   134:                       << " send=0x" << event.sendBuf << "/" << std::dec << event.sendSize
+   135:                       << " recv=0x" << std::hex << event.recvBuf << "/" << std::dec << event.recvSize
+   136:                       << " sendBytes=[" << formatRpcTraceBytes(event.sendPreview, event.sendPreviewSize) << "]"
+   137:                       << " loadedModules=[" << modules << "]"
+   138:                       << std::dec << std::endl;
+   139:         }
+   140: #endif
+   141: 
+   142:         bool signalRpcCompletionSema(PS2Runtime *runtime, uint32_t semaId)
+   143:         {
+   144:             if (!runtime || semaId == 0u || semaId > 0xFFFFu)
+   145:             {
+   146:                 return false;
+   147:             }
+   148:             return runtime->eeScheduler().signalSemaphore(static_cast<int>(semaId), true) >= 0;
+   149:         }
+Additional matches omitted: 12
+
+========== EXECUTION ==========
+Estimated execution time: 5–30 seconds
+Actual execution time: 0.76 seconds
+Report path: D:\Downloads\MarkOfKri_Audits\MARK_OF_KRI_IOP_LOADER_TRACE_20261130_053215.txt
