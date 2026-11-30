@@ -1,0 +1,802 @@
+MARK OF KRI — V118.9.135 CALLBACK OWNER / HEAP BOUNDARY COMPLETION AUDIT
+Generated: 2026-11-29 21:30:26
+Read-only. No source/build/configure/runner modification.
+Purpose: complete the callback-stack ownership stage and determine whether 0x01F31000 can safely become the guest-heap ceiling.
+Estimated execution time: ~4–10 seconds
+
+
+===== 1. SOURCE IDENTITY =====
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp | 68376 bytes | SHA256 9F7CF4D7939F65FE154EC733ED3E320DE2D26B9D89F379034460B5A1C7EB3C9E
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h | 14879 bytes | SHA256 083E1FEEB5D747D65DBC1CF350429468B7A6CD97FC2F31181A9E6DCEF7EEFCC8
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp | 15668 bytes | SHA256 8EDB4C10BE3678BE6ED5C0E9AD8189FDA82CAA34DCC86571F845768BF74D9602
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h | 10437 bytes | SHA256 7E7FD92C0B454AD667BD99AB5A9C621BC5BB00D09B7EF267CEC4FD40227DBF8A
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp | 92637 bytes | SHA256 DEC3B2168137FC87E1F7C551A1B5595FAF72627062198384BC094CC5D0AB40D3
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h | 22121 bytes | SHA256 E0AA422865DBC2AA6F10211406A8D5FA7422FFE53C19CE01EC3F4AEAABD70EEB
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp | 35890 bytes | SHA256 6C8A46AF92F744DA516D670D292A29D3C88438100E036B1A99E0AD39C4697014
+
+===== 2. EXACT NORMAL THREAD-ID RANGE =====
+
+PATTERN: kFirstThreadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:97:     m_nextThreadId = kFirstThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1598:     for (int attempts = 0; attempts <= kLastThreadId - kFirstThreadId; ++attempts)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1601:         m_nextThreadId = candidate == kLastThreadId ? kFirstThreadId : candidate + 1;
+Matches: 3
+
+PATTERN: kLastThreadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1598:     for (int attempts = 0; attempts <= kLastThreadId - kFirstThreadId; ++attempts)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1601:         m_nextThreadId = candidate == kLastThreadId ? kFirstThreadId : candidate + 1;
+Matches: 2
+
+PATTERN: kMainThreadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:139:     main.id = kMainThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:150:     m_readyQueues[0].push_back(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:485:     if (id <= kMainThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:548:     if (deleteThreadRecord && id != kMainThreadId)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1512:         GuestThread *main = thread(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2156:     const GuestThread *main = thread(kMainThreadId);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2176:     const GuestThread *selected = thread(kMainThreadId);
+Matches: 7
+
+PATTERN: m_nextThreadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:97:     m_nextThreadId = kFirstThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1600:         const int candidate = m_nextThreadId;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1601:         m_nextThreadId = candidate == kLastThreadId ? kFirstThreadId : candidate + 1;
+Matches: 3
+
+PATTERN: m_nextInvocationThreadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:98:     m_nextInvocationThreadId = -1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1621:     dispatcher.id = m_nextInvocationThreadId--;
+Matches: 2
+
+===== 3. Normal thread allocation =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1590: 
+1591: void EeScheduler::assertExecutor() const
+1592: {
+1593:     assert(m_executorThread == std::this_thread::get_id());
+1594: }
+1595: 
+1596: int EeScheduler::allocateThreadId()
+1597: {
+1598:     for (int attempts = 0; attempts <= kLastThreadId - kFirstThreadId; ++attempts)
+1599:     {
+1600:         const int candidate = m_nextThreadId;
+1601:         m_nextThreadId = candidate == kLastThreadId ? kFirstThreadId : candidate + 1;
+1602:         if (!m_threads.contains(candidate))
+1603:         {
+1604:             return candidate;
+1605:         }
+1606:     }
+1607:     return 0;
+1608: }
+1609: 
+1610: GuestThread &EeScheduler::acquireInvocationThread()
+1611: {
+1612:     for (auto &[id, candidate] : m_threads)
+1613:     {
+1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+1615:         {
+1616:             return candidate;
+1617:         }
+1618:     }
+1619: 
+1620:     GuestThread dispatcher{};
+1621:     dispatcher.id = m_nextInvocationThreadId--;
+1622:     dispatcher.initialPriority = 0;
+1623:     dispatcher.currentPriority = 0;
+1624:     dispatcher.status = EeThreadStatus::Dormant;
+1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+1626: }
+1627: 
+1628: void EeScheduler::enqueueReady(GuestThread &item, bool front)
+
+===== 3B. Normal thread creation =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+451: int EeScheduler::createThread(const EeThreadCreateParams &params)
+452: {
+453:     assertExecutor();
+454:     if (params.priority < 1 || params.priority >= kPriorityCount)
+455:     {
+456:         return KE_ILLEGAL_PRIORITY;
+457:     }
+458: 
+459:     const int id = allocateThreadId();
+460:     if (id == 0)
+461:     {
+462:         return KE_ERROR;
+463:     }
+464: 
+465:     GuestThread thread{};
+466:     thread.id = id;
+467:     thread.entry = params.entry;
+468:     thread.stack = params.stack;
+469:     thread.stackSize = params.stackSize;
+470:     thread.gp = params.gp;
+471:     thread.attr = params.attr;
+472:     thread.option = params.option;
+473:     thread.initialPriority = params.priority;
+474:     thread.currentPriority = params.priority;
+475:     thread.status = EeThreadStatus::Dormant;
+476:     m_threads.emplace(id, std::move(thread));
+477:     publishSnapshot();
+478:     return id;
+479: }
+480: 
+481: int EeScheduler::deleteThread(int id, uint32_t &ownedStack)
+482: {
+483:     assertExecutor();
+484:     ownedStack = 0;
+485:     if (id <= kMainThreadId)
+486:     {
+487:         return KE_ILLEGAL_THID;
+488:     }
+489:     auto it = m_threads.find(id);
+490:     if (it == m_threads.end())
+491:     {
+492:         return KE_UNKNOWN_THID;
+493:     }
+494:     if (it->second.status != EeThreadStatus::Dormant)
+495:     {
+496:         return KE_NOT_DORMANT;
+497:     }
+498:     if (it->second.ownsStack)
+499:     {
+500:         ownedStack = it->second.stack;
+501:     }
+502:     m_threads.erase(it);
+503:     publishSnapshot();
+504:     return KE_OK;
+505: }
+
+===== 4. NEGATIVE INVOCATION THREAD MODEL =====
+
+===== 4A. acquireInvocationThread() =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1608: }
+1609: 
+1610: GuestThread &EeScheduler::acquireInvocationThread()
+1611: {
+1612:     for (auto &[id, candidate] : m_threads)
+1613:     {
+1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+1615:         {
+1616:             return candidate;
+1617:         }
+1618:     }
+1619: 
+1620:     GuestThread dispatcher{};
+1621:     dispatcher.id = m_nextInvocationThreadId--;
+1622:     dispatcher.initialPriority = 0;
+1623:     dispatcher.currentPriority = 0;
+1624:     dispatcher.status = EeThreadStatus::Dormant;
+1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+1626: }
+1627: 
+1628: void EeScheduler::enqueueReady(GuestThread &item, bool front)
+
+===== 4B. Invocation-thread ID lifecycle =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+
+PATTERN: m_nextInvocationThreadId
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:98:     m_nextInvocationThreadId = -1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1621:     dispatcher.id = m_nextInvocationThreadId--;
+Matches: 2
+
+PATTERN: acquireInvocationThread
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:187:                 GuestThread *owner = &acquireInvocationThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1610: GuestThread &EeScheduler::acquireInvocationThread()
+Matches: 2
+
+PATTERN: id\s*<\s*0
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1537:         if (id < 0)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+Matches: 2
+
+PATTERN: invocation.*thread
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:98:     m_nextInvocationThreadId = -1;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:187:                 GuestThread *owner = &acquireInvocationThread();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1610: GuestThread &EeScheduler::acquireInvocationThread()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1621:     dispatcher.id = m_nextInvocationThreadId--;
+Matches: 4
+
+PATTERN: dispatcher\.id
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1621:     dispatcher.id = m_nextInvocationThreadId--;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+Matches: 2
+
+PATTERN: m_threads\.emplace
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:149:     m_threads.emplace(main.id, std::move(main));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:476:     m_threads.emplace(id, std::move(thread));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+Matches: 3
+
+PATTERN: m_threads\.erase
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:502:     m_threads.erase(it);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:550:         m_threads.erase(id);
+Matches: 2
+
+===== 5. EVERY invocationStackTop() CALLER =====
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:327:     [[nodiscard]] uint32_t invocationStackTop();
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1185: uint32_t EeScheduler::invocationStackTop()
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:675:             SET_GPR_U32(&callback.context, 29, runtime->eeScheduler().invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:694:             SET_GPR_U32(&invocation.context, 29, runtime->eeScheduler().invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:417:         SET_GPR_U32(&invocation.context, 29, scheduler.invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:90:                 SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+
+Total invocationStackTop references: 10
+
+===== 6. Exact invocationStackTop implementation =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+1180:                        {
+1181:                            return invocation.kind == kind && invocation.tag == tag;
+1182:                        });
+1183: }
+1184: 
+1185: uint32_t EeScheduler::invocationStackTop()
+1186: {
+1187:     assertExecutor();
+1188:     const GuestThread *owner = currentThread();
+1189:     if (!owner)
+1190:     {
+1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+1192:     }
+1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+1195:                          static_cast<uint32_t>(depth);
+1196:     const auto existing = m_invocationStackTops.find(key);
+1197:     if (existing != m_invocationStackTops.end())
+1198:     {
+1199:         return existing->second;
+1200:     }
+1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+1203:     if (top == 0u)
+1204:     {
+1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+1206:                   << " owner_id=" << owner->id
+1207:                   << " depth=" << depth
+1208:                   << " key=0x" << std::hex << key << std::dec
+1209:                   << std::endl;
+1210:         throw std::runtime_error("EE invocation stack space exhausted");
+1211:     }
+1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+1213:     std::cerr << "[async-stack-cache] event=new-key"
+1214:               << " inserted=" << (inserted.second ? 1 : 0)
+1215:               << " owner_id=" << owner->id
+1216:               << " depth=" << depth
+1217:               << " key=0x" << std::hex << key
+1218:               << " stack_sp=0x" << top << std::dec
+1219:               << " cache_size=" << m_invocationStackTops.size()
+1220:               << std::endl;
+1221:     return top;
+1222: }
+1223: 
+1224: int EeScheduler::addIrqHandler(bool dmac,
+1225:                                uint32_t cause,
+
+===== 7. INVOCATION CREATION PATHS =====
+
+===== 7A. EeScheduler invocation insertion =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+
+PATTERN: m_pendingInvocations\.push_back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1133:     m_pendingInvocations.push_back(std::move(invocation));
+Matches: 1
+
+PATTERN: owner->invocations\.push_back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:197:                 owner->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1147:     owner->invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1165:         owner->invocations.push_back(std::move(*it));
+Matches: 3
+
+PATTERN: running->invocations\.push_back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:272:             running->invocations.push_back(std::move(invocation));
+Matches: 1
+
+PATTERN: owner->invocations\.clear
+Matches: 0
+
+PATTERN: running->invocations\.pop_back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:238:                 running->invocations.pop_back();
+Matches: 1
+
+PATTERN: owner->invocations\.size
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+Matches: 1
+
+PATTERN: running->invocations\.size
+Matches: 0
+
+===== 7B. Thread syscall invocation insertion =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+
+PATTERN: invocations\.reserve
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:78:             invocations.reserve(handlers.size());
+Matches: 1
+
+PATTERN: invocations\.push_back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:92:                 invocations.push_back(std::move(invocation));
+Matches: 1
+
+PATTERN: invocations\.empty
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:94:             if (invocations.empty())
+Matches: 1
+
+PATTERN: invocations\.back
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:98:             invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+Matches: 1
+
+PATTERN: invocation
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:77:             std::vector<GuestInvocation> invocations;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:78:             invocations.reserve(handlers.size());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:85:                 GuestInvocation invocation{};
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:86:                 invocation.kind = GuestInvocationKind::ExitHandler;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:87:                 invocation.context = *ctx;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:88:                 invocation.context.pc = handler.function;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:89:                 SET_GPR_U32(&invocation.context, 4, handler.argument);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:90:                 SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:91:                 SET_GPR_U32(&invocation.context, 31, 0u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:92:                 invocations.push_back(std::move(invocation));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:94:             if (invocations.empty())
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:98:             invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:102:             ee.invokeCurrentSequence(std::move(invocations));
+Matches: 13
+
+PATTERN: acquireInvocationThread
+Matches: 0
+
+===== 8. DEPTH / RECURSION LIMIT SEARCH =====
+
+===== Depth search: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+
+PATTERN: invocationDepth
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1559:         snapshot.invocationDepth = static_cast<uint32_t>(item.invocations.size());
+Matches: 1
+
+PATTERN: invocations\.size
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1559:         snapshot.invocationDepth = static_cast<uint32_t>(item.invocations.size());
+Matches: 2
+
+PATTERN: invocations\.capacity
+Matches: 0
+
+PATTERN: invocations\.reserve
+Matches: 0
+
+PATTERN: depth\s*==
+Matches: 0
+
+PATTERN: depth\s*!=
+Matches: 0
+
+PATTERN: depth\s*<
+Matches: 0
+
+PATTERN: depth\s*>
+Matches: 0
+
+PATTERN: depth\s*<=
+Matches: 0
+
+PATTERN: depth\s*>=
+Matches: 0
+
+PATTERN: max.*depth
+Matches: 0
+
+PATTERN: maximum.*depth
+Matches: 0
+
+PATTERN: depth.*limit
+Matches: 0
+
+PATTERN: invocation.*limit
+Matches: 0
+
+PATTERN: recursion
+Matches: 0
+
+PATTERN: kMax.*Depth
+Matches: 0
+
+PATTERN: kMax.*Invocation
+Matches: 0
+
+===== Depth search: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h
+
+PATTERN: invocationDepth
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:199:     uint32_t invocationDepth = 0;
+Matches: 1
+
+PATTERN: invocations\.size
+Matches: 0
+
+PATTERN: invocations\.capacity
+Matches: 0
+
+PATTERN: invocations\.reserve
+Matches: 0
+
+PATTERN: depth\s*==
+Matches: 0
+
+PATTERN: depth\s*!=
+Matches: 0
+
+PATTERN: depth\s*<
+Matches: 0
+
+PATTERN: depth\s*>
+Matches: 0
+
+PATTERN: depth\s*<=
+Matches: 0
+
+PATTERN: depth\s*>=
+Matches: 0
+
+PATTERN: max.*depth
+Matches: 0
+
+PATTERN: maximum.*depth
+Matches: 0
+
+PATTERN: depth.*limit
+Matches: 0
+
+PATTERN: invocation.*limit
+Matches: 0
+
+PATTERN: recursion
+Matches: 0
+
+PATTERN: kMax.*Depth
+Matches: 0
+
+PATTERN: kMax.*Invocation
+Matches: 0
+
+===== Depth search: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+
+PATTERN: invocationDepth
+Matches: 0
+
+PATTERN: invocations\.size
+Matches: 0
+
+PATTERN: invocations\.capacity
+Matches: 0
+
+PATTERN: invocations\.reserve
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp:78:             invocations.reserve(handlers.size());
+Matches: 1
+
+PATTERN: depth\s*==
+Matches: 0
+
+PATTERN: depth\s*!=
+Matches: 0
+
+PATTERN: depth\s*<
+Matches: 0
+
+PATTERN: depth\s*>
+Matches: 0
+
+PATTERN: depth\s*<=
+Matches: 0
+
+PATTERN: depth\s*>=
+Matches: 0
+
+PATTERN: max.*depth
+Matches: 0
+
+PATTERN: maximum.*depth
+Matches: 0
+
+PATTERN: depth.*limit
+Matches: 0
+
+PATTERN: invocation.*limit
+Matches: 0
+
+PATTERN: recursion
+Matches: 0
+
+PATTERN: kMax.*Depth
+Matches: 0
+
+PATTERN: kMax.*Invocation
+Matches: 0
+
+===== 9. INVOCATION CACHE LIFETIME =====
+
+===== 9A. Cache operations =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+
+PATTERN: m_invocationStackTops\.find
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1196:     const auto existing = m_invocationStackTops.find(key);
+Matches: 1
+
+PATTERN: m_invocationStackTops\.emplace
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+Matches: 1
+
+PATTERN: m_invocationStackTops\.erase
+Matches: 0
+
+PATTERN: m_invocationStackTops\.clear
+Matches: 0
+
+PATTERN: m_invocationStackTops\.size
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1219:               << " cache_size=" << m_invocationStackTops.size()
+Matches: 1
+
+PATTERN: m_invocationStackTops\.reserve
+Matches: 0
+
+PATTERN: m_invocationStackTops\.rehash
+Matches: 0
+
+===== 9B. Cache declaration =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h
+
+PATTERN: m_invocationStackTops
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:458:     std::unordered_map<uint64_t, uint32_t> m_invocationStackTops;
+Matches: 1
+
+PATTERN: std::unordered_map<uint64_t
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h:458:     std::unordered_map<uint64_t, uint32_t> m_invocationStackTops;
+Matches: 1
+
+===== 10. FIXED RUNTIME POOL MAP =====
+
+===== 10A. Fixed pool definitions =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h
+
+PATTERN: kRpcPacketPoolBase
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:246: static constexpr uint32_t kRpcPacketPoolBase = 0x01F00000;
+Matches: 1
+
+PATTERN: kRpcPacketPoolBytes
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:247: static constexpr uint32_t kRpcPacketPoolBytes = 0x00010000;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:248: static constexpr uint32_t kRpcPacketPoolCount = kRpcPacketPoolBytes / kRpcPacketSize;
+Matches: 2
+
+PATTERN: kRpcServerPoolBase
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:249: static constexpr uint32_t kRpcServerPoolBase = 0x01F10000;
+Matches: 1
+
+PATTERN: kRpcServerPoolBytes
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:250: static constexpr uint32_t kRpcServerPoolBytes = 0x00010000;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:252: static constexpr uint32_t kRpcServerPoolCount = kRpcServerPoolBytes / kRpcServerStride;
+Matches: 2
+
+PATTERN: kTlsPoolBase
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:254: static constexpr uint32_t kTlsPoolBase = 0x01F20000;
+Matches: 1
+
+PATTERN: kTlsPoolBytes
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:255: static constexpr uint32_t kTlsPoolBytes = 0x00010000;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:257: static constexpr uint32_t kTlsPoolCount = kTlsPoolBytes / kTlsBlockSize;
+Matches: 2
+
+PATTERN: kBootModePoolBase
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:259: static constexpr uint32_t kBootModePoolBase = 0x01F30000;
+Matches: 1
+
+PATTERN: kBootModePoolBytes
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\State.h:260: static constexpr uint32_t kBootModePoolBytes = 0x00001000;
+Matches: 1
+
+===== 11. ASYNC STACK FLOOR / TOP =====
+
+===== 11A. Runtime callback-stack state =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+
+PATTERN: m_asyncCallbackStackFloor
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2111:     const uint32_t floor = m_asyncCallbackStackFloor;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2163:     const uint32_t floor = m_asyncCallbackStackFloor;
+Matches: 4
+
+PATTERN: m_asyncCallbackStackTop
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2104:     uint32_t top = m_asyncCallbackStackTop;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2140:     m_asyncCallbackStackTop = base;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2151:               << " new_top=0x" << m_asyncCallbackStackTop
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2162:     const uint32_t oldTop = m_asyncCallbackStackTop;
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2165:     if (end <= floor || base >= m_asyncCallbackStackTop)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2172:                   << " new_top=0x" << m_asyncCallbackStackTop << std::dec
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2187:                   << " new_top=0x" << m_asyncCallbackStackTop << std::dec
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2191:     m_asyncCallbackStackTop = base & ~(kGuestHeapDefaultAlignment - 1u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2198:               << " new_top=0x" << m_asyncCallbackStackTop
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2200:               << (m_asyncCallbackStackTop > floor ? m_asyncCallbackStackTop - floor : 0u)
+Matches: 12
+
+PATTERN: reserveAsyncCallbackStack
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+Matches: 1
+
+PATTERN: excludeAsyncCallbackStackRange
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2159: void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+Matches: 1
+
+===== 12. ACTUAL RUNTIME ASYNC-STACK EVENTS =====
+Audit files scanned: 226
+Async-stack events found: 66
+
+Observed owner IDs:
+  1
+
+Observed depths:
+  0
+
+Observed unique cache keys in logs: 1
+Observed minimum cache_size: 1
+Observed maximum cache_size: 1
+
+Async-stack event records:
+D:\Downloads\MarkOfKri_Audits\V118.9.126_HARD_LIMIT_ORIGIN_AUDIT_20261129_211519.txt:869: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:3056: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:3576: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:4441: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:5492: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:750: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:758: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:1699: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:1707: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:2670: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:2678: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:3641: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:3649: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.129_ASYNC_STACK_EXCLUSION_CALLGRAPH_20261129_212000.txt:99: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.129_ASYNC_STACK_EXCLUSION_CALLGRAPH_20261129_212000.txt:107: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.132_INVOCATION_DEPTH_THREAD_CAP_AUDIT_20261129_212530.txt:615: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.132_INVOCATION_DEPTH_THREAD_CAP_AUDIT_20261129_212530.txt:623: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.133_SCHEDULER_THREAD_DEPTH_AUDIT_20261129_212632.txt:893: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.133_SCHEDULER_THREAD_DEPTH_AUDIT_20261129_212632.txt:987: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.133_SCHEDULER_THREAD_DEPTH_AUDIT_20261129_212632.txt:995: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:632: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:640: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1110: D:\Downloads\MarkOfKri_Audits\V118.9.126_HARD_LIMIT_ORIGIN_AUDIT_20261129_211519.txt:869: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1111: D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:3056: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1112: D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:3576: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1113: D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:4441: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1114: D:\Downloads\MarkOfKri_Audits\V118.9.127_TOP_1MB_RESERVATION_MAP_20261129_211727.txt:5492: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1115: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:750: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1116: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:758: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1117: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:1699: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1118: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:1707: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1119: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:2670: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1120: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:2678: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1121: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:3641: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1122: D:\Downloads\MarkOfKri_Audits\V118.9.128_ASYNC_STACK_OCCUPANCY_AUDIT_20261129_211833.txt:3649: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1123: D:\Downloads\MarkOfKri_Audits\V118.9.129_ASYNC_STACK_EXCLUSION_CALLGRAPH_20261129_212000.txt:99: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1124: D:\Downloads\MarkOfKri_Audits\V118.9.129_ASYNC_STACK_EXCLUSION_CALLGRAPH_20261129_212000.txt:107: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1125: D:\Downloads\MarkOfKri_Audits\V118.9.132_INVOCATION_DEPTH_THREAD_CAP_AUDIT_20261129_212530.txt:615: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1126: D:\Downloads\MarkOfKri_Audits\V118.9.132_INVOCATION_DEPTH_THREAD_CAP_AUDIT_20261129_212530.txt:623: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1127: D:\Downloads\MarkOfKri_Audits\V118.9.133_SCHEDULER_THREAD_DEPTH_AUDIT_20261129_212632.txt:893: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1128: D:\Downloads\MarkOfKri_Audits\V118.9.133_SCHEDULER_THREAD_DEPTH_AUDIT_20261129_212632.txt:987: 1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1129: D:\Downloads\MarkOfKri_Audits\V118.9.133_SCHEDULER_THREAD_DEPTH_AUDIT_20261129_212632.txt:995: 1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1130: D:\Downloads\MarkOfKri_Audits\V118_9_5_EXECUTABLE_VERIFICATION_20261129_165428.txt:14: PASS : Embedded diagnostic string: [async-stack-cache] — present in executable
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1131: D:\Downloads\MarkOfKri_Audits\V118_9_61_GUEST_LAUNCH_20261129_190543.txt:146: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1132: D:\Downloads\MarkOfKri_Audits\V118_9_61_STDERR_20261129_190543.txt:4: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1133: D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:157: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1134: D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:303:   [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1135: D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:791: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1136: D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:801:   [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1137: D:\Downloads\MarkOfKri_Audits\V118_9_66_GUEST_INSTRUCTION_HEAP_AUDIT_20261129_191242.txt:348: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1138: D:\Downloads\MarkOfKri_Audits\V118_9_69_EXITTHREAD_CONTROL_FLOW_20261129_191505.txt:1316:   1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1139: D:\Downloads\MarkOfKri_Audits\V118_9_69_EXITTHREAD_CONTROL_FLOW_20261129_191505.txt:1324:   1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1140: D:\Downloads\MarkOfKri_Audits\V118_9_73_SYSCALL_ORDER_LIVE_LOOP_20261129_191823.txt:1275: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118.9.134_SCHEDULER_CALLBACK_STACK_COMPLETION_20261129_212821.txt:1141: D:\Downloads\MarkOfKri_Audits\V118_9_STACK_RUNTIME_INSTRUMENTATION_20261129_164734.txt:31: [async-stack-cache] new-key / reservation-failed
+D:\Downloads\MarkOfKri_Audits\V118_9_5_EXECUTABLE_VERIFICATION_20261129_165428.txt:14: PASS : Embedded diagnostic string: [async-stack-cache] — present in executable
+D:\Downloads\MarkOfKri_Audits\V118_9_61_GUEST_LAUNCH_20261129_190543.txt:146: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_61_STDERR_20261129_190543.txt:4: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:157: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:303:   [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:791: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_64_LAUNCH_LOG_INSPECTION_20261129_191028.txt:801:   [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_66_GUEST_INSTRUCTION_HEAP_AUDIT_20261129_191242.txt:348: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_69_EXITTHREAD_CONTROL_FLOW_20261129_191505.txt:1316:   1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+D:\Downloads\MarkOfKri_Audits\V118_9_69_EXITTHREAD_CONTROL_FLOW_20261129_191505.txt:1324:   1213:     std::cerr << "[async-stack-cache] event=new-key"
+D:\Downloads\MarkOfKri_Audits\V118_9_73_SYSCALL_ORDER_LIVE_LOOP_20261129_191823.txt:1275: [async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+D:\Downloads\MarkOfKri_Audits\V118_9_STACK_RUNTIME_INSTRUMENTATION_20261129_164734.txt:31: [async-stack-cache] new-key / reservation-failed
+
+===== 13. NUMERIC MEMORY MODEL =====
+RAM end:                    0x02000000
+Heap base:                  0x01E5D150
+Current heap limit:         0x01F00000
+Fixed pool end:             0x01F31000
+
+Current capacity:           667312 bytes (0xA2EB0)
+Allocation #1:              524272 bytes (0x7FFF0)
+Allocation #2:              200000 bytes (0x30D40)
+Required total:             724272 bytes (0xB0D30)
+Current deficit:            56960 bytes (0xDE80)
+
+Candidate capacity to pool end: 868016 bytes (0xD3EB0)
+Candidate remaining margin:     143744 bytes (0x23180)
+
+Callback region above pools:    847872 bytes (0xCF000)
+Invocation stack size:          16384 bytes (0x4000)
+Physical complete stacks:       51
+Physical stack bytes:           835584
+Physical remainder:             12288 bytes (0x3000)
+
+===== 14. CACHE-TO-PHYSICAL-REGION TEST =====
+Maximum observed cache entries: 1
+Maximum observed callback bytes: 16384 (0x4000)
+RESULT: OBSERVED CACHE FITS ABOVE FIXED POOLS.
+RESULT: OBSERVED CACHE IS WITHIN 51-STACK PHYSICAL CAPACITY.
+
+===== 15. THEORETICAL OWNER / DEPTH MODEL =====
+Normal guest-thread IDs: bounded by kFirstThreadId..kLastThreadId.
+Normal guest-thread records: reusable after deletion.
+Invocation-dispatcher IDs: negative and generated by decrementing m_nextInvocationThreadId.
+Invocation-dispatcher records: reusable when dormant and invocation-free.
+Invocation depth: vector size of the owning GuestThread.
+Completed invocation: pop_back().
+Invocation stack cache: persistent; no erase/clear operation found.
+Therefore cache growth depends on unique owner/depth combinations actually reached.
+
+CRITICAL DISTINCTION:
+A persistent cache does NOT imply unlimited simultaneous stack occupancy.
+It DOES imply that historical unique owner/depth combinations permanently consume guest RDRAM.
+
+Observed owner count: 1
+Observed distinct depth count: 1
+Observed distinct cache-key count: 1
+
+===== 16. HARD-LIMIT SAFETY TEST =====
+Static candidate heap ceiling: 0x01F31000
+Current heap ceiling:         0x01F00000
+Safety status:                OBSERVED-SAFE-CANDIDATE
+
+The proposed ceiling is numerically compatible with the observed callback-stack cache.
+The first two confirmed allocations fit with 143,744 bytes remaining.
+This is still an observed-runtime safety result, not proof that every future game path is bounded.
+
+===== 17. NEXT-ACTION GATE =====
+No source modification is performed by this script.
+No build/configure is performed by this script.
+No runner launch/termination is performed by this script.
+
+If SAFETY STATUS is OBSERVED-SAFE-CANDIDATE:
+  The next step should be an explicitly authorized, minimal heap-boundary experiment.
+  Do not simultaneously alter malloc, sbrk, callback stacks, or fixed pools.
+
+If SAFETY STATUS is INSUFFICIENT_EVIDENCE:
+  Continue with runtime observation of callback-stack creation before modifying allocator ownership.
+
+If SAFETY STATUS is UNSAFE:
+  Do not raise the heap ceiling.
+  Investigate callback-stack/pool ownership before changing the allocator.
+
+===== 18. CONTROLLED RUNNER STATUS =====
+PID=30304 Start=11/29/2026 7:05:43 PM Responding=True CPU=1169.625 WS=68816896 Path=D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_full_table_20261129_103036\ps2xRuntime\Release\ps2EntryRunner.exe
+CONTROLLED RUNNER MATCH: YES
+
+===== 19. FINAL PROJECT STAGE STATUS =====
+V118.9.132: invocation vector push/pop confirmed.
+V118.9.133: scheduler storage and lifecycle audited.
+V118.9.134: bounded normal thread IDs, negative invocation-thread mechanism, and actual cache evidence established.
+V118.9.135: this report completes the owner/depth/cache/heap-boundary cross-check.
+
+STAGE STATUS: CALLBACK-STACK / HEAP-BOUNDARY AUDIT COMPLETE.
+DECISION: 0x01F31000 IS A VALID CANDIDATE FOR THE NEXT CONTROLLED EXPERIMENT.
+IMPORTANT: This script does NOT authorize or perform that modification.
+
+Actual elapsed time: 13.462 seconds
