@@ -1,0 +1,1045 @@
+MARK OF KRI — V118.9.167
+STACK EXHAUSTION EXCEPTION PROPAGATION AUDIT
+Generated: 2026-11-29 22:43:57
+MODE: READ-ONLY
+Repository: D:\Games\MarkOfKriRecomp\external\PS2Recomp
+
+
+===== SCHEDULER RUN LOOP AND EXCEPTION HANDLING =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+   150:     m_readyQueues[0].push_back(kMainThreadId);
+   151:     scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+   152:                   std::chrono::steady_clock::now() + kVBlankPeriod,
+   153:                   EeEvent{EeEventType::VBlankStart, 0, 0});
+   154:     publishSnapshot();
+   155: }
+   156: 
+   157: void EeScheduler::run()
+   158: {
+   159:     assertExecutor();
+   160:     m_running.store(true, std::memory_order_release);
+   161: 
+   162:     while (!m_stopRequested.load(std::memory_order_acquire))
+   163:     {
+   164:         processPendingEvents();
+   165:         if (m_stopRequested.load(std::memory_order_acquire))
+   166:         {
+   167:             break;
+   168:         }
+   169: 
+   170:         if (m_currentThreadId == 0)
+   171:         {
+   172:             GuestThread *next = selectReady();
+   173:             if (!next && m_pendingInvocations.empty())
+   174:             {
+   175:                 copyMainContextToRuntime();
+   176:                 publishIdleDebugContext();
+   177:                 publishSnapshot();
+   178:                 waitForEvent();
+   179:                 continue;
+   180:             }
+   181:             if (next)
+   182:             {
+   183:                 makeRunning(*next);
+   184:             }
+   185:             else
+   186:             {
+   187:                 GuestThread *owner = &acquireInvocationThread();
+   188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   189:                 m_pendingInvocations.pop_front();
+   190:                 owner->status = EeThreadStatus::Running;
+   191:                 m_currentThreadId = owner->id;
+   192:                 renewTimeSlice();
+   193:                 if (getRegU32(&invocation.context, 29) == 0u)
+   194:                 {
+   195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   196:                 }
+   197:                 owner->invocations.push_back(std::move(invocation));
+   198:             }
+   199:         }
+   200: 
+   201:         GuestThread *running = currentThread();
+   202:         assert(running != nullptr);
+   203:         if (running->resumeCompletion)
+   204:         {
+   205:             auto completion = std::move(running->resumeCompletion);
+   206:             running->resumeCompletion = {};
+   207:             try
+   208:             {
+   209:                 completion(running->activeContext());
+   210:             }
+   211:             catch (const EeDispatcherTransfer &)
+   212:             {
+   213:             }
+   214:             if (m_currentThreadId == 0)
+   215:             {
+   216:                 continue;
+   217:             }
+   218:         }
+   219:         R5900Context &context = running->activeContext();
+   220:         if (m_debugPublishCountdown == 0u)
+   221:         {
+   222:             copyMainContextToRuntime();
+   223:             publishSnapshot();
+   224:             m_debugPublishCountdown = kDebugPublishDispatchInterval - 1u;
+   225:         }
+   226:         else
+   227:         {
+   228:             --m_debugPublishCountdown;
+   229:         }
+   230: 
+   231:         publishDebugContext(context);
+   232: 
+   233:         if (context.pc == 0u)
+   234:         {
+   235:             if (!running->invocations.empty())
+   236:             {
+   237:                 GuestInvocation completed = std::move(running->invocations.back());
+   238:                 running->invocations.pop_back();
+   239:                 if (completed.onComplete)
+   240:                 {
+   241:                     try
+   242:                     {
+   243:                         completed.onComplete(completed.context, running->activeContext());
+   244:                     }
+   245:                     catch (const EeDispatcherTransfer &)
+   246:                     {
+   247:                     }
+   248:                 }
+   249:                 continue;
+   250:             }
+   251:             // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+   252:             if (running->id > 0)
+   253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+   254:                       << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+   255:                       << "; treating as thread exit" << std::endl;
+   256:             makeDormant(*running);
+   257:             m_currentThreadId = 0;
+   258:             copyMainContextToRuntime();
+   259:             publishIdleDebugContext();
+   260:             publishSnapshot();
+   261:             continue;
+   262:         }
+   263: 
+   264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+   265:         {
+   266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   267:             m_pendingInvocations.pop_front();
+   268:             if (getRegU32(&invocation.context, 29) == 0u)
+   269:             {
+   270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   271:             }
+   272:             running->invocations.push_back(std::move(invocation));
+   273:             continue;
+   274:         }
+   275: 
+   276:         if (!m_runtime.hasFunction(context.pc))
+   277:         {
+   278:             if (!running->invocations.empty())
+   279:             {
+   280:                 context.pc = 0u;
+   281:             }
+   282:             else
+   283:             {
+   284:                 m_runtime.reportMissingFunction(m_rdram,
+   285:                                                 &context,
+   286:                                                 context.pc,
+   287:                                                 context.pc,
+   288:                                                 PS2Runtime::GuestBranchKind::DirectJump,
+   289:                                                 "EE scheduler");
+   290:                 makeDormant(*running);
+   291:                 m_currentThreadId = 0;
+   292:             }
+   293:             continue;
+   294:         }
+   295:         PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
+   296: 
+   297:         if (checkpointDue(kGuestDispatchCycles))
+   298:         {
+   299:             continue;
+   300:         }
+   301: 
+   302:         try
+   303:         {
+   304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+   305:             m_guestExecuting.store(true, std::memory_order_release);
+   306:             function(m_rdram, &context, &m_runtime);
+   307:             m_guestExecuting.store(false, std::memory_order_release);
+   308:             m_insideInterrupt = false;
+   309:         }
+   310:         catch (const EeDispatcherTransfer &)
+   311:         {
+   312:             m_guestExecuting.store(false, std::memory_order_release);
+   313:             m_insideInterrupt = false;
+   314:         }
+   315:         catch (...)
+   316:         {
+   317:             m_guestExecuting.store(false, std::memory_order_release);
+   318:             m_running.store(false, std::memory_order_release);
+   319:             publishSnapshot();
+   320:             throw;
+   321:         }
+   322: 
+   323:         processPendingEvents();
+   324:         if (m_rescheduleRequested && m_currentThreadId != 0)
+   325:         {
+   326:             GuestThread *preempted = currentThread();
+   327:             assert(preempted != nullptr);
+   328:             enqueueReady(*preempted, !m_timeSliceExpired);
+   329:             m_currentThreadId = 0;
+   330:             m_rescheduleRequested = false;
+   331:             m_timeSliceExpired = false;
+   332:         }
+   333:     }
+   334: 
+   335:     m_guestExecuting.store(false, std::memory_order_release);
+   336:     m_running.store(false, std::memory_order_release);
+   337:     copyMainContextToRuntime();
+   338:     publishSnapshot();
+   339: }
+   340: 
+
+===== INVOCATION STACK ALLOCATION =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+  1125:     }
+  1126:     return KE_OK;
+  1127: }
+  1128: 
+  1129: void EeScheduler::queueInvocation(GuestInvocation invocation)
+  1130: {
+  1131:     assertExecutor();
+  1132:     invocation.sequence = ++m_invocationSequence;
+  1133:     m_pendingInvocations.push_back(std::move(invocation));
+  1134:     m_checkpointPending.store(true, std::memory_order_release);
+  1135: }
+  1136: 
+  1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+  1138: {
+  1139:     assertExecutor();
+  1140:     GuestThread *owner = currentThread();
+  1141:     assert(owner != nullptr);
+  1142:     if (getRegU32(&invocation.context, 29) == 0u)
+  1143:     {
+  1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+  1145:     }
+  1146:     invocation.sequence = ++m_invocationSequence;
+  1147:     owner->invocations.push_back(std::move(invocation));
+  1148:     publishSnapshot();
+  1149:     throw EeDispatcherTransfer{};
+  1150: }
+  1151: 
+  1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+  1153: {
+  1154:     assertExecutor();
+  1155:     GuestThread *owner = currentThread();
+  1156:     assert(owner != nullptr);
+  1157:     assert(!invocations.empty());
+  1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+  1159:     {
+  1160:         if (getRegU32(&it->context, 29) == 0u)
+  1161:         {
+  1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+  1163:         }
+  1164:         it->sequence = ++m_invocationSequence;
+  1165:         owner->invocations.push_back(std::move(*it));
+  1166:     }
+  1167:     publishSnapshot();
+  1168:     throw EeDispatcherTransfer{};
+  1169: }
+  1170: 
+  1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+  1172: {
+  1173:     const GuestThread *owner = currentThread();
+  1174:     if (!owner)
+  1175:     {
+  1176:         return false;
+  1177:     }
+  1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+  1179:                        [kind, tag](const GuestInvocation &invocation)
+  1180:                        {
+  1181:                            return invocation.kind == kind && invocation.tag == tag;
+  1182:                        });
+  1183: }
+  1184: 
+  1185: uint32_t EeScheduler::invocationStackTop()
+  1186: {
+  1187:     assertExecutor();
+  1188:     const GuestThread *owner = currentThread();
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+
+===== PENDING INVOCATION DISPATCH =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+   175:                 copyMainContextToRuntime();
+   176:                 publishIdleDebugContext();
+   177:                 publishSnapshot();
+   178:                 waitForEvent();
+   179:                 continue;
+   180:             }
+   181:             if (next)
+   182:             {
+   183:                 makeRunning(*next);
+   184:             }
+   185:             else
+   186:             {
+   187:                 GuestThread *owner = &acquireInvocationThread();
+   188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   189:                 m_pendingInvocations.pop_front();
+   190:                 owner->status = EeThreadStatus::Running;
+   191:                 m_currentThreadId = owner->id;
+   192:                 renewTimeSlice();
+   193:                 if (getRegU32(&invocation.context, 29) == 0u)
+   194:                 {
+   195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   196:                 }
+   197:                 owner->invocations.push_back(std::move(invocation));
+   198:             }
+   199:         }
+   200: 
+   201:         GuestThread *running = currentThread();
+   202:         assert(running != nullptr);
+   203:         if (running->resumeCompletion)
+   204:         {
+   205:             auto completion = std::move(running->resumeCompletion);
+
+===== FUNCTION DISPATCH AND CATCH PATH =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+   250:             }
+   251:             // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+   252:             if (running->id > 0)
+   253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+   254:                       << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+   255:                       << "; treating as thread exit" << std::endl;
+   256:             makeDormant(*running);
+   257:             m_currentThreadId = 0;
+   258:             copyMainContextToRuntime();
+   259:             publishIdleDebugContext();
+   260:             publishSnapshot();
+   261:             continue;
+   262:         }
+   263: 
+   264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+   265:         {
+   266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   267:             m_pendingInvocations.pop_front();
+   268:             if (getRegU32(&invocation.context, 29) == 0u)
+   269:             {
+   270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   271:             }
+   272:             running->invocations.push_back(std::move(invocation));
+   273:             continue;
+   274:         }
+   275: 
+   276:         if (!m_runtime.hasFunction(context.pc))
+   277:         {
+   278:             if (!running->invocations.empty())
+   279:             {
+   280:                 context.pc = 0u;
+   281:             }
+   282:             else
+   283:             {
+   284:                 m_runtime.reportMissingFunction(m_rdram,
+   285:                                                 &context,
+   286:                                                 context.pc,
+   287:                                                 context.pc,
+   288:                                                 PS2Runtime::GuestBranchKind::DirectJump,
+   289:                                                 "EE scheduler");
+   290:                 makeDormant(*running);
+   291:                 m_currentThreadId = 0;
+   292:             }
+   293:             continue;
+   294:         }
+   295:         PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
+   296: 
+   297:         if (checkpointDue(kGuestDispatchCycles))
+   298:         {
+   299:             continue;
+   300:         }
+   301: 
+   302:         try
+   303:         {
+   304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+   305:             m_guestExecuting.store(true, std::memory_order_release);
+   306:             function(m_rdram, &context, &m_runtime);
+   307:             m_guestExecuting.store(false, std::memory_order_release);
+   308:             m_insideInterrupt = false;
+   309:         }
+   310:         catch (const EeDispatcherTransfer &)
+   311:         {
+   312:             m_guestExecuting.store(false, std::memory_order_release);
+   313:             m_insideInterrupt = false;
+   314:         }
+   315:         catch (...)
+   316:         {
+   317:             m_guestExecuting.store(false, std::memory_order_release);
+   318:             m_running.store(false, std::memory_order_release);
+   319:             publishSnapshot();
+   320:             throw;
+   321:         }
+   322: 
+   323:         processPendingEvents();
+   324:         if (m_rescheduleRequested && m_currentThreadId != 0)
+   325:         {
+
+===== HOST GAME THREAD / SCHEDULER EXCEPTION HANDLING =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  2535:     ps2_stubs::resetAudioStubState();
+  2536:     ps2_stubs::resetMpegStubState();
+  2537:     initializeEeKernelState(m_memory.getRDRAM());
+  2538:     m_cpuContext.r[4] = _mm_setzero_si128();
+  2539:     m_cpuContext.r[5] = _mm_setzero_si128();
+  2540:     m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
+  2541:     m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
+  2542:     m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
+  2543:     m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
+  2544:     m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
+  2545: 
+  2546:     RUNTIME_LOG("Starting execution at address 0x" << std::hex << m_cpuContext.pc << std::dec);
+  2547: 
+  2548:     // A blank image to use as a framebuffer
+  2549:     Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, BLANK);
+  2550:     Texture2D frameTex = LoadTextureFromImage(blank);
+  2551:     UnloadImage(blank);
+  2552: 
+  2553:     std::atomic<bool> gameThreadFinished{false};
+  2554: 
+  2555:     // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
+  2556:     // drawing on the game thread.
+  2557:     {
+  2558:         const char *asyncSetting = std::getenv("PS2X_GS_ASYNC");
+  2559:         if (!asyncSetting || asyncSetting[0] != '0')
+  2560:         {
+  2561:             auto backend = std::make_unique<GSCpuBackend>();
+  2562:             backend->SetAsync(true);
+  2563:             backend->SetDisplayRegisters(&m_memory.gs());
+  2564:             m_gs.setRasterBackend(std::move(backend));
+  2565:         }
+  2566:     }
+  2567: 
+  2568:     std::thread gameThread([&]()
+  2569:                            {
+  2570:         ThreadNaming::SetCurrentThreadName("GameThread");
+  2571:         try
+  2572:         {
+  2573:             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
+  2574:             m_eeScheduler->run();
+  2575:             uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
+  2576:             RUNTIME_LOG("Game thread returned. PC=0x" << std::hex << pc
+  2577:                       << " RA=0x" << static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)) << std::dec << std::endl);
+  2578:         }
+  2579:         catch (const std::exception &e)
+  2580:         {
+  2581:             std::cerr << "Error during program execution: " << e.what() << std::endl;
+  2582:         }
+  2583:         catch (...)
+  2584:         {
+  2585:             std::cerr << "Error during program execution: unknown exception" << std::endl;
+  2586:         }
+  2587:         gameThreadFinished.store(true, std::memory_order_release); });
+  2588: 
+  2589:     uint64_t tick = 0;
+  2590:     while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
+  2591:     {
+  2592:         PS2_IF_AGRESSIVE_LOGS({
+  2593:             tick++;
+  2594:             if ((tick % 120) == 0)
+  2595:             {
+  2596:                 uint64_t curDma = m_memory.dmaStartCount();
+  2597:                 uint64_t curGif = m_memory.gifCopyCount();
+  2598:                 uint64_t curGs = m_memory.gsWriteCount();
+  2599:                 uint64_t curVif = m_memory.vifWriteCount();
+  2600:                 const GSRegisters &gs = m_memory.gs();
+  2601:                 const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
+  2602:                 const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
+  2603:                 const uint32_t dbgSp = m_debugSp.load(std::memory_order_relaxed);
+  2604:                 const uint32_t dbgGp = m_debugGp.load(std::memory_order_relaxed);
+  2605:                 const auto eeSnapshot = m_eeScheduler->snapshot();
+  2606: 
+  2607:                 RUNTIME_LOG("[run:tick] tick=" << tick
+  2608:                                                << " pc=0x" << std::hex << dbgPc
+  2609:                                                << " ra=0x" << dbgRa
+  2610:                                                << " sp=0x" << dbgSp
+  2611:                                                << " gp=0x" << dbgGp
+  2612:                                                << " dispfb1=0x" << gs.dispfb1
+  2613:                                                << " display1=0x" << gs.display1
+  2614:                                                << std::dec
+  2615:                                                << " activeThreads=" << eeSnapshot.threads.size()
+
+===== RUNTIME LOOP CONTINUATION / SHUTDOWN =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  2615:                                                << " activeThreads=" << eeSnapshot.threads.size()
+  2616:                                                << " dma=" << curDma
+  2617:                                                << " gif=" << curGif
+  2618:                                                << " gsw=" << curGs
+  2619:                                                << " vif=" << curVif
+  2620:                                                << std::endl);
+  2621: 
+  2622:             }
+  2623:         });
+  2624:         uint32_t presentWidth = FB_WIDTH;
+  2625:         uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+  2626:         UploadFrame(frameTex, this, presentWidth, presentHeight);
+  2627: 
+  2628:         BeginDrawing();
+  2629:         ClearBackground(BLACK);
+  2630:         const float srcWidth = static_cast<float>(std::max<uint32_t>(1u, presentWidth));
+  2631:         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
+  2632:         const float screenWidth = static_cast<float>(GetScreenWidth());
+  2633:         const float screenHeight = static_cast<float>(GetScreenHeight());
+  2634:         const float scale = std::min(screenWidth / srcWidth, screenHeight / srcHeight);
+  2635:         const float dstWidth = srcWidth * scale;
+  2636:         const float dstHeight = srcHeight * scale;
+  2637:         const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
+  2638:         const Rectangle dstRect{
+  2639:             (screenWidth - dstWidth) * 0.5f,
+  2640:             (screenHeight - dstHeight) * 0.5f,
+  2641:             dstWidth,
+  2642:             dstHeight};
+  2643:         DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+  2644:         if (m_debugUiInitialized && m_debugUiDrawCallback)
+  2645:         {
+  2646:             m_debugUiDrawCallback(*this, m_debugUiUserData);
+  2647:         }
+  2648:         EndDrawing();
+  2649: 
+  2650:         if (WindowShouldClose())
+  2651:         {
+  2652:             RUNTIME_LOG("[run] window close requested, breaking out of loop");
+  2653:             requestStop();
+  2654:             break;
+  2655:         }
+  2656:     }
+  2657: 
+  2658:     requestStop();
+  2659:     if (gameThread.joinable())
+  2660:     {
+  2661:         gameThread.join();
+  2662:     }
+  2663: 
+  2664:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+  2665:     {
+
+===== MAIN FUNCTION EXCEPTION HANDLING =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+   225:         if (!runtime.loadELF(filePathStr))
+   226:         {
+   227:             std::cerr << "Failed to load ELF file: " << filePathStr << std::endl;
+   228:             return 1;
+   229:         }
+   230: 
+   231:         if (!RegisterMarkOfKriFunctions(runtime))
+   232:         {
+   233:             std::cerr << "Failed to register Mark of Kri recompiled functions" << std::endl;
+   234:             return 1;
+   235:         }
+   236: 
+   237:         runtime.run();
+   238: 
+   239: #ifdef _DEBUG
+   240:         ps2_log::print_saved_location();
+   241: #endif
+   242:         std::cout.flush();
+   243:         std::cerr.flush();
+   244:         std::_Exit(0);
+   245:     }
+   246:     catch (const std::exception &e)
+   247:     {
+   248:         std::cerr << "[main] fatal exception: " << e.what() << std::endl;
+   249:     }
+   250:     catch (...)
+   251:     {
+   252:         std::cerr << "[main] fatal exception: unknown" << std::endl;
+   253:     }
+   254: 
+   255:     std::cout.flush();
+   256:     std::cerr.flush();
+   257:     std::_Exit(1);
+   258: }
+
+===== SCHEDULER CALLSITE 1 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+   185:             else
+   186:             {
+   187:                 GuestThread *owner = &acquireInvocationThread();
+   188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   189:                 m_pendingInvocations.pop_front();
+   190:                 owner->status = EeThreadStatus::Running;
+   191:                 m_currentThreadId = owner->id;
+   192:                 renewTimeSlice();
+   193:                 if (getRegU32(&invocation.context, 29) == 0u)
+   194:                 {
+   195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   196:                 }
+   197:                 owner->invocations.push_back(std::move(invocation));
+   198:             }
+   199:         }
+   200: 
+   201:         GuestThread *running = currentThread();
+   202:         assert(running != nullptr);
+   203:         if (running->resumeCompletion)
+   204:         {
+   205:             auto completion = std::move(running->resumeCompletion);
+
+===== SCHEDULER CALLSITE 2 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+   255:                       << "; treating as thread exit" << std::endl;
+   256:             makeDormant(*running);
+   257:             m_currentThreadId = 0;
+   258:             copyMainContextToRuntime();
+   259:             publishIdleDebugContext();
+   260:             publishSnapshot();
+   261:             continue;
+   262:         }
+   263: 
+   264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+   265:         {
+   266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   267:             m_pendingInvocations.pop_front();
+   268:             if (getRegU32(&invocation.context, 29) == 0u)
+   269:             {
+   270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   271:             }
+   272:             running->invocations.push_back(std::move(invocation));
+   273:             continue;
+   274:         }
+   275: 
+   276:         if (!m_runtime.hasFunction(context.pc))
+   277:         {
+   278:             if (!running->invocations.empty())
+   279:             {
+   280:                 context.pc = 0u;
+
+===== SCHEDULER CALLSITES 3 AND 4 =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+  1128: 
+  1129: void EeScheduler::queueInvocation(GuestInvocation invocation)
+  1130: {
+  1131:     assertExecutor();
+  1132:     invocation.sequence = ++m_invocationSequence;
+  1133:     m_pendingInvocations.push_back(std::move(invocation));
+  1134:     m_checkpointPending.store(true, std::memory_order_release);
+  1135: }
+  1136: 
+  1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+  1138: {
+  1139:     assertExecutor();
+  1140:     GuestThread *owner = currentThread();
+  1141:     assert(owner != nullptr);
+  1142:     if (getRegU32(&invocation.context, 29) == 0u)
+  1143:     {
+  1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+  1145:     }
+  1146:     invocation.sequence = ++m_invocationSequence;
+  1147:     owner->invocations.push_back(std::move(invocation));
+  1148:     publishSnapshot();
+  1149:     throw EeDispatcherTransfer{};
+  1150: }
+  1151: 
+  1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+  1153: {
+  1154:     assertExecutor();
+  1155:     GuestThread *owner = currentThread();
+  1156:     assert(owner != nullptr);
+  1157:     assert(!invocations.empty());
+  1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+  1159:     {
+  1160:         if (getRegU32(&it->context, 29) == 0u)
+  1161:         {
+  1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+  1163:         }
+  1164:         it->sequence = ++m_invocationSequence;
+  1165:         owner->invocations.push_back(std::move(*it));
+  1166:     }
+  1167:     publishSnapshot();
+  1168:     throw EeDispatcherTransfer{};
+  1169: }
+  1170: 
+
+===== RPC CALLBACK STACK CALLSITES =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+   655:             }
+   656: 
+   657:             uint32_t callbackFunction = endFunction;
+   658:             if (!runtime->hasFunction(callbackFunction) && callbackFunction >= 0x10000u &&
+   659:                 runtime->hasFunction(callbackFunction - 0x10000u))
+   660:             {
+   661:                 callbackFunction -= 0x10000u;
+   662:             }
+   663:             if (!runtime->hasFunction(callbackFunction))
+   664:             {
+   665:                 (void)signalRpcCompletionSema(runtime, completionSemaphore);
+   666:                 completeClient(parent, false);
+   667:                 return;
+   668:             }
+   669: 
+   670:             GuestInvocation callback{};
+   671:             callback.kind = GuestInvocationKind::RpcCallback;
+   672:             callback.context = parent;
+   673:             callback.context.pc = callbackFunction;
+   674:             SET_GPR_U32(&callback.context, 4, endParameter);
+   675:             SET_GPR_U32(&callback.context, 29, runtime->eeScheduler().invocationStackTop());
+   676:             SET_GPR_U32(&callback.context, 31, 0u);
+   677:             callback.onComplete = [completeClient](const R5900Context &, R5900Context &base)
+   678:             {
+   679:                 completeClient(base, true);
+   680:             };
+   681:             runtime->eeScheduler().invokeCurrent(std::move(callback));
+   682:         };
+   683: 
+   684:         if (serverDispatched)
+   685:         {
+   686:             GuestInvocation invocation{};
+   687:             invocation.kind = GuestInvocationKind::RpcCallback;
+   688:             invocation.context = *ctx;
+   689:             invocation.context.pc = guestFunction;
+   690:             SET_GPR_U32(&invocation.context, 4, guestA0);
+   691:             SET_GPR_U32(&invocation.context, 5, guestA1);
+   692:             SET_GPR_U32(&invocation.context, 6, guestA2);
+   693:             SET_GPR_U32(&invocation.context, 7, guestA3);
+   694:             SET_GPR_U32(&invocation.context, 29, runtime->eeScheduler().invocationStackTop());
+   695:             SET_GPR_U32(&invocation.context, 31, 0u);
+   696:             invocation.onComplete = [finishCall](const R5900Context &completed, R5900Context &parent)
+   697:             {
+   698:                 finishCall(&completed, parent);
+   699:             };
+   700:             runtime->eeScheduler().invokeCurrent(std::move(invocation));
+   701:         }
+   702:         finishCall(nullptr, *ctx);
+   703:     }
+   704: 
+   705:     void SifRegisterRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+
+===== SYSTEM CALLBACK STACK CALLSITE =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp
+   395:         {
+   396:             return false;
+   397:         }
+   398: 
+   399:         EeScheduler &scheduler = runtime->eeScheduler();
+   400:         scheduler.bindMainContextForSyscall(*ctx, rdram);
+   401:         if (scheduler.hasInvocation(GuestInvocationKind::SyscallOverride, syscallNumber))
+   402:         {
+   403:             return false;
+   404:         }
+   405: 
+   406:         if (!runtime->hasFunction(handler))
+   407:         {
+   408:             setReturnS32(ctx, KE_ERROR);
+   409:             return true;
+   410:         }
+   411: 
+   412:         GuestInvocation invocation{};
+   413:         invocation.kind = GuestInvocationKind::SyscallOverride;
+   414:         invocation.tag = syscallNumber;
+   415:         invocation.context = *ctx;
+   416:         invocation.context.pc = handler;
+   417:         SET_GPR_U32(&invocation.context, 29, scheduler.invocationStackTop());
+   418:         SET_GPR_U32(&invocation.context, 31, 0u);
+   419:         invocation.onComplete = [](const R5900Context &completed, R5900Context &parent)
+   420:         {
+   421:             parent.r[2] = completed.r[2];
+   422:         };
+   423:         scheduler.invokeCurrent(std::move(invocation));
+   424:     }
+   425: 
+   426:     static bool tryResolveGuestSyscallMirrorAddr(uint32_t syscallIndex, uint32_t &guestAddr)
+   427:     {
+   428:         const int64_t offsetBytes =
+   429:             static_cast<int64_t>(static_cast<int32_t>(syscallIndex)) * static_cast<int64_t>(sizeof(uint32_t));
+   430:         const int64_t guestAddr64 = static_cast<int64_t>(kGuestSyscallTablePhysBase) + offsetBytes;
+
+===== THREAD CALLBACK STACK CALLSITE =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+    70:         [[noreturn]] void exitThreadWithHandlers(int tid,
+    71:                                                  R5900Context *ctx,
+    72:                                                  PS2Runtime *runtime,
+    73:                                                  bool deleteThread)
+    74:         {
+    75:             EeScheduler &ee = runtime->eeScheduler();
+    76:             const auto handlers = runtime->takeEeExitHandlers(tid);
+    77:             std::vector<GuestInvocation> invocations;
+    78:             invocations.reserve(handlers.size());
+    79:             for (const PS2Runtime::EeExitHandlerRegistration &handler : handlers)
+    80:             {
+    81:                 if (handler.function == 0u || !runtime->hasFunction(handler.function))
+    82:                 {
+    83:                     continue;
+    84:                 }
+    85:                 GuestInvocation invocation{};
+    86:                 invocation.kind = GuestInvocationKind::ExitHandler;
+    87:                 invocation.context = *ctx;
+    88:                 invocation.context.pc = handler.function;
+    89:                 SET_GPR_U32(&invocation.context, 4, handler.argument);
+    90:                 SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+    91:                 SET_GPR_U32(&invocation.context, 31, 0u);
+    92:                 invocations.push_back(std::move(invocation));
+    93:             }
+    94:             if (invocations.empty())
+    95:             {
+    96:                 ee.exitCurrent(deleteThread);
+    97:             }
+    98:             invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+    99:             {
+   100:                 runtime->eeScheduler().exitCurrent(deleteThread);
+   101:             };
+   102:             ee.invokeCurrentSequence(std::move(invocations));
+   103:         }
+   104: 
+   105:         void changePriorityImpl(uint8_t *rdram,
+
+===== INTERRUPT TESTS — STACK EXHAUSTION =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xTest\src\ps2_runtime_interrupt_tests.cpp
+   565:             uint64_t guardAfter = 0u;
+   566:             std::memcpy(&guardAfter,
+   567:                         env.rdram.data() + kIrqRegistrationGuardAddr,
+   568:                         sizeof(guardAfter));
+   569:             t.IsTrue(g_irqObservedSp != 0u && g_irqObservedSp != kIrqRegistrationSp,
+   570:                      "IRQ handler must not reuse the transient stack captured at registration");
+   571:             t.Equals(guardAfter, guard,
+   572:                      "IRQ handler stack writes must not clobber the registering thread's live frame");
+   573:         });
+   574: 
+   575:         tc.Run("pending async callbacks execute sequentially on a reusable invocation stack", [](TestCase &t)
+   576:         {
+   577:             TestEnv env;
+   578:             env.runtime.registerFunction(kInvocationQueuePc, schedulerQueueManyInvocations);
+   579:             env.runtime.registerFunction(kInvocationQueueResumePc, schedulerInvocationQueueResume);
+   580:             env.runtime.registerFunction(kInvocationQueueHandlerPc, schedulerInvocationQueueHandler);
+   581: 
+   582:             g_invocationQueueRuns = 0u;
+   583:             g_invocationQueueSp = 0u;
+   584:             g_invocationQueueSpChanged = false;
+   585: 
+   586:             R5900Context mainContext{};
+   587:             mainContext.pc = kInvocationQueuePc;
+   588:             env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
+   589: 
+   590:             bool exhausted = false;
+   591:             try
+   592:             {
+   593:                 env.runtime.eeScheduler().run();
+   594:             }
+   595:             catch (const std::runtime_error &error)
+   596:             {
+   597:                 exhausted = std::string_view(error.what()) == "EE invocation stack space exhausted";
+   598:             }
+   599: 
+   600:             t.IsFalse(exhausted, "queued callbacks must not consume one invocation stack per pending item");
+   601:             t.Equals(g_invocationQueueRuns, 96u, "every queued callback should execute exactly once");
+   602:             t.IsFalse(g_invocationQueueSpChanged, "sequential callbacks should reuse the same stack depth");
+   603:         });
+   604: 
+   605:         tc.Run("iSignalSema defers selection until IRQ return", [](TestCase &t)
+   606:         {
+   607:             TestEnv env;
+   608:             env.runtime.registerFunction(kISemaWaitPc, schedulerISemaWait);
+   609:             env.runtime.registerFunction(kISemaResumePc, schedulerISemaResume);
+   610:             env.runtime.registerFunction(kISemaDriverPc, schedulerISemaDriver);
+   611:             env.runtime.registerFunction(kISemaHandlerPc, schedulerISemaHandler);
+   612: 
+   613:             g_dispatchTrace.clear();
+   614:             g_resumedResult = -1;
+   615:             R5900Context mainContext{};
+   616:             mainContext.pc = kISemaWaitPc;
+   617:             env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
+   618:             env.runtime.eeScheduler().run();
+   619: 
+   620:             const std::vector<int> expected{1, 2, 3, 4, 5};
+   621:             t.IsTrue(g_dispatchTrace == expected,
+   622:                      "iSignalSema should make the waiter ready but finish the IRQ frame before selecting it");
+   623:             t.Equals(g_resumedResult, g_testSemaphoreId,
+   624:                      "the resumed waiter should receive the semaphore id from the direct FIFO handoff");
+   625:             const EeSemaphore *semaphore = env.runtime.eeScheduler().semaphore(g_testSemaphoreId);
+
+===== KERNEL TESTS — CALLBACK STACK BOUNDARY =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xTest\src\ps2_runtime_kernel_tests.cpp
+   785:             }
+   786:             t.IsTrue(slept && ee.thread(EeScheduler::kMainThreadId)->status == EeThreadStatus::Waiting,
+   787:                      "SleepThread should transfer the running context into a typed wait");
+   788:             t.Equals(ee.suspendThread(EeScheduler::kMainThreadId, false), KE_OK,
+   789:                      "suspending a waiter should produce WAIT-SUSPEND");
+   790:             t.IsTrue(ee.thread(EeScheduler::kMainThreadId)->status == EeThreadStatus::WaitingSuspended,
+   791:                      "the sleeping context should remain in its wait object while suspended");
+   792:             t.Equals(ee.wakeupThread(EeScheduler::kMainThreadId, false), KE_OK,
+   793:                      "waking WAIT-SUSPEND should complete the wait without enqueueing yet");
+   794:             t.IsTrue(ee.thread(EeScheduler::kMainThreadId)->status == EeThreadStatus::Suspended,
+   795:                      "completed WAIT-SUSPEND should become plain suspended");
+   796:             t.Equals(ee.resumeThread(EeScheduler::kMainThreadId, false), KE_OK,
+   797:                      "resuming the final suspend should make the completed waiter ready");
+   798:             t.IsTrue(ee.thread(EeScheduler::kMainThreadId)->status == EeThreadStatus::Ready,
+   799:                      "the resumed waiter should re-enter its priority queue once");
+   800:         });
+   801: 
+   802:         tc.Run("SetupThread keeps async callback stacks out of a top-of-RAM main stack", [](TestCase &t)
+   803:         {
+   804:             TestEnv env;
+   805:             EeScheduler &ee = env.runtime.eeScheduler();
+   806:             ee.reset(env.rdram.data(), env.ctx);
+   807:             ee.bindMainContextForSyscall(env.ctx, env.rdram.data());
+   808: 
+   809:             // Mana Khemia's crt0: SetupThread(gp, 0x01FC0000, 0x40000, ...).
+   810:             constexpr uint32_t kStack = 0x01FC0000u;
+   811:             setRegU32(env.ctx, 4, 0x00BAE3F0u);
+   812:             setRegU32(env.ctx, 5, kStack);
+   813:             setRegU32(env.ctx, 6, 0x40000u);
+   814:             ps2_syscalls::SetupThread(env.rdram.data(), &env.ctx, &env.runtime);
+   815:             t.Equals(static_cast<uint32_t>(getRegS32(env.ctx, 2)), PS2_RAM_SIZE,
+   816:                      "SetupThread should still return the top of the requested stack");
+   817: 
+   818:             const uint32_t callbackTop = env.runtime.reserveAsyncCallbackStack(0x4000u, 16u);
+   819:             t.IsTrue(callbackTop != 0u && callbackTop <= kStack,
+   820:                      "callback stacks must be carved below the main thread stack");
+   821:         });
+   822: 
+   823:         tc.Run("ChangeThreadPriority returns the previous priority", [](TestCase &t)
+   824:         {
+   825:             TestEnv env;
+   826:             EeScheduler &ee = env.runtime.eeScheduler();
+   827:             ee.reset(env.rdram.data(), env.ctx);
+   828:             ee.bindMainContextForSyscall(env.ctx, env.rdram.data());
+   829: 
+   830:             // CRI ADX locks with old = ChangeThreadPriority(self, 1) and unlocks with ChangeThreadPriority(self, old).
+   831:             const int id = ee.createThread(EeThreadCreateParams{0u, K_SCHED_HIGH, 0x24000u, 0x800u, 0u, 20, 0u});
+   832:             ee.startThread(id, 0u, env.ctx, false);
+   833:             setRegU32(env.ctx, 4, static_cast<uint32_t>(id));
+   834:             setRegU32(env.ctx, 5, 30u);
+   835:             ps2_syscalls::ChangeThreadPriority(env.rdram.data(), &env.ctx, &env.runtime);
+   836:             t.Equals(getRegS32(env.ctx, 2), 20, "ChangeThreadPriority should return the priority it replaced");
+   837:             setRegU32(env.ctx, 4, static_cast<uint32_t>(id));
+   838:             setRegU32(env.ctx, 5, 25u);
+   839:             ps2_syscalls::ChangeThreadPriority(env.rdram.data(), &env.ctx, &env.runtime);
+   840:             t.Equals(getRegS32(env.ctx, 2), 30, "a second change should return the first change's priority");
+   841:             t.Equals(ee.thread(id)->currentPriority, 25, "the new priority should still be applied");
+   842:             setRegU32(env.ctx, 4, 0x7FFFu);
+   843:             setRegU32(env.ctx, 5, 25u);
+   844:             ps2_syscalls::ChangeThreadPriority(env.rdram.data(), &env.ctx, &env.runtime);
+   845:             t.Equals(getRegS32(env.ctx, 2), KE_UNKNOWN_THID, "an unknown thread should still return an error code");
+   846:         });
+   847: 
+   848:         tc.Run("SuspendThread and ResumeThread return the thread id on success", [](TestCase &t)
+   849:         {
+   850:             TestEnv env;
+
+===== SEARCH: SCHEDULER EXCEPTION / STOP OPERATIONS =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+PATTERN: catch\s*\(|throw\s+std::runtime_error|m_running\.store|requestStop
+83:     requestStop();
+160:     m_running.store(true, std::memory_order_release);
+211:             catch (const EeDispatcherTransfer &)
+245:                     catch (const EeDispatcherTransfer &)
+310:         catch (const EeDispatcherTransfer &)
+315:         catch (...)
+318:             m_running.store(false, std::memory_order_release);
+336:     m_running.store(false, std::memory_order_release);
+341: void EeScheduler::requestStop()
+352:         requestStop();
+1210:         throw std::runtime_error("EE invocation stack space exhausted");
+1914:         requestStop();
+MATCH COUNT: 12
+
+===== SEARCH: HOST RUNTIME EXCEPTION / STOP OPERATIONS =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+PATTERN: catch\s*\(|gameThreadFinished|requestStop\(\)|m_eeScheduler->run
+610:         requestStop();
+636:     catch (const std::exception &e)
+640:     catch (...)
+832:     catch (const std::exception &e)
+836:     catch (...)
+958:         catch (const std::exception &e)
+1430:         requestStop();
+2210:     catch (const std::exception &)
+2223:     catch (const std::exception &)
+2236:     catch (const std::exception &)
+2249:     catch (const std::exception &)
+2262:     catch (const std::exception &)
+2276:     catch (const std::exception &)
+2289:     catch (const std::exception &)
+2303:     catch (const std::exception &)
+2316:     catch (const std::exception &)
+2331:     catch (const std::exception &)
+2371: void PS2Runtime::requestStop()
+2376:         m_eeScheduler->requestStop();
+2553:     std::atomic<bool> gameThreadFinished{false};
+2574:             m_eeScheduler->run();
+2579:         catch (const std::exception &e)
+2583:         catch (...)
+2587:         gameThreadFinished.store(true, std::memory_order_release); });
+2590:     while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
+2653:             requestStop();
+2658:     requestStop();
+MATCH COUNT: 27
+
+===== SEARCH: PROCESS-LEVEL EXCEPTION / EXIT OPERATIONS =====
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+PATTERN: catch\s*\(|std::abort|std::_Exit|runtime\.run
+109:                                    catch (const std::system_error &e)
+115:                                    catch (const std::exception &e)
+119:                                    catch (...)
+124:                                std::abort(); });
+237:         runtime.run();
+244:         std::_Exit(0);
+246:     catch (const std::exception &e)
+250:     catch (...)
+257:     std::_Exit(1);
+MATCH COUNT: 9
+
+===== SOURCE SHA256 =====
+9F7CF4D7939F65FE154EC733ED3E320DE2D26B9D89F379034460B5A1C7EB3C9E  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+DEC3B2168137FC87E1F7C551A1B5595FAF72627062198384BC094CC5D0AB40D3  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+1C25A66BDB9D7107B65C56DBED6F3FA109CE9E3CDA922147E4AB3579D3423CE1  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\main.cpp
+38AA2006A5240A8D29B087844DF2822284210F2F928C50A5F4D2B0AE3ED2A5B5  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+6C8A46AF92F744DA516D670D292A29D3C88438100E036B1A99E0AD39C4697014  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp
+8EDB4C10BE3678BE6ED5C0E9AD8189FDA82CAA34DCC86571F845768BF74D9602  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+F1E203BE08CEEB1636F85FC76D97282F19DEEBEB136A0D0B32121D900137070B  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xTest\src\ps2_runtime_interrupt_tests.cpp
+6E820E6E295A752EF69840793C3CB7BDAFD7DF5C94D4C8608D6460B7D3984F16  D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xTest\src\ps2_runtime_kernel_tests.cpp
+
+===== CONTROLLED RUNNER STATUS =====
+PID: 30304
+Responding: True
+CPU seconds: 1768.734375
+Start time: 11/29/2026 19:05:43
+Working set bytes: 69865472
+Process path expected: D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_full_table_20261129_103036\ps2xRuntime\Release\ps2EntryRunner.exe
+
+===== COMPLETION =====
+Estimated elapsed: 3–10 seconds
+Actual elapsed: 0.08 seconds
+No source files modified.
+No configure/build performed.
+No runner launched or terminated.
+PowerShell session remains open.
