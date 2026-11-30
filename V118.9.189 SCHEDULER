@@ -1,0 +1,1431 @@
+MARK OF KRI — V118.9.189 SCHEDULER / STACK AUDIT
+Generated: 2026-11-29 23:23:19
+READ-ONLY
+
+====================================================================================================
+FILE: src\lib\Kernel\EeScheduler.cpp
+--- MATCH AT LINE 195 ---
+   183:                 makeRunning(*next);
+   184:             }
+   185:             else
+   186:             {
+   187:                 GuestThread *owner = &acquireInvocationThread();
+   188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   189:                 m_pendingInvocations.pop_front();
+   190:                 owner->status = EeThreadStatus::Running;
+   191:                 m_currentThreadId = owner->id;
+   192:                 renewTimeSlice();
+   193:                 if (getRegU32(&invocation.context, 29) == 0u)
+   194:                 {
+   195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   196:                 }
+   197:                 owner->invocations.push_back(std::move(invocation));
+   198:             }
+   199:         }
+   200: 
+   201:         GuestThread *running = currentThread();
+   202:         assert(running != nullptr);
+   203:         if (running->resumeCompletion)
+   204:         {
+   205:             auto completion = std::move(running->resumeCompletion);
+   206:             running->resumeCompletion = {};
+   207:             try
+   208:             {
+   209:                 completion(running->activeContext());
+   210:             }
+   211:             catch (const EeDispatcherTransfer &)
+   212:             {
+   213:             }
+   214:             if (m_currentThreadId == 0)
+   215:             {
+   216:                 continue;
+   217:             }
+   218:         }
+   219:         R5900Context &context = running->activeContext();
+   220:         if (m_debugPublishCountdown == 0u)
+   221:         {
+   222:             copyMainContextToRuntime();
+   223:             publishSnapshot();
+   224:             m_debugPublishCountdown = kDebugPublishDispatchInterval - 1u;
+   225:         }
+   226:         else
+   227:         {
+   228:             --m_debugPublishCountdown;
+   229:         }
+   230: 
+--- MATCH AT LINE 270 ---
+   258:             copyMainContextToRuntime();
+   259:             publishIdleDebugContext();
+   260:             publishSnapshot();
+   261:             continue;
+   262:         }
+   263: 
+   264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+   265:         {
+   266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   267:             m_pendingInvocations.pop_front();
+   268:             if (getRegU32(&invocation.context, 29) == 0u)
+   269:             {
+   270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   271:             }
+   272:             running->invocations.push_back(std::move(invocation));
+   273:             continue;
+   274:         }
+   275: 
+   276:         if (!m_runtime.hasFunction(context.pc))
+   277:         {
+   278:             if (!running->invocations.empty())
+   279:             {
+   280:                 context.pc = 0u;
+   281:             }
+   282:             else
+   283:             {
+   284:                 m_runtime.reportMissingFunction(m_rdram,
+   285:                                                 &context,
+   286:                                                 context.pc,
+   287:                                                 context.pc,
+   288:                                                 PS2Runtime::GuestBranchKind::DirectJump,
+   289:                                                 "EE scheduler");
+   290:                 makeDormant(*running);
+   291:                 m_currentThreadId = 0;
+   292:             }
+   293:             continue;
+   294:         }
+   295:         PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
+   296: 
+   297:         if (checkpointDue(kGuestDispatchCycles))
+   298:         {
+   299:             continue;
+   300:         }
+   301: 
+   302:         try
+   303:         {
+   304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+   305:             m_guestExecuting.store(true, std::memory_order_release);
+--- MATCH AT LINE 554 ---
+   542:     GuestThread *exiting = currentThread();
+   543:     assert(exiting != nullptr);
+   544:     const int id = exiting->id;
+   545:     const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+   546:     makeDormant(*exiting);
+   547:     m_currentThreadId = 0;
+   548:     if (deleteThreadRecord && id != kMainThreadId)
+   549:     {
+   550:         m_threads.erase(id);
+   551:     }
+   552:     if (ownedStack != 0u)
+   553:     {
+   554:         m_runtime.guestFree(ownedStack);
+   555:     }
+   556:     publishSnapshot();
+   557:     throw EeDispatcherTransfer{};
+   558: }
+   559: 
+   560: int EeScheduler::terminateThread(int id, uint32_t &ownedStack, bool interruptSafe)
+   561: {
+   562:     assertExecutor();
+   563:     ownedStack = 0;
+   564:     if (id == 0 || id == m_currentThreadId)
+   565:     {
+   566:         return KE_ILLEGAL_THID;
+   567:     }
+   568:     GuestThread *target = thread(id);
+   569:     if (!target)
+   570:     {
+   571:         return KE_UNKNOWN_THID;
+   572:     }
+   573:     if (target->status == EeThreadStatus::Dormant)
+   574:     {
+   575:         return KE_DORMANT;
+   576:     }
+   577:     if (target->ownsStack)
+   578:     {
+   579:         ownedStack = target->stack;
+   580:         target->ownsStack = false;
+   581:     }
+   582:     makeDormant(*target);
+   583:     (void)interruptSafe;
+   584:     publishSnapshot();
+   585:     return KE_OK;
+   586: }
+   587: 
+   588: int EeScheduler::suspendThread(int id, bool interruptSafe)
+   589: {
+--- MATCH AT LINE 1144 ---
+  1132:     invocation.sequence = ++m_invocationSequence;
+  1133:     m_pendingInvocations.push_back(std::move(invocation));
+  1134:     m_checkpointPending.store(true, std::memory_order_release);
+  1135: }
+  1136: 
+  1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+  1138: {
+  1139:     assertExecutor();
+  1140:     GuestThread *owner = currentThread();
+  1141:     assert(owner != nullptr);
+  1142:     if (getRegU32(&invocation.context, 29) == 0u)
+  1143:     {
+  1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+  1145:     }
+  1146:     invocation.sequence = ++m_invocationSequence;
+  1147:     owner->invocations.push_back(std::move(invocation));
+  1148:     publishSnapshot();
+  1149:     throw EeDispatcherTransfer{};
+  1150: }
+  1151: 
+  1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+  1153: {
+  1154:     assertExecutor();
+  1155:     GuestThread *owner = currentThread();
+  1156:     assert(owner != nullptr);
+  1157:     assert(!invocations.empty());
+  1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+  1159:     {
+  1160:         if (getRegU32(&it->context, 29) == 0u)
+  1161:         {
+  1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+  1163:         }
+  1164:         it->sequence = ++m_invocationSequence;
+  1165:         owner->invocations.push_back(std::move(*it));
+  1166:     }
+  1167:     publishSnapshot();
+  1168:     throw EeDispatcherTransfer{};
+  1169: }
+  1170: 
+  1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+  1172: {
+  1173:     const GuestThread *owner = currentThread();
+  1174:     if (!owner)
+  1175:     {
+  1176:         return false;
+  1177:     }
+  1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+  1179:                        [kind, tag](const GuestInvocation &invocation)
+--- MATCH AT LINE 1162 ---
+  1150: }
+  1151: 
+  1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+  1153: {
+  1154:     assertExecutor();
+  1155:     GuestThread *owner = currentThread();
+  1156:     assert(owner != nullptr);
+  1157:     assert(!invocations.empty());
+  1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+  1159:     {
+  1160:         if (getRegU32(&it->context, 29) == 0u)
+  1161:         {
+  1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+  1163:         }
+  1164:         it->sequence = ++m_invocationSequence;
+  1165:         owner->invocations.push_back(std::move(*it));
+  1166:     }
+  1167:     publishSnapshot();
+  1168:     throw EeDispatcherTransfer{};
+  1169: }
+  1170: 
+  1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+  1172: {
+  1173:     const GuestThread *owner = currentThread();
+  1174:     if (!owner)
+  1175:     {
+  1176:         return false;
+  1177:     }
+  1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+  1179:                        [kind, tag](const GuestInvocation &invocation)
+  1180:                        {
+  1181:                            return invocation.kind == kind && invocation.tag == tag;
+  1182:                        });
+  1183: }
+  1184: 
+  1185: uint32_t EeScheduler::invocationStackTop()
+  1186: {
+  1187:     assertExecutor();
+  1188:     const GuestThread *owner = currentThread();
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+--- MATCH AT LINE 1185 ---
+  1173:     const GuestThread *owner = currentThread();
+  1174:     if (!owner)
+  1175:     {
+  1176:         return false;
+  1177:     }
+  1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+  1179:                        [kind, tag](const GuestInvocation &invocation)
+  1180:                        {
+  1181:                            return invocation.kind == kind && invocation.tag == tag;
+  1182:                        });
+  1183: }
+  1184: 
+  1185: uint32_t EeScheduler::invocationStackTop()
+  1186: {
+  1187:     assertExecutor();
+  1188:     const GuestThread *owner = currentThread();
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+--- MATCH AT LINE 1196 ---
+  1184: 
+  1185: uint32_t EeScheduler::invocationStackTop()
+  1186: {
+  1187:     assertExecutor();
+  1188:     const GuestThread *owner = currentThread();
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+--- MATCH AT LINE 1197 ---
+  1185: uint32_t EeScheduler::invocationStackTop()
+  1186: {
+  1187:     assertExecutor();
+  1188:     const GuestThread *owner = currentThread();
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+  1232:     assertExecutor();
+--- MATCH AT LINE 1201 ---
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+  1232:     assertExecutor();
+  1233:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1234:     int &nextId = dmac ? m_nextDmacHandlerId : m_nextIntcHandlerId;
+  1235:     const int id = allocatePositiveId(nextId, handlers);
+  1236:     if (id == 0)
+--- MATCH AT LINE 1202 ---
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+  1232:     assertExecutor();
+  1233:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1234:     int &nextId = dmac ? m_nextDmacHandlerId : m_nextIntcHandlerId;
+  1235:     const int id = allocatePositiveId(nextId, handlers);
+  1236:     if (id == 0)
+  1237:     {
+--- MATCH AT LINE 1212 ---
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+  1232:     assertExecutor();
+  1233:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1234:     int &nextId = dmac ? m_nextDmacHandlerId : m_nextIntcHandlerId;
+  1235:     const int id = allocatePositiveId(nextId, handlers);
+  1236:     if (id == 0)
+  1237:     {
+  1238:         return KE_ERROR;
+  1239:     }
+  1240:     int &head = dmac ? m_dmacHeadOrder : m_intcHeadOrder;
+  1241:     int &tail = dmac ? m_dmacTailOrder : m_intcTailOrder;
+  1242:     handlers.emplace(id,
+  1243:                      EeIrqHandler{id,
+  1244:                                   cause,
+  1245:                                   handler,
+  1246:                                   argument,
+  1247:                                   gp,
+--- MATCH AT LINE 1219 ---
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+  1232:     assertExecutor();
+  1233:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1234:     int &nextId = dmac ? m_nextDmacHandlerId : m_nextIntcHandlerId;
+  1235:     const int id = allocatePositiveId(nextId, handlers);
+  1236:     if (id == 0)
+  1237:     {
+  1238:         return KE_ERROR;
+  1239:     }
+  1240:     int &head = dmac ? m_dmacHeadOrder : m_intcHeadOrder;
+  1241:     int &tail = dmac ? m_dmacTailOrder : m_intcTailOrder;
+  1242:     handlers.emplace(id,
+  1243:                      EeIrqHandler{id,
+  1244:                                   cause,
+  1245:                                   handler,
+  1246:                                   argument,
+  1247:                                   gp,
+  1248:                                   sp,
+  1249:                                   true,
+  1250:                                   append ? ++tail : --head});
+  1251:     return id;
+  1252: }
+  1253: 
+  1254: int EeScheduler::removeIrqHandler(bool dmac, uint32_t cause, int id)
+
+====================================================================================================
+FILE: src\lib\ps2_runtime.cpp
+--- MATCH AT LINE 559 ---
+   551:     }
+   552: 
+   553:     UpdateTexture(tex, s_uploadBuffer.data());
+   554:     outWidth = width;
+   555:     outHeight = height;
+   556:     s_hasUploadedFrame = true;
+   557: }
+   558: 
+   559: PS2Runtime::PS2Runtime()
+   560: {
+   561:     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+   562:     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+   563: 
+   564:     m_eeScheduler = std::make_unique<EeScheduler>(*this);
+   565: 
+   566:     // Assign rather than memset: R5900Context's constructor zeroes itself and
+   567:     // then applies the COP0 reset values, which a memset here would discard.
+   568:     m_cpuContext = R5900Context{};
+   569: 
+   570:     // R0 is always zero in MIPS
+   571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+   572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+--- MATCH AT LINE 582 ---
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+--- MATCH AT LINE 585 ---
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+--- MATCH AT LINE 586 ---
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+--- MATCH AT LINE 1053 ---
+  1045:     {
+  1046:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1047:         if (!m_guestHeapConfigured)
+  1048:         {
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+--- MATCH AT LINE 1059 ---
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1076:     }
+  1077:     ps2x::iop::GameIdentity identity;
+--- MATCH AT LINE 1060 ---
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1076:     }
+  1077:     ps2x::iop::GameIdentity identity;
+  1078:     identity.elfName = module.name;
+--- MATCH AT LINE 1775 ---
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+--- MATCH AT LINE 2140 ---
+  2132:                   << " floor=0x" << floor
+  2133:                   << " old_top=0x" << top
+  2134:                   << " candidate_base=0x" << base
+  2135:                   << " remaining=0x" << remainingBefore << std::dec
+  2136:                   << std::endl;
+  2137:         return 0u;
+  2138:     }
+  2139: 
+  2140:     m_asyncCallbackStackTop = base;
+  2141:     const uint32_t returnedSp = top - 0x10u;
+  2142:     const uint32_t remainingAfter = base > floor ? base - floor : 0u;
+  2143: 
+  2144:     std::cerr << "[async-stack-reserve] event=success"
+  2145:               << " requested=0x" << std::hex << size
+  2146:               << " allocated=0x" << allocSize
+  2147:               << " floor=0x" << floor
+  2148:               << " old_top=0x" << top
+  2149:               << " base=0x" << base
+  2150:               << " returned_sp=0x" << returnedSp
+  2151:               << " new_top=0x" << m_asyncCallbackStackTop
+  2152:               << " remaining_before=0x" << remainingBefore
+  2153:               << " remaining_after=0x" << remainingAfter << std::dec
+  2154:               << std::endl;
+  2155: 
+  2156:     return returnedSp;
+  2157: }
+  2158: 
+--- MATCH AT LINE 2191 ---
+  2183:                   << " range_base=0x" << std::hex << base
+  2184:                   << " range_end=0x" << end
+  2185:                   << " floor=0x" << floor
+  2186:                   << " old_top=0x" << oldTop
+  2187:                   << " new_top=0x" << m_asyncCallbackStackTop << std::dec
+  2188:                   << std::endl;
+  2189:     }
+  2190: 
+  2191:     m_asyncCallbackStackTop = base & ~(kGuestHeapDefaultAlignment - 1u);
+  2192: 
+  2193:     std::cerr << "[async-stack-exclude] event=applied"
+  2194:               << " range_base=0x" << std::hex << base
+  2195:               << " range_end=0x" << end
+  2196:               << " floor=0x" << floor
+  2197:               << " old_top=0x" << oldTop
+  2198:               << " new_top=0x" << m_asyncCallbackStackTop
+  2199:               << " remaining=0x"
+  2200:               << (m_asyncCallbackStackTop > floor ? m_asyncCallbackStackTop - floor : 0u)
+  2201:               << std::dec << std::endl;
+  2202: }
+  2203: 
+  2204: uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+  2205: {
+  2206:     try
+  2207:     {
+  2208:         return m_memory.read8(vaddr);
+  2209:     }
+
+====================================================================================================
+FILE: src\lib\ps2_runtime.cpp
+--- MATCH AT LINE 583 ---
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+   605: 
+   606: PS2Runtime::~PS2Runtime()
+   607: {
+--- MATCH AT LINE 1044 ---
+  1034:     }
+  1035: 
+  1036:     if (maxLoadedRdramEnd > PS2_RAM_SIZE)
+  1037:     {
+  1038:         maxLoadedRdramEnd = PS2_RAM_SIZE;
+  1039:     }
+  1040: 
+  1041:     const uint32_t paddedEnd = (maxLoadedRdramEnd > (PS2_RAM_SIZE - kGuestHeapSafetyPad))
+  1042:                                    ? PS2_RAM_SIZE
+  1043:                                    : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+  1044:     const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+  1045:     {
+  1046:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1047:         if (!m_guestHeapConfigured)
+  1048:         {
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+--- MATCH AT LINE 1050 ---
+  1040: 
+  1041:     const uint32_t paddedEnd = (maxLoadedRdramEnd > (PS2_RAM_SIZE - kGuestHeapSafetyPad))
+  1042:                                    ? PS2_RAM_SIZE
+  1043:                                    : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+  1044:     const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+  1045:     {
+  1046:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1047:         if (!m_guestHeapConfigured)
+  1048:         {
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+--- MATCH AT LINE 1051 ---
+  1041:     const uint32_t paddedEnd = (maxLoadedRdramEnd > (PS2_RAM_SIZE - kGuestHeapSafetyPad))
+  1042:                                    ? PS2_RAM_SIZE
+  1043:                                    : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+  1044:     const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+  1045:     {
+  1046:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1047:         if (!m_guestHeapConfigured)
+  1048:         {
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+--- MATCH AT LINE 1052 ---
+  1042:                                    ? PS2_RAM_SIZE
+  1043:                                    : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+  1044:     const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+  1045:     {
+  1046:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1047:         if (!m_guestHeapConfigured)
+  1048:         {
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1076:     }
+--- MATCH AT LINE 1059 ---
+  1049:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1050:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+  1051:             m_guestHeapBase = m_guestHeapSuggestedBase;
+  1052:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1076:     }
+  1077:     ps2x::iop::GameIdentity identity;
+  1078:     identity.elfName = module.name;
+  1079:     identity.entryPoint = m_cpuContext.pc;
+  1080:     identity.crc32 = elfCrc32;
+  1081:     std::string romError;
+  1082:     if (!m_romDevice.configure(identity, &romError))
+  1083:     {
+--- MATCH AT LINE 1063 ---
+  1053:             m_guestHeapLimit = hardLimit;
+  1054:         }
+  1055:     }
+  1056:     {
+  1057:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  1058:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1059:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+  1060:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  1061:     }
+  1062: 
+  1063:     LoadedModule module;
+  1064:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+  1065:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+  1066:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+  1067:     module.active = true;
+  1068: 
+  1069:     m_loadedModules.push_back(module);
+  1070: 
+  1071:     uint32_t elfCrc32 = 0u;
+  1072:     const bool elfCrc32Valid = computeFileCrc32(elfPath, elfCrc32);
+  1073:     if (!elfCrc32Valid)
+  1074:     {
+  1075:         std::cerr << "[ps2xIOP] failed to compute ELF CRC32 for '" << elfPath << "'" << std::endl;
+  1076:     }
+  1077:     ps2x::iop::GameIdentity identity;
+  1078:     identity.elfName = module.name;
+  1079:     identity.entryPoint = m_cpuContext.pc;
+  1080:     identity.crc32 = elfCrc32;
+  1081:     std::string romError;
+  1082:     if (!m_romDevice.configure(identity, &romError))
+  1083:     {
+  1084:         std::cerr << "[ROM0] failed to configure profile: " << romError << std::endl;
+  1085:         return false;
+  1086:     }
+  1087: 
+--- MATCH AT LINE 1751 ---
+  1741:     }
+  1742:     return guestLimit;
+  1743: }
+  1744: 
+  1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+  1746: {
+  1747:     uint32_t base = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1748:     uint32_t limit = clampGuestHeapLimit(guestLimit);
+  1749:     if (base == 0u)
+  1750:     {
+  1751:         const uint32_t fallbackBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1752:         base = alignGuestHeapValue(clampGuestHeapBase(fallbackBase), kGuestHeapDefaultAlignment);
+  1753:     }
+  1754: 
+  1755:     if (limit <= base)
+  1756:     {
+  1757:         base = alignGuestHeapValue(clampGuestHeapBase(m_guestHeapSuggestedBase), kGuestHeapDefaultAlignment);
+  1758:         limit = clampGuestHeapLimit(0u);
+  1759:     }
+  1760: 
+  1761:     if (limit <= base)
+  1762:     {
+  1763:         base = 0u;
+  1764:         limit = 0u;
+  1765:     }
+  1766: 
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+--- MATCH AT LINE 1757 ---
+  1747:     uint32_t base = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1748:     uint32_t limit = clampGuestHeapLimit(guestLimit);
+  1749:     if (base == 0u)
+  1750:     {
+  1751:         const uint32_t fallbackBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1752:         base = alignGuestHeapValue(clampGuestHeapBase(fallbackBase), kGuestHeapDefaultAlignment);
+  1753:     }
+  1754: 
+  1755:     if (limit <= base)
+  1756:     {
+  1757:         base = alignGuestHeapValue(clampGuestHeapBase(m_guestHeapSuggestedBase), kGuestHeapDefaultAlignment);
+  1758:         limit = clampGuestHeapLimit(0u);
+  1759:     }
+  1760: 
+  1761:     if (limit <= base)
+  1762:     {
+  1763:         base = 0u;
+  1764:         limit = 0u;
+  1765:     }
+  1766: 
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+--- MATCH AT LINE 1786 ---
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+--- MATCH AT LINE 1919 ---
+  1909:     m_guestHeapBlocks[static_cast<size_t>(index)].free = true;
+  1910:     coalesceGuestHeapLocked();
+  1911: }
+  1912: 
+  1913: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+  1914: {
+  1915:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1916:     uint32_t normalizedBase = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1917:     if (normalizedBase == 0u)
+  1918:     {
+  1919:         normalizedBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+--- MATCH AT LINE 1921 ---
+  1911: }
+  1912: 
+  1913: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+  1914: {
+  1915:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1916:     uint32_t normalizedBase = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1917:     if (normalizedBase == 0u)
+  1918:     {
+  1919:         normalizedBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1920:     }
+  1921:     m_guestHeapSuggestedBase = normalizedBase;
+  1922:     resetGuestHeapLocked(normalizedBase, guestLimit);
+  1923: }
+  1924: 
+  1925: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+  1926: {
+  1927:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  1928:     ensureGuestHeapInitializedLocked();
+  1929:     return allocateGuestBlockLocked(size, alignment);
+  1930: }
+  1931: 
+  1932: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+  1933: {
+  1934:     if (count == 0u || size == 0u)
+  1935:     {
+  1936:         return 0u;
+  1937:     }
+  1938:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+  1939:     {
+  1940:         return 0u;
+  1941:     }
+  1942: 
+  1943:     const uint32_t totalSize = count * size;
+  1944:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+  1945:     if (guestAddr != 0u)
+--- MATCH AT LINE 2069 ---
+  2059:     }
+  2060: 
+  2061:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2062:     ensureGuestHeapInitializedLocked();
+  2063:     freeGuestBlockLocked(guestAddr);
+  2064: }
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2070: }
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+  2089:                   << " requested=0" << std::endl;
+  2090:         return 0u;
+  2091:     }
+  2092: 
+  2093:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+--- MATCH AT LINE 2075 ---
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2070: }
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+  2089:                   << " requested=0" << std::endl;
+  2090:         return 0u;
+  2091:     }
+  2092: 
+  2093:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  2094:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  2095:     if (allocSize == 0u)
+  2096:     {
+  2097:         std::cerr << "[async-stack-reserve] event=failure reason=aligned_size_zero"
+  2098:                   << " requested=0x" << std::hex << size << std::dec
+  2099:                   << std::endl;
+--- MATCH AT LINE 2081 ---
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+  2089:                   << " requested=0" << std::endl;
+  2090:         return 0u;
+  2091:     }
+  2092: 
+  2093:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  2094:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  2095:     if (allocSize == 0u)
+  2096:     {
+  2097:         std::cerr << "[async-stack-reserve] event=failure reason=aligned_size_zero"
+  2098:                   << " requested=0x" << std::hex << size << std::dec
+  2099:                   << std::endl;
+  2100:         return 0u;
+  2101:     }
+  2102: 
+  2103:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  2104:     uint32_t top = m_asyncCallbackStackTop;
+  2105:     if (top > PS2_RAM_SIZE)
+
+====================================================================================================
+CURRENT SOURCE HASHES
+src\lib\ps2_runtime.cpp — DEC3B2168137FC87E1F7C551A1B5595FAF72627062198384BC094CC5D0AB40D3
+include\ps2_runtime.h — E0AA422865DBC2AA6F10211406A8D5FA7422FFE53C19CE01EC3F4AEAABD70EEB
+src\lib\Kernel\EeScheduler.cpp — 9F7CF4D7939F65FE154EC733ED3E320DE2D26B9D89F379034460B5A1C7EB3C9E
+src\lib\Kernel\Syscalls\System.cpp — 6C8A46AF92F744DA516D670D292A29D3C88438100E036B1A99E0AD39C4697014
+
+No source changes, builds, launches, or process operations.
+Estimated execution: 1–5 seconds
+Actual execution: 0.028 seconds
