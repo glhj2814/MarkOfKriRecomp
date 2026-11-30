@@ -1,0 +1,2470 @@
+MARK OF KRI — V118.9.69 EXITTHREAD CONTROL-FLOW AUDIT
+Generated: 2026-11-29 19:15:05
+READ ONLY — NO LAUNCH, TERMINATION, BUILD, CONFIGURE, OR SOURCE EDITS
+
+1. SOURCE FILE IDENTITY
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+SIZE: 15668
+SHA256: 8EDB4C10BE3678BE6ED5C0E9AD8189FDA82CAA34DCC86571F845768BF74D9602
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Dispatcher.cpp
+SIZE: 11734
+SHA256: A393F7083A1262526CEB9B4E0BEEF4EC8CE1FC2639736788745FCD40AC6D7ECB
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+SIZE: 68376
+SHA256: 9F7CF4D7939F65FE154EC733ED3E320DE2D26B9D89F379034460B5A1C7EB3C9E
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+SIZE: 92637
+SHA256: DEC3B2168137FC87E1F7C551A1B5595FAF72627062198384BC094CC5D0AB40D3
+
+MATCH AUDIT: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+--- MATCHED LINE(S): 70 ---
+    62:             }
+    63:             if (thread.wait.reason == EeWaitReason::EventFlag)
+    64:             {
+    65:                 return std::get<EeEventFlagWait>(thread.wait.payload).id;
+    66:             }
+    67:             return 0;
+    68:         }
+    69: 
+    70:         [[noreturn]] void exitThreadWithHandlers(int tid,
+    71:                                                  R5900Context *ctx,
+    72:                                                  PS2Runtime *runtime,
+    73:                                                  bool deleteThread)
+    74:         {
+    75:             EeScheduler &ee = runtime->eeScheduler();
+    76:             const auto handlers = runtime->takeEeExitHandlers(tid);
+    77:             std::vector<GuestInvocation> invocations;
+    78:             invocations.reserve(handlers.size());
+    79:             for (const PS2Runtime::EeExitHandlerRegistration &handler : handlers)
+    80:             {
+    81:                 if (handler.function == 0u || !runtime->hasFunction(handler.function))
+    82:                 {
+    83:                     continue;
+    84:                 }
+    85:                 GuestInvocation invocation{};
+    86:                 invocation.kind = GuestInvocationKind::ExitHandler;
+    87:                 invocation.context = *ctx;
+    88:                 invocation.context.pc = handler.function;
+    89:                 SET_GPR_U32(&invocation.context, 4, handler.argument);
+    90:                 SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+    91:                 SET_GPR_U32(&invocation.context, 31, 0u);
+    92:                 invocations.push_back(std::move(invocation));
+    93:             }
+    94:             if (invocations.empty())
+--- MATCHED LINE(S): 290, 293, 296, 299, 302, 306, 320, 340, 349 ---
+   282:             }
+   283:             target->ownsStack = true;
+   284:         }
+   285:         const int result = ee.startThread(id, arg, *ctx, false);
+   286:         setReturnS32(ctx, result);
+   287:         ee.transferIfRequested(false);
+   288:     }
+   289: 
+   290:     void ExitThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   291:     {
+   292:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   293:         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, false);
+   294:     }
+   295: 
+   296:     void ExitDeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   297:     {
+   298:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   299:         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
+   300:     }
+   301: 
+   302:     void TerminateThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   303:     {
+   304:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   305:         uint32_t ownedStack = 0;
+   306:         const int result = ee.terminateThread(static_cast<int>(getRegU32(ctx, 4)), ownedStack, false);
+   307:         if (ownedStack != 0u)
+   308:         {
+   309:             runtime->guestFree(ownedStack);
+   310:         }
+   311:         setReturnS32(ctx, result);
+   312:     }
+   313: 
+   314:     void SuspendThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   315:     {
+   316:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   317:         int id = static_cast<int>(getRegU32(ctx, 4));
+   318:         if (id == 0)
+   319:         {
+   320:             id = ee.currentThreadId();
+   321:         }
+   322:         // The EE kernel returns the thread id on success; CRI middleware checks for it.
+   323:         const int result = ee.suspendThread(id, false);
+   324:         setReturnS32(ctx, result == KE_OK ? id : result);
+   325:         ee.transferIfRequested(false);
+   326:     }
+   327: 
+   328:     void ResumeThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   329:     {
+   330:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   331:         const int id = static_cast<int>(getRegU32(ctx, 4));
+   332:         // CRI Sofdec only wakes its decoder after ResumeThread(t) == t, as on the real kernel.
+   333:         const int result = ee.resumeThread(id, false);
+   334:         setReturnS32(ctx, result == KE_OK ? id : result);
+   335:         ee.transferIfRequested(false);
+   336:     }
+   337: 
+   338:     void GetThreadId(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   339:     {
+   340:         setReturnS32(ctx, scheduler(rdram, ctx, runtime).currentThreadId());
+   341:     }
+   342: 
+   343:     void ReferThreadStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   344:     {
+   345:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   346:         int id = static_cast<int>(getRegU32(ctx, 4));
+   347:         if (id == 0)
+   348:         {
+   349:             id = ee.currentThreadId();
+   350:         }
+   351:         const GuestThread *thread = ee.thread(id);
+   352:         if (!thread)
+   353:         {
+   354:             setReturnS32(ctx, KE_UNKNOWN_THID);
+   355:             return;
+   356:         }
+   357:         auto *status = getEeGuestStruct<ee_thread_status_t>(rdram, getRegU32(ctx, 5));
+   358:         if (!status)
+   359:         {
+   360:             setReturnS32(ctx, KE_ERROR);
+   361:             return;
+   362:         }
+   363:         *status = {};
+   364:         status->status = rawThreadStatus(thread->status);
+   365:         status->func = thread->entry;
+   366:         status->stack = thread->stack;
+   367:         status->stack_size = static_cast<int>(thread->stackSize);
+   368:         status->gp_reg = thread->gp;
+   369:         status->initial_priority = thread->initialPriority;
+   370:         status->current_priority = thread->currentPriority;
+   371:         status->attr = thread->attr;
+   372:         status->option = thread->option;
+   373:         status->waitType = rawWaitType(thread->wait.reason);
+
+MATCH AUDIT: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+--- MATCHED LINE(S): 1, 22, 23, 38, 42, 48, 49, 50 ---
+     1: #include "runtime/ee_scheduler.h"
+     2: 
+     3: #include "ps2_log.h"
+     4: #include "ps2_runtime_macros.h"
+     5: 
+     6: #include <algorithm>
+     7: #include <cassert>
+     8: #include <cstring>
+     9: #include <iostream>
+    10: #include <limits>
+    11: #include <stdexcept>
+    12: 
+    13: namespace
+    14: {
+    15:     constexpr int KE_OK = 0;
+    16:     constexpr int KE_ERROR = -1;
+    17:     constexpr int KE_ILLEGAL_PRIORITY = -403;
+    18:     constexpr int KE_ILLEGAL_THID = -406;
+    19:     constexpr int KE_UNKNOWN_THID = -407;
+    20:     constexpr int KE_UNKNOWN_SEMID = -408;
+    21:     constexpr int KE_UNKNOWN_EVFID = -409;
+    22:     constexpr int KE_DORMANT = -413;
+    23:     constexpr int KE_NOT_DORMANT = -414;
+    24:     constexpr int KE_NOT_SUSPEND = -415;
+    25:     constexpr int KE_NOT_WAIT = -416;
+    26:     constexpr int KE_RELEASE_WAIT = -418;
+    27:     constexpr int KE_SEMA_ZERO = -419;
+    28:     constexpr int KE_SEMA_OVF = -420;
+    29:     constexpr int KE_EVF_COND = -421;
+    30:     constexpr int KE_WAIT_DELETE = -425;
+    31: 
+    32:     constexpr uint32_t WEF_OR = 0x01u;
+    33:     constexpr uint32_t WEF_CLEAR = 0x10u;
+    34:     constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
+    35:     constexpr auto kVBlankPeriod = std::chrono::microseconds(16667);
+    36:     constexpr auto kVBlankDuration = std::chrono::microseconds(500);
+    37:     constexpr uint64_t kAlarmTickMicroseconds = 64u;
+    38:     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
+    39: 
+    40:     constexpr uint64_t microsecondsToEeCycles(uint64_t microseconds)
+    41:     {
+    42:         return (microseconds * EeScheduler::kEeClockHz + 999999ull) / 1000000ull;
+    43:     }
+    44: 
+    45:     std::chrono::nanoseconds eeCyclesToHostDuration(uint64_t cycles)
+    46:     {
+    47:         constexpr uint64_t kNanosecondsPerSecond = 1000000000ull;
+    48:         const uint64_t wholeSeconds = cycles / EeScheduler::kEeClockHz;
+    49:         const uint64_t remainingCycles = cycles % EeScheduler::kEeClockHz;
+    50:         const uint64_t remainingNanoseconds = (remainingCycles * kNanosecondsPerSecond + EeScheduler::kEeClockHz - 1u) / EeScheduler::kEeClockHz;
+    51:         return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
+    52:     }
+    53: 
+    54:     constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
+    55:     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+    56:     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
+    57: 
+    58:     template <typename Map>
+    59:     int allocatePositiveId(int &nextId, const Map &objects)
+    60:     {
+    61:         const int first = std::max(1, nextId);
+    62:         int candidate = first;
+    63:         do
+    64:         {
+    65:             if (!objects.contains(candidate))
+    66:             {
+    67:                 nextId = (candidate == std::numeric_limits<int>::max()) ? 1 : candidate + 1;
+    68:                 return candidate;
+--- MATCHED LINE(S): 76, 81, 86, 110, 111 ---
+    70:             candidate = (candidate == std::numeric_limits<int>::max()) ? 1 : candidate + 1;
+    71:         } while (candidate != first);
+    72:         return 0;
+    73:     }
+    74: }
+    75: 
+    76: EeScheduler::EeScheduler(PS2Runtime &runtime)
+    77:     : m_runtime(runtime)
+    78: {
+    79: }
+    80: 
+    81: EeScheduler::~EeScheduler()
+    82: {
+    83:     requestStop();
+    84: }
+    85: 
+    86: void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+    87: {
+    88:     m_executorThread = std::this_thread::get_id();
+    89:     m_rdram = rdram;
+    90:     m_readyQueues = {};
+    91:     m_threads.clear();
+    92:     m_semaphores.clear();
+    93:     m_eventFlags.clear();
+    94:     m_alarms.clear();
+    95:     m_intcHandlers.clear();
+    96:     m_dmacHandlers.clear();
+    97:     m_nextThreadId = kFirstThreadId;
+    98:     m_nextInvocationThreadId = -1;
+    99:     m_nextSemaphoreId = 1;
+   100:     m_nextEventFlagId = 1;
+   101:     m_nextAlarmId = 1;
+   102:     m_nextIntcHandlerId = 1;
+   103:     m_nextDmacHandlerId = 1;
+   104:     m_intcHeadOrder = 0;
+   105:     m_intcTailOrder = 1000;
+   106:     m_dmacHeadOrder = 0;
+   107:     m_dmacTailOrder = 1000;
+   108:     m_enabledIntcMask = 0xFFFFFFFFu;
+   109:     m_enabledDmacMask = 0xFFFFFFFFu;
+   110:     m_currentThreadId = 0;
+   111:     m_rescheduleRequested = false;
+   112:     m_timeSliceExpired = false;
+   113:     m_insideInterrupt = false;
+   114:     m_pendingEeTimerInterrupts = 0u;
+   115:     m_eeCycle = 0u;
+   116:     m_iopPendingEeCycles = 0u;
+   117:     m_sliceEndCycle = kDefaultTimeSliceCycles;
+   118:     m_stopRequested.store(false, std::memory_order_release);
+   119:     m_checkpointPending.store(false, std::memory_order_release);
+   120:     m_debugPublishCountdown = 0u;
+   121:     {
+   122:         std::lock_guard lock(m_eventMutex);
+   123:         m_events.clear();
+   124:         m_deadlines.clear();
+   125:         m_pendingInvocations.clear();
+   126:     }
+   127:     m_eventSequence = 0;
+   128:     m_invocationSequence = 0;
+   129:     m_vsyncTick = 0;
+--- MATCHED LINE(S): 151, 157, 170, 191, 211, 214, 224, 245, 253, 256, 257 ---
+   145:     main.gp = getRegU32(&mainContext, 28);
+   146:     main.initialPriority = 0;
+   147:     main.currentPriority = 0;
+   148:     main.status = EeThreadStatus::Ready;
+   149:     m_threads.emplace(main.id, std::move(main));
+   150:     m_readyQueues[0].push_back(kMainThreadId);
+   151:     scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+   152:                   std::chrono::steady_clock::now() + kVBlankPeriod,
+   153:                   EeEvent{EeEventType::VBlankStart, 0, 0});
+   154:     publishSnapshot();
+   155: }
+   156: 
+   157: void EeScheduler::run()
+   158: {
+   159:     assertExecutor();
+   160:     m_running.store(true, std::memory_order_release);
+   161: 
+   162:     while (!m_stopRequested.load(std::memory_order_acquire))
+   163:     {
+   164:         processPendingEvents();
+   165:         if (m_stopRequested.load(std::memory_order_acquire))
+   166:         {
+   167:             break;
+   168:         }
+   169: 
+   170:         if (m_currentThreadId == 0)
+   171:         {
+   172:             GuestThread *next = selectReady();
+   173:             if (!next && m_pendingInvocations.empty())
+   174:             {
+   175:                 copyMainContextToRuntime();
+   176:                 publishIdleDebugContext();
+   177:                 publishSnapshot();
+   178:                 waitForEvent();
+   179:                 continue;
+   180:             }
+   181:             if (next)
+   182:             {
+   183:                 makeRunning(*next);
+   184:             }
+   185:             else
+   186:             {
+   187:                 GuestThread *owner = &acquireInvocationThread();
+   188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   189:                 m_pendingInvocations.pop_front();
+   190:                 owner->status = EeThreadStatus::Running;
+   191:                 m_currentThreadId = owner->id;
+   192:                 renewTimeSlice();
+   193:                 if (getRegU32(&invocation.context, 29) == 0u)
+   194:                 {
+   195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   196:                 }
+   197:                 owner->invocations.push_back(std::move(invocation));
+   198:             }
+   199:         }
+   200: 
+   201:         GuestThread *running = currentThread();
+   202:         assert(running != nullptr);
+   203:         if (running->resumeCompletion)
+   204:         {
+   205:             auto completion = std::move(running->resumeCompletion);
+   206:             running->resumeCompletion = {};
+   207:             try
+   208:             {
+   209:                 completion(running->activeContext());
+   210:             }
+   211:             catch (const EeDispatcherTransfer &)
+   212:             {
+   213:             }
+   214:             if (m_currentThreadId == 0)
+   215:             {
+   216:                 continue;
+   217:             }
+   218:         }
+   219:         R5900Context &context = running->activeContext();
+   220:         if (m_debugPublishCountdown == 0u)
+   221:         {
+   222:             copyMainContextToRuntime();
+   223:             publishSnapshot();
+   224:             m_debugPublishCountdown = kDebugPublishDispatchInterval - 1u;
+   225:         }
+   226:         else
+   227:         {
+   228:             --m_debugPublishCountdown;
+   229:         }
+   230: 
+   231:         publishDebugContext(context);
+   232: 
+   233:         if (context.pc == 0u)
+   234:         {
+   235:             if (!running->invocations.empty())
+   236:             {
+   237:                 GuestInvocation completed = std::move(running->invocations.back());
+   238:                 running->invocations.pop_back();
+   239:                 if (completed.onComplete)
+   240:                 {
+   241:                     try
+   242:                     {
+   243:                         completed.onComplete(completed.context, running->activeContext());
+   244:                     }
+   245:                     catch (const EeDispatcherTransfer &)
+   246:                     {
+   247:                     }
+   248:                 }
+   249:                 continue;
+   250:             }
+   251:             // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+   252:             if (running->id > 0)
+   253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+   254:                       << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+   255:                       << "; treating as thread exit" << std::endl;
+   256:             makeDormant(*running);
+   257:             m_currentThreadId = 0;
+   258:             copyMainContextToRuntime();
+   259:             publishIdleDebugContext();
+   260:             publishSnapshot();
+   261:             continue;
+   262:         }
+   263: 
+   264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+   265:         {
+   266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+   267:             m_pendingInvocations.pop_front();
+   268:             if (getRegU32(&invocation.context, 29) == 0u)
+   269:             {
+   270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+   271:             }
+   272:             running->invocations.push_back(std::move(invocation));
+   273:             continue;
+   274:         }
+   275: 
+--- MATCHED LINE(S): 289, 290, 291, 297, 310, 324, 329, 330, 341, 348, 364 ---
+   283:             {
+   284:                 m_runtime.reportMissingFunction(m_rdram,
+   285:                                                 &context,
+   286:                                                 context.pc,
+   287:                                                 context.pc,
+   288:                                                 PS2Runtime::GuestBranchKind::DirectJump,
+   289:                                                 "EE scheduler");
+   290:                 makeDormant(*running);
+   291:                 m_currentThreadId = 0;
+   292:             }
+   293:             continue;
+   294:         }
+   295:         PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
+   296: 
+   297:         if (checkpointDue(kGuestDispatchCycles))
+   298:         {
+   299:             continue;
+   300:         }
+   301: 
+   302:         try
+   303:         {
+   304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+   305:             m_guestExecuting.store(true, std::memory_order_release);
+   306:             function(m_rdram, &context, &m_runtime);
+   307:             m_guestExecuting.store(false, std::memory_order_release);
+   308:             m_insideInterrupt = false;
+   309:         }
+   310:         catch (const EeDispatcherTransfer &)
+   311:         {
+   312:             m_guestExecuting.store(false, std::memory_order_release);
+   313:             m_insideInterrupt = false;
+   314:         }
+   315:         catch (...)
+   316:         {
+   317:             m_guestExecuting.store(false, std::memory_order_release);
+   318:             m_running.store(false, std::memory_order_release);
+   319:             publishSnapshot();
+   320:             throw;
+   321:         }
+   322: 
+   323:         processPendingEvents();
+   324:         if (m_rescheduleRequested && m_currentThreadId != 0)
+   325:         {
+   326:             GuestThread *preempted = currentThread();
+   327:             assert(preempted != nullptr);
+   328:             enqueueReady(*preempted, !m_timeSliceExpired);
+   329:             m_currentThreadId = 0;
+   330:             m_rescheduleRequested = false;
+   331:             m_timeSliceExpired = false;
+   332:         }
+   333:     }
+   334: 
+   335:     m_guestExecuting.store(false, std::memory_order_release);
+   336:     m_running.store(false, std::memory_order_release);
+   337:     copyMainContextToRuntime();
+   338:     publishSnapshot();
+   339: }
+   340: 
+   341: void EeScheduler::requestStop()
+   342: {
+   343:     m_stopRequested.store(true, std::memory_order_release);
+   344:     m_checkpointPending.store(true, std::memory_order_release);
+   345:     m_eventCv.notify_all();
+   346: }
+   347: 
+   348: void EeScheduler::postEvent(EeEvent event)
+   349: {
+   350:     if (event.type == EeEventType::Stop)
+   351:     {
+   352:         requestStop();
+   353:         return;
+   354:     }
+   355: 
+   356:     {
+   357:         std::lock_guard lock(m_eventMutex);
+   358:         m_events.push_back(event);
+   359:         m_checkpointPending.store(true, std::memory_order_release);
+   360:     }
+   361:     m_eventCv.notify_one();
+   362: }
+   363: 
+   364: bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+   365: {
+   366:     advanceGuestCycles(cycles);
+   367:     if (m_iopPendingEeCycles >= kIopBatchEeCycles)
+   368:     {
+   369:         flushIopCycles();
+   370:     }
+   371: 
+   372:     if (m_checkpointPending.load(std::memory_order_acquire) ||
+   373:         m_stopRequested.load(std::memory_order_acquire))
+   374:     {
+   375:         return true;
+   376:     }
+   377: 
+   378:     const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+   379:     if (nextEventCycle != 0u && m_eeCycle >= nextEventCycle)
+   380:     {
+   381:         m_checkpointPending.store(true, std::memory_order_release);
+   382:         return true;
+--- MATCHED LINE(S): 393, 402, 408, 420, 431, 436, 451, 475, 481, 494, 496, 507, 515, 517, 539, 546, 547, 557, 560, 564, 573, 575, 582, 588, 593, 600, 602, 610, 611, 623, 628, 634 ---
+   387:         return false;
+   388:     }
+   389: 
+   390:     const GuestThread *running = currentThread();
+   391:     if (running != nullptr && hasReadyAtOrAbovePriority(running->currentPriority))
+   392:     {
+   393:         m_rescheduleRequested = true;
+   394:         m_timeSliceExpired = true;
+   395:         return true;
+   396:     }
+   397: 
+   398:     renewTimeSlice();
+   399:     return false;
+   400: }
+   401: 
+   402: void EeScheduler::accountCycles(uint32_t cycles) noexcept
+   403: {
+   404:     advanceGuestCycles(cycles);
+   405:     flushIopCycles();
+   406: }
+   407: 
+   408: void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
+   409: {
+   410:     const uint64_t elapsed = std::max<uint64_t>(1u, cycles);
+   411:     m_eeCycle += elapsed;
+   412:     m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(elapsed);
+   413:     m_iopPendingEeCycles += elapsed;
+   414:     if (m_pendingEeTimerInterrupts != 0u)
+   415:     {
+   416:         m_checkpointPending.store(true, std::memory_order_release);
+   417:     }
+   418: }
+   419: 
+   420: void EeScheduler::flushIopCycles() noexcept
+   421: {
+   422:     if (m_iopPendingEeCycles == 0u)
+   423:     {
+   424:         return;
+   425:     }
+   426:     const uint64_t pending = m_iopPendingEeCycles;
+   427:     m_iopPendingEeCycles = 0u;
+   428:     m_runtime.advanceIopEeCycles(pending);
+   429: }
+   430: 
+   431: bool EeScheduler::isExecutingGuest() const noexcept
+   432: {
+   433:     return m_guestExecuting.load(std::memory_order_acquire);
+   434: }
+   435: 
+   436: void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_t gp)
+   437: {
+   438:     assertExecutor();
+   439:     GuestThread *target = currentThread();
+   440:     if (!target)
+   441:     {
+   442:         return;
+   443:     }
+   444: 
+   445:     target->stack = stack;
+   446:     target->stackSize = stackSize;
+   447:     target->gp = gp;
+   448:     publishSnapshot();
+   449: }
+   450: 
+   451: int EeScheduler::createThread(const EeThreadCreateParams &params)
+   452: {
+   453:     assertExecutor();
+   454:     if (params.priority < 1 || params.priority >= kPriorityCount)
+   455:     {
+   456:         return KE_ILLEGAL_PRIORITY;
+   457:     }
+   458: 
+   459:     const int id = allocateThreadId();
+   460:     if (id == 0)
+   461:     {
+   462:         return KE_ERROR;
+   463:     }
+   464: 
+   465:     GuestThread thread{};
+   466:     thread.id = id;
+   467:     thread.entry = params.entry;
+   468:     thread.stack = params.stack;
+   469:     thread.stackSize = params.stackSize;
+   470:     thread.gp = params.gp;
+   471:     thread.attr = params.attr;
+   472:     thread.option = params.option;
+   473:     thread.initialPriority = params.priority;
+   474:     thread.currentPriority = params.priority;
+   475:     thread.status = EeThreadStatus::Dormant;
+   476:     m_threads.emplace(id, std::move(thread));
+   477:     publishSnapshot();
+   478:     return id;
+   479: }
+   480: 
+   481: int EeScheduler::deleteThread(int id, uint32_t &ownedStack)
+   482: {
+   483:     assertExecutor();
+   484:     ownedStack = 0;
+   485:     if (id <= kMainThreadId)
+   486:     {
+   487:         return KE_ILLEGAL_THID;
+   488:     }
+   489:     auto it = m_threads.find(id);
+   490:     if (it == m_threads.end())
+   491:     {
+   492:         return KE_UNKNOWN_THID;
+   493:     }
+   494:     if (it->second.status != EeThreadStatus::Dormant)
+   495:     {
+   496:         return KE_NOT_DORMANT;
+   497:     }
+   498:     if (it->second.ownsStack)
+   499:     {
+   500:         ownedStack = it->second.stack;
+   501:     }
+   502:     m_threads.erase(it);
+   503:     publishSnapshot();
+   504:     return KE_OK;
+   505: }
+   506: 
+   507: int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, bool interruptSafe)
+   508: {
+   509:     assertExecutor();
+   510:     GuestThread *target = thread(id);
+   511:     if (!target)
+   512:     {
+   513:         return KE_UNKNOWN_THID;
+   514:     }
+   515:     if (target->status != EeThreadStatus::Dormant)
+   516:     {
+   517:         return KE_NOT_DORMANT;
+   518:     }
+   519: 
+   520:     target->context = R5900Context{};
+   521:     target->context.pc = target->entry;
+   522:     target->arg = arg;
+   523:     target->suspendCount = 0;
+   524:     target->wakeupCount = 0;
+   525:     target->wait = {};
+   526:     SET_GPR_U32(&target->context, 4, arg);
+   527:     SET_GPR_U32(&target->context, 28, target->gp != 0u ? target->gp : getRegU32(&caller, 28));
+   528:     const uint32_t stackTop = target->stack != 0u
+   529:                                   ? (target->stack + target->stackSize) & ~0xFu
+   530:                                   : getRegU32(&caller, 29);
+   531:     SET_GPR_U32(&target->context, 29, stackTop);
+   532:     SET_GPR_U32(&target->context, 31, 0u);
+   533:     enqueueReady(*target);
+   534:     requestPreemptionIfHigher(*target, interruptSafe);
+   535:     publishSnapshot();
+   536:     return KE_OK;
+   537: }
+   538: 
+   539: [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
+   540: {
+   541:     assertExecutor();
+   542:     GuestThread *exiting = currentThread();
+   543:     assert(exiting != nullptr);
+   544:     const int id = exiting->id;
+   545:     const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+   546:     makeDormant(*exiting);
+   547:     m_currentThreadId = 0;
+   548:     if (deleteThreadRecord && id != kMainThreadId)
+   549:     {
+   550:         m_threads.erase(id);
+   551:     }
+   552:     if (ownedStack != 0u)
+   553:     {
+   554:         m_runtime.guestFree(ownedStack);
+   555:     }
+   556:     publishSnapshot();
+   557:     throw EeDispatcherTransfer{};
+   558: }
+   559: 
+   560: int EeScheduler::terminateThread(int id, uint32_t &ownedStack, bool interruptSafe)
+   561: {
+   562:     assertExecutor();
+   563:     ownedStack = 0;
+   564:     if (id == 0 || id == m_currentThreadId)
+   565:     {
+   566:         return KE_ILLEGAL_THID;
+   567:     }
+   568:     GuestThread *target = thread(id);
+   569:     if (!target)
+   570:     {
+   571:         return KE_UNKNOWN_THID;
+   572:     }
+   573:     if (target->status == EeThreadStatus::Dormant)
+   574:     {
+   575:         return KE_DORMANT;
+   576:     }
+   577:     if (target->ownsStack)
+   578:     {
+   579:         ownedStack = target->stack;
+   580:         target->ownsStack = false;
+   581:     }
+   582:     makeDormant(*target);
+   583:     (void)interruptSafe;
+   584:     publishSnapshot();
+   585:     return KE_OK;
+   586: }
+   587: 
+   588: int EeScheduler::suspendThread(int id, bool interruptSafe)
+   589: {
+   590:     assertExecutor();
+   591:     if (id == 0)
+   592:     {
+   593:         id = m_currentThreadId;
+   594:     }
+   595:     GuestThread *target = thread(id);
+   596:     if (!target)
+   597:     {
+   598:         return KE_UNKNOWN_THID;
+   599:     }
+   600:     if (target->status == EeThreadStatus::Dormant)
+   601:     {
+   602:         return KE_DORMANT;
+   603:     }
+   604: 
+   605:     ++target->suspendCount;
+   606:     switch (target->status)
+   607:     {
+   608:     case EeThreadStatus::Running:
+   609:         target->status = EeThreadStatus::Suspended;
+   610:         m_currentThreadId = 0;
+   611:         m_rescheduleRequested = true;
+   612:         break;
+   613:     case EeThreadStatus::Ready:
+   614:         removeReady(*target);
+   615:         target->status = EeThreadStatus::Suspended;
+   616:         break;
+   617:     case EeThreadStatus::Waiting:
+   618:         target->status = EeThreadStatus::WaitingSuspended;
+   619:         break;
+   620:     case EeThreadStatus::WaitingSuspended:
+   621:     case EeThreadStatus::Suspended:
+   622:         break;
+   623:     case EeThreadStatus::Dormant:
+   624:         break;
+   625:     }
+   626:     if (interruptSafe && m_insideInterrupt)
+   627:     {
+   628:         m_rescheduleRequested = true;
+   629:     }
+   630:     publishSnapshot();
+   631:     return KE_OK;
+   632: }
+   633: 
+   634: int EeScheduler::resumeThread(int id, bool interruptSafe)
+   635: {
+   636:     assertExecutor();
+   637:     if (id == 0)
+   638:     {
+   639:         return KE_ILLEGAL_THID;
+   640:     }
+   641:     GuestThread *target = thread(id);
+   642:     if (!target)
+   643:     {
+   644:         return KE_UNKNOWN_THID;
+   645:     }
+   646:     if (target->suspendCount == 0)
+   647:     {
+   648:         return KE_NOT_SUSPEND;
+   649:     }
+   650:     --target->suspendCount;
+   651:     if (target->suspendCount != 0)
+   652:     {
+--- MATCHED LINE(S): 668, 682, 685, 694, 696, 711, 716, 729, 738, 762, 772, 789, 790, 807, 829, 832, 836, 841, 843, 846, 849, 873, 894 ---
+   662:         requestPreemptionIfHigher(*target, interruptSafe);
+   663:     }
+   664:     publishSnapshot();
+   665:     return KE_OK;
+   666: }
+   667: 
+   668: void EeScheduler::sleepCurrent()
+   669: {
+   670:     assertExecutor();
+   671:     GuestThread *self = currentThread();
+   672:     assert(self != nullptr);
+   673:     if (self->wakeupCount != 0u)
+   674:     {
+   675:         --self->wakeupCount;
+   676:         setReturnS32(&self->activeContext(), KE_OK);
+   677:         return;
+   678:     }
+   679:     blockCurrent(EeWaitState{EeWaitReason::Sleep, std::monostate{}});
+   680: }
+   681: 
+   682: int EeScheduler::wakeupThread(int id, bool interruptSafe)
+   683: {
+   684:     assertExecutor();
+   685:     if (id == 0 || id == m_currentThreadId)
+   686:     {
+   687:         return KE_ILLEGAL_THID;
+   688:     }
+   689:     GuestThread *target = thread(id);
+   690:     if (!target)
+   691:     {
+   692:         return KE_UNKNOWN_THID;
+   693:     }
+   694:     if (target->status == EeThreadStatus::Dormant)
+   695:     {
+   696:         return KE_DORMANT;
+   697:     }
+   698:     if ((target->status == EeThreadStatus::Waiting || target->status == EeThreadStatus::WaitingSuspended) &&
+   699:         target->wait.reason == EeWaitReason::Sleep)
+   700:     {
+   701:         makeReady(*target, KE_OK, interruptSafe);
+   702:     }
+   703:     else
+   704:     {
+   705:         ++target->wakeupCount;
+   706:     }
+   707:     publishSnapshot();
+   708:     return KE_OK;
+   709: }
+   710: 
+   711: int EeScheduler::cancelWakeup(int id)
+   712: {
+   713:     assertExecutor();
+   714:     if (id == 0)
+   715:     {
+   716:         id = m_currentThreadId;
+   717:     }
+   718:     GuestThread *target = thread(id);
+   719:     if (!target)
+   720:     {
+   721:         return KE_UNKNOWN_THID;
+   722:     }
+   723:     const int old = static_cast<int>(target->wakeupCount);
+   724:     target->wakeupCount = 0;
+   725:     publishSnapshot();
+   726:     return old;
+   727: }
+   728: 
+   729: int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
+   730: {
+   731:     assertExecutor();
+   732:     if (priority < 1 || priority >= kPriorityCount)
+   733:     {
+   734:         return KE_ILLEGAL_PRIORITY;
+   735:     }
+   736:     if (id == 0)
+   737:     {
+   738:         id = m_currentThreadId;
+   739:     }
+   740:     GuestThread *target = thread(id);
+   741:     if (!target)
+   742:     {
+   743:         return KE_UNKNOWN_THID;
+   744:     }
+   745:     oldPriority = target->currentPriority;
+   746:     if (target->status == EeThreadStatus::Ready)
+   747:     {
+   748:         removeReady(*target);
+   749:         target->currentPriority = priority;
+   750:         enqueueReady(*target);
+   751:         requestPreemptionIfHigher(*target, interruptSafe);
+   752:     }
+   753:     else
+   754:     {
+   755:         target->currentPriority = priority;
+   756:         if (target->status == EeThreadStatus::Running)
+   757:         {
+   758:             for (int p = 0; p < target->currentPriority; ++p)
+   759:             {
+   760:                 if (!m_readyQueues[p].empty())
+   761:                 {
+   762:                     m_rescheduleRequested = true;
+   763:                     break;
+   764:                 }
+   765:             }
+   766:         }
+   767:     }
+   768:     publishSnapshot();
+   769:     return KE_OK;
+   770: }
+   771: 
+   772: int EeScheduler::rotateReadyQueue(int priority, bool interruptSafe)
+   773: {
+   774:     assertExecutor();
+   775:     if (priority == 0)
+   776:     {
+   777:         const GuestThread *self = currentThread();
+   778:         priority = self ? self->currentPriority : 0;
+   779:     }
+   780:     if (priority < 0 || priority >= kPriorityCount)
+   781:     {
+   782:         return KE_ILLEGAL_PRIORITY;
+   783:     }
+   784: 
+   785:     GuestThread *self = currentThread();
+   786:     if (self && self->currentPriority == priority)
+   787:     {
+   788:         enqueueReady(*self);
+   789:         m_currentThreadId = 0;
+   790:         m_rescheduleRequested = true;
+   791:     }
+   792:     else
+   793:     {
+   794:         auto &queue = m_readyQueues[priority];
+   795:         if (queue.size() > 1u)
+   796:         {
+   797:             const int head = queue.front();
+   798:             queue.pop_front();
+   799:             queue.push_back(head);
+   800:         }
+   801:     }
+   802:     (void)interruptSafe;
+   803:     publishSnapshot();
+   804:     return KE_OK;
+   805: }
+   806: 
+   807: int EeScheduler::releaseWait(int id, bool interruptSafe)
+   808: {
+   809:     assertExecutor();
+   810:     if (id == 0)
+   811:     {
+   812:         return KE_ILLEGAL_THID;
+   813:     }
+   814:     GuestThread *target = thread(id);
+   815:     if (!target)
+   816:     {
+   817:         return KE_UNKNOWN_THID;
+   818:     }
+   819:     if (target->status != EeThreadStatus::Waiting && target->status != EeThreadStatus::WaitingSuspended)
+   820:     {
+   821:         return KE_NOT_WAIT;
+   822:     }
+   823:     removeFromWaitObject(*target);
+   824:     makeReady(*target, KE_RELEASE_WAIT, interruptSafe);
+   825:     publishSnapshot();
+   826:     return KE_OK;
+   827: }
+   828: 
+   829: void EeScheduler::transferIfRequested(bool interruptSafe)
+   830: {
+   831:     assertExecutor();
+   832:     if (interruptSafe || m_insideInterrupt || !m_rescheduleRequested)
+   833:     {
+   834:         return;
+   835:     }
+   836:     if (m_currentThreadId != 0)
+   837:     {
+   838:         GuestThread *self = currentThread();
+   839:         assert(self != nullptr);
+   840:         enqueueReady(*self, true);
+   841:         m_currentThreadId = 0;
+   842:     }
+   843:     m_rescheduleRequested = false;
+   844:     m_timeSliceExpired = false;
+   845:     publishSnapshot();
+   846:     throw EeDispatcherTransfer{};
+   847: }
+   848: 
+   849: int EeScheduler::createSemaphore(int initCount, int maxCount, uint32_t attr, uint32_t option)
+   850: {
+   851:     assertExecutor();
+   852:     if (maxCount <= 0 || initCount < 0 || initCount > maxCount)
+   853:     {
+   854:         return KE_ERROR;
+   855:     }
+   856:     const int id = allocatePositiveId(m_nextSemaphoreId, m_semaphores);
+   857:     if (id == 0)
+   858:     {
+   859:         return KE_ERROR;
+   860:     }
+   861:     EeSemaphore semaphore{};
+   862:     semaphore.id = id;
+   863:     semaphore.count = initCount;
+   864:     semaphore.maxCount = maxCount;
+   865:     semaphore.initCount = initCount;
+   866:     semaphore.attr = attr;
+   867:     semaphore.option = option;
+   868:     m_semaphores.emplace(id, std::move(semaphore));
+   869:     publishSnapshot();
+   870:     return id;
+   871: }
+   872: 
+   873: int EeScheduler::deleteSemaphore(int id, bool interruptSafe)
+   874: {
+   875:     assertExecutor();
+   876:     auto it = m_semaphores.find(id);
+   877:     if (it == m_semaphores.end())
+   878:     {
+   879:         return KE_UNKNOWN_SEMID;
+   880:     }
+   881:     std::deque<int> waiters = std::move(it->second.waiters);
+   882:     m_semaphores.erase(it);
+   883:     for (const int threadId : waiters)
+   884:     {
+   885:         if (GuestThread *waiter = thread(threadId))
+   886:         {
+   887:             makeReady(*waiter, KE_WAIT_DELETE, interruptSafe);
+   888:         }
+   889:     }
+   890:     publishSnapshot();
+   891:     return id;
+   892: }
+   893: 
+   894: int EeScheduler::signalSemaphore(int id, bool interruptSafe)
+   895: {
+   896:     assertExecutor();
+   897:     EeSemaphore *object = semaphore(id);
+   898:     if (!object)
+   899:     {
+   900:         return KE_UNKNOWN_SEMID;
+   901:     }
+   902:     if (!object->waiters.empty())
+   903:     {
+   904:         const int waiterId = object->waiters.front();
+   905:         object->waiters.pop_front();
+   906:         GuestThread *waiter = thread(waiterId);
+   907:         assert(waiter != nullptr);
+   908:         makeReady(*waiter, id, interruptSafe);
+   909:         publishSnapshot();
+   910:         return id;
+   911:     }
+   912:     if (object->count == object->maxCount)
+--- MATCHED LINE(S): 921, 938 ---
+   915:     }
+   916:     ++object->count;
+   917:     publishSnapshot();
+   918:     return id;
+   919: }
+   920: 
+   921: int EeScheduler::pollSemaphore(int id)
+   922: {
+   923:     assertExecutor();
+   924:     EeSemaphore *object = semaphore(id);
+   925:     if (!object)
+   926:     {
+   927:         return KE_UNKNOWN_SEMID;
+   928:     }
+   929:     if (object->count == 0)
+   930:     {
+   931:         return KE_SEMA_ZERO;
+   932:     }
+   933:     --object->count;
+   934:     publishSnapshot();
+   935:     return id;
+   936: }
+   937: 
+   938: void EeScheduler::waitSemaphore(int id)
+   939: {
+   940:     assertExecutor();
+   941:     EeSemaphore *object = semaphore(id);
+   942:     if (!object)
+   943:     {
+   944:         GuestThread *self = currentThread();
+   945:         assert(self != nullptr);
+   946:         setReturnS32(&self->activeContext(), KE_UNKNOWN_SEMID);
+   947:         return;
+   948:     }
+   949:     if (object->count != 0)
+   950:     {
+   951:         --object->count;
+   952:         GuestThread *self = currentThread();
+   953:         assert(self != nullptr);
+   954:         setReturnS32(&self->activeContext(), id);
+   955:         publishSnapshot();
+   956:         return;
+--- MATCHED LINE(S): 964, 983, 1004, 1018, 1031, 1056 ---
+   958:     GuestThread *self = currentThread();
+   959:     assert(self != nullptr);
+   960:     object->waiters.push_back(self->id);
+   961:     blockCurrent(EeWaitState{EeWaitReason::Semaphore, EeSemaphoreWait{id}});
+   962: }
+   963: 
+   964: int EeScheduler::createEventFlag(uint32_t initialBits, uint32_t attr, uint32_t option)
+   965: {
+   966:     assertExecutor();
+   967:     const int id = allocatePositiveId(m_nextEventFlagId, m_eventFlags);
+   968:     if (id == 0)
+   969:     {
+   970:         return KE_ERROR;
+   971:     }
+   972:     EeEventFlag flag{};
+   973:     flag.id = id;
+   974:     flag.attr = attr;
+   975:     flag.option = option;
+   976:     flag.initBits = initialBits;
+   977:     flag.bits = initialBits;
+   978:     m_eventFlags.emplace(id, std::move(flag));
+   979:     publishSnapshot();
+   980:     return id;
+   981: }
+   982: 
+   983: int EeScheduler::deleteEventFlag(int id, bool interruptSafe)
+   984: {
+   985:     assertExecutor();
+   986:     auto it = m_eventFlags.find(id);
+   987:     if (it == m_eventFlags.end())
+   988:     {
+   989:         return KE_UNKNOWN_EVFID;
+   990:     }
+   991:     std::deque<int> waiters = std::move(it->second.waiters);
+   992:     m_eventFlags.erase(it);
+   993:     for (const int threadId : waiters)
+   994:     {
+   995:         if (GuestThread *waiter = thread(threadId))
+   996:         {
+   997:             makeReady(*waiter, KE_WAIT_DELETE, interruptSafe);
+   998:         }
+   999:     }
+  1000:     publishSnapshot();
+  1001:     return KE_OK;
+  1002: }
+  1003: 
+  1004: int EeScheduler::setEventFlag(int id, uint32_t bits, bool interruptSafe)
+  1005: {
+  1006:     assertExecutor();
+  1007:     EeEventFlag *flag = eventFlag(id);
+  1008:     if (!flag)
+  1009:     {
+  1010:         return KE_UNKNOWN_EVFID;
+  1011:     }
+  1012:     flag->bits |= bits;
+  1013:     finishEventWaiters(*flag, interruptSafe);
+  1014:     publishSnapshot();
+  1015:     return KE_OK;
+  1016: }
+  1017: 
+  1018: int EeScheduler::clearEventFlag(int id, uint32_t mask)
+  1019: {
+  1020:     assertExecutor();
+  1021:     EeEventFlag *flag = eventFlag(id);
+  1022:     if (!flag)
+  1023:     {
+  1024:         return KE_UNKNOWN_EVFID;
+  1025:     }
+  1026:     flag->bits &= mask;
+  1027:     publishSnapshot();
+  1028:     return KE_OK;
+  1029: }
+  1030: 
+  1031: int EeScheduler::pollEventFlag(int id, uint32_t bits, uint32_t mode, uint32_t &observedBits)
+  1032: {
+  1033:     assertExecutor();
+  1034:     EeEventFlag *flag = eventFlag(id);
+  1035:     if (!flag)
+  1036:     {
+  1037:         return KE_UNKNOWN_EVFID;
+  1038:     }
+  1039:     if (!eventCondition(flag->bits, bits, mode))
+  1040:     {
+  1041:         return KE_EVF_COND;
+  1042:     }
+  1043:     observedBits = flag->bits;
+  1044:     if ((mode & WEF_CLEAR_ALL) != 0u)
+  1045:     {
+  1046:         flag->bits = 0;
+  1047:     }
+  1048:     else if ((mode & WEF_CLEAR) != 0u)
+  1049:     {
+  1050:         flag->bits &= ~bits;
+  1051:     }
+  1052:     publishSnapshot();
+  1053:     return KE_OK;
+  1054: }
+  1055: 
+  1056: void EeScheduler::waitEventFlag(int id, uint32_t bits, uint32_t mode, uint32_t resultAddress)
+  1057: {
+  1058:     assertExecutor();
+  1059:     EeEventFlag *flag = eventFlag(id);
+  1060:     GuestThread *self = currentThread();
+  1061:     assert(self != nullptr);
+  1062:     if (!flag)
+  1063:     {
+  1064:         setReturnS32(&self->activeContext(), KE_UNKNOWN_EVFID);
+  1065:         return;
+  1066:     }
+  1067:     if (eventCondition(flag->bits, bits, mode))
+  1068:     {
+  1069:         const uint32_t observed = flag->bits;
+  1070:         writeGuestU32(resultAddress, observed);
+  1071:         if ((mode & WEF_CLEAR_ALL) != 0u)
+  1072:         {
+  1073:             flag->bits = 0;
+  1074:         }
+--- MATCHED LINE(S): 1088, 1106, 1112, 1121, 1122, 1123, 1129, 1137, 1149, 1152, 1168, 1171, 1185, 1191, 1210, 1224 ---
+  1082:     }
+  1083:     flag->waiters.push_back(self->id);
+  1084:     blockCurrent(EeWaitState{EeWaitReason::EventFlag,
+  1085:                              EeEventFlagWait{id, bits, mode, resultAddress}});
+  1086: }
+  1087: 
+  1088: int EeScheduler::setAlarm(uint16_t ticks,
+  1089:                           uint32_t handler,
+  1090:                           uint32_t argument,
+  1091:                           uint32_t gp,
+  1092:                           uint32_t sp)
+  1093: {
+  1094:     assertExecutor();
+  1095:     if (handler == 0u || !m_runtime.hasFunction(handler))
+  1096:     {
+  1097:         return KE_ERROR;
+  1098:     }
+  1099:     const int id = allocatePositiveId(m_nextAlarmId, m_alarms);
+  1100:     if (id == 0)
+  1101:     {
+  1102:         return KE_ERROR;
+  1103:     }
+  1104:     m_alarms.emplace(id, EeAlarm{id, ticks, handler, argument, gp, sp});
+  1105:     const uint64_t tickCount = ticks == 0u ? 1u : static_cast<uint64_t>(ticks);
+  1106:     scheduleEvent(m_eeCycle + tickCount * kAlarmTickCycles,
+  1107:                   std::chrono::steady_clock::now() + std::chrono::microseconds(tickCount * kAlarmTickMicroseconds),
+  1108:                   EeEvent{EeEventType::Alarm, static_cast<uint32_t>(id), 0});
+  1109:     return id;
+  1110: }
+  1111: 
+  1112: int EeScheduler::cancelAlarm(int id)
+  1113: {
+  1114:     assertExecutor();
+  1115:     if (m_alarms.erase(id) == 0u)
+  1116:     {
+  1117:         return KE_ERROR;
+  1118:     }
+  1119:     {
+  1120:         std::lock_guard lock(m_eventMutex);
+  1121:         std::erase_if(m_deadlines, [id](const ScheduledEvent &scheduled)
+  1122:                       { return scheduled.event.type == EeEventType::Alarm &&
+  1123:                                scheduled.event.id == static_cast<uint32_t>(id); });
+  1124:         updateNextDeadline();
+  1125:     }
+  1126:     return KE_OK;
+  1127: }
+  1128: 
+  1129: void EeScheduler::queueInvocation(GuestInvocation invocation)
+  1130: {
+  1131:     assertExecutor();
+  1132:     invocation.sequence = ++m_invocationSequence;
+  1133:     m_pendingInvocations.push_back(std::move(invocation));
+  1134:     m_checkpointPending.store(true, std::memory_order_release);
+  1135: }
+  1136: 
+  1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+  1138: {
+  1139:     assertExecutor();
+  1140:     GuestThread *owner = currentThread();
+  1141:     assert(owner != nullptr);
+  1142:     if (getRegU32(&invocation.context, 29) == 0u)
+  1143:     {
+  1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+  1145:     }
+  1146:     invocation.sequence = ++m_invocationSequence;
+  1147:     owner->invocations.push_back(std::move(invocation));
+  1148:     publishSnapshot();
+  1149:     throw EeDispatcherTransfer{};
+  1150: }
+  1151: 
+  1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+  1153: {
+  1154:     assertExecutor();
+  1155:     GuestThread *owner = currentThread();
+  1156:     assert(owner != nullptr);
+  1157:     assert(!invocations.empty());
+  1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+  1159:     {
+  1160:         if (getRegU32(&it->context, 29) == 0u)
+  1161:         {
+  1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+  1163:         }
+  1164:         it->sequence = ++m_invocationSequence;
+  1165:         owner->invocations.push_back(std::move(*it));
+  1166:     }
+  1167:     publishSnapshot();
+  1168:     throw EeDispatcherTransfer{};
+  1169: }
+  1170: 
+  1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+  1172: {
+  1173:     const GuestThread *owner = currentThread();
+  1174:     if (!owner)
+  1175:     {
+  1176:         return false;
+  1177:     }
+  1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+  1179:                        [kind, tag](const GuestInvocation &invocation)
+  1180:                        {
+  1181:                            return invocation.kind == kind && invocation.tag == tag;
+  1182:                        });
+  1183: }
+  1184: 
+  1185: uint32_t EeScheduler::invocationStackTop()
+  1186: {
+  1187:     assertExecutor();
+  1188:     const GuestThread *owner = currentThread();
+  1189:     if (!owner)
+  1190:     {
+  1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+  1192:     }
+  1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+  1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+  1195:                          static_cast<uint32_t>(depth);
+  1196:     const auto existing = m_invocationStackTops.find(key);
+  1197:     if (existing != m_invocationStackTops.end())
+  1198:     {
+  1199:         return existing->second;
+  1200:     }
+  1201:     constexpr uint32_t kInvocationStackSize = 0x4000u;
+  1202:     const uint32_t top = m_runtime.reserveAsyncCallbackStack(kInvocationStackSize, 16u);
+  1203:     if (top == 0u)
+  1204:     {
+  1205:         std::cerr << "[async-stack-cache] event=reservation-failed"
+  1206:                   << " owner_id=" << owner->id
+  1207:                   << " depth=" << depth
+  1208:                   << " key=0x" << std::hex << key << std::dec
+  1209:                   << std::endl;
+  1210:         throw std::runtime_error("EE invocation stack space exhausted");
+  1211:     }
+  1212:     const auto inserted = m_invocationStackTops.emplace(key, top);
+  1213:     std::cerr << "[async-stack-cache] event=new-key"
+  1214:               << " inserted=" << (inserted.second ? 1 : 0)
+  1215:               << " owner_id=" << owner->id
+  1216:               << " depth=" << depth
+  1217:               << " key=0x" << std::hex << key
+  1218:               << " stack_sp=0x" << top << std::dec
+  1219:               << " cache_size=" << m_invocationStackTops.size()
+  1220:               << std::endl;
+  1221:     return top;
+  1222: }
+  1223: 
+  1224: int EeScheduler::addIrqHandler(bool dmac,
+  1225:                                uint32_t cause,
+  1226:                                uint32_t handler,
+  1227:                                bool append,
+  1228:                                uint32_t argument,
+  1229:                                uint32_t gp,
+  1230:                                uint32_t sp)
+  1231: {
+  1232:     assertExecutor();
+  1233:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1234:     int &nextId = dmac ? m_nextDmacHandlerId : m_nextIntcHandlerId;
+  1235:     const int id = allocatePositiveId(nextId, handlers);
+  1236:     if (id == 0)
+  1237:     {
+  1238:         return KE_ERROR;
+  1239:     }
+  1240:     int &head = dmac ? m_dmacHeadOrder : m_intcHeadOrder;
+  1241:     int &tail = dmac ? m_dmacTailOrder : m_intcTailOrder;
+  1242:     handlers.emplace(id,
+--- MATCHED LINE(S): 1254, 1266, 1278, 1296 ---
+  1248:                                   sp,
+  1249:                                   true,
+  1250:                                   append ? ++tail : --head});
+  1251:     return id;
+  1252: }
+  1253: 
+  1254: int EeScheduler::removeIrqHandler(bool dmac, uint32_t cause, int id)
+  1255: {
+  1256:     assertExecutor();
+  1257:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1258:     auto it = handlers.find(id);
+  1259:     if (it != handlers.end() && it->second.cause == cause)
+  1260:     {
+  1261:         handlers.erase(it);
+  1262:     }
+  1263:     return KE_OK;
+  1264: }
+  1265: 
+  1266: int EeScheduler::setIrqHandlerEnabled(bool dmac, int id, bool enabled)
+  1267: {
+  1268:     assertExecutor();
+  1269:     auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1270:     auto it = handlers.find(id);
+  1271:     if (it != handlers.end())
+  1272:     {
+  1273:         it->second.enabled = enabled;
+  1274:     }
+  1275:     return KE_OK;
+  1276: }
+  1277: 
+  1278: int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+  1279: {
+  1280:     assertExecutor();
+  1281:     if (cause < 32u)
+  1282:     {
+  1283:         uint32_t &mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
+  1284:         if (enabled)
+  1285:         {
+  1286:             mask |= 1u << cause;
+  1287:         }
+  1288:         else
+  1289:         {
+  1290:             mask &= ~(1u << cause);
+  1291:         }
+  1292:     }
+  1293:     return KE_OK;
+  1294: }
+  1295: 
+  1296: void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+  1297: {
+  1298:     assertExecutor();
+  1299:     const uint32_t mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
+  1300:     if (cause < 32u && (mask & (1u << cause)) == 0u)
+  1301:     {
+  1302:         return;
+  1303:     }
+  1304:     const auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+  1305:     std::vector<EeIrqHandler> matching;
+  1306:     for (const auto &[id, handler] : handlers)
+  1307:     {
+  1308:         (void)id;
+  1309:         if (handler.enabled && handler.cause == cause && handler.handler != 0u &&
+  1310:             m_runtime.hasFunction(handler.handler))
+  1311:         {
+  1312:             matching.push_back(handler);
+  1313:         }
+  1314:     }
+--- MATCHED LINE(S): 1331, 1348, 1353, 1364, 1372 ---
+  1325:         SET_GPR_U32(&invocation.context, 29, 0u);
+  1326:         SET_GPR_U32(&invocation.context, 31, 0u);
+  1327:         queueInvocation(std::move(invocation));
+  1328:     }
+  1329: }
+  1330: 
+  1331: void EeScheduler::setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress)
+  1332: {
+  1333:     assertExecutor();
+  1334:     m_vsyncFlagAddress = flagAddress;
+  1335:     m_vsyncTickAddress = tickAddress;
+  1336:     writeGuestU32(flagAddress, 0u);
+  1337:     if (tickAddress != 0u)
+  1338:     {
+  1339:         const uint32_t physical = tickAddress & 0x1FFFFFFFu;
+  1340:         if (m_rdram && physical <= PS2_RAM_SIZE - sizeof(uint64_t))
+  1341:         {
+  1342:             const uint64_t zero = 0u;
+  1343:             std::memcpy(m_rdram + physical, &zero, sizeof(zero));
+  1344:         }
+  1345:     }
+  1346: }
+  1347: 
+  1348: uint64_t EeScheduler::currentVSyncTick() const noexcept
+  1349: {
+  1350:     return m_vsyncTick;
+  1351: }
+  1352: 
+  1353: uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_t sp)
+  1354: {
+  1355:     assertExecutor();
+  1356:     (void)sp;
+  1357:     const uint32_t previous = m_gsVSyncCallback;
+  1358:     m_gsVSyncCallback = callback;
+  1359:     m_gsVSyncCallbackGp = gp;
+  1360:     m_gsVSyncCallbackSp = 0u;
+  1361:     return previous;
+  1362: }
+  1363: 
+  1364: [[noreturn]] void EeScheduler::waitVSync(uint64_t afterTick, int fixedResult, std::function<void(R5900Context &)> completion)
+  1365: {
+  1366:     blockCurrent(EeWaitState{
+  1367:         EeWaitReason::VSync,
+  1368:         EeVSyncWait{afterTick, fixedResult},
+  1369:         std::move(completion)});
+  1370: }
+  1371: 
+  1372: void EeScheduler::completeVSync(uint64_t tick)
+  1373: {
+  1374:     assertExecutor();
+  1375:     std::vector<int> completed;
+  1376:     for (const auto &[id, candidate] : m_threads)
+  1377:     {
+  1378:         if ((candidate.status == EeThreadStatus::Waiting || candidate.status == EeThreadStatus::WaitingSuspended) &&
+  1379:             candidate.wait.reason == EeWaitReason::VSync &&
+  1380:             std::get<EeVSyncWait>(candidate.wait.payload).afterTick < tick)
+  1381:         {
+  1382:             completed.push_back(id);
+  1383:         }
+  1384:     }
+  1385:     std::sort(completed.begin(), completed.end());
+  1386:     for (const int id : completed)
+  1387:     {
+  1388:         GuestThread *waiter = thread(id);
+  1389:         assert(waiter != nullptr);
+  1390:         const EeVSyncWait wait = std::get<EeVSyncWait>(waiter->wait.payload);
+--- MATCHED LINE(S): 1399 ---
+  1393:                                : static_cast<int>((tick - 1u) & 1u);
+  1394:         makeReady(*waiter, result, false);
+  1395:     }
+  1396:     publishSnapshot();
+  1397: }
+  1398: 
+  1399: void EeScheduler::completeExternalWait(uint32_t type, uint64_t token, int result)
+  1400: {
+  1401:     assertExecutor();
+  1402:     std::vector<int> completed;
+  1403:     for (const auto &[id, candidate] : m_threads)
+  1404:     {
+  1405:         if ((candidate.status != EeThreadStatus::Waiting && candidate.status != EeThreadStatus::WaitingSuspended) ||
+  1406:             (candidate.wait.reason != EeWaitReason::External &&
+  1407:              candidate.wait.reason != EeWaitReason::Mpeg))
+  1408:         {
+  1409:             continue;
+  1410:         }
+  1411:         const auto &external = std::get<EeExternalWait>(candidate.wait.payload);
+  1412:         if (external.type == type && external.token == token)
+  1413:         {
+  1414:             completed.push_back(id);
+  1415:         }
+  1416:     }
+  1417:     std::sort(completed.begin(), completed.end());
+--- MATCHED LINE(S): 1427, 1436, 1442, 1448, 1454, 1460, 1466, 1472, 1474, 1477, 1479, 1482, 1484, 1487, 1493, 1498, 1510, 1520, 1526, 1533 ---
+  1421:         assert(waiter != nullptr);
+  1422:         makeReady(*waiter, result, false);
+  1423:     }
+  1424:     publishSnapshot();
+  1425: }
+  1426: 
+  1427: [[noreturn]] void EeScheduler::waitExternal(EeWaitReason reason,
+  1428:                                             uint32_t type,
+  1429:                                             uint64_t token,
+  1430:                                             std::function<void(R5900Context &)> completion)
+  1431: {
+  1432:     EeWaitState wait{reason, EeExternalWait{type, token}, std::move(completion)};
+  1433:     blockCurrent(std::move(wait));
+  1434: }
+  1435: 
+  1436: GuestThread *EeScheduler::thread(int id)
+  1437: {
+  1438:     auto it = m_threads.find(id);
+  1439:     return it == m_threads.end() ? nullptr : &it->second;
+  1440: }
+  1441: 
+  1442: const GuestThread *EeScheduler::thread(int id) const
+  1443: {
+  1444:     auto it = m_threads.find(id);
+  1445:     return it == m_threads.end() ? nullptr : &it->second;
+  1446: }
+  1447: 
+  1448: EeSemaphore *EeScheduler::semaphore(int id)
+  1449: {
+  1450:     auto it = m_semaphores.find(id);
+  1451:     return it == m_semaphores.end() ? nullptr : &it->second;
+  1452: }
+  1453: 
+  1454: const EeSemaphore *EeScheduler::semaphore(int id) const
+  1455: {
+  1456:     auto it = m_semaphores.find(id);
+  1457:     return it == m_semaphores.end() ? nullptr : &it->second;
+  1458: }
+  1459: 
+  1460: EeEventFlag *EeScheduler::eventFlag(int id)
+  1461: {
+  1462:     auto it = m_eventFlags.find(id);
+  1463:     return it == m_eventFlags.end() ? nullptr : &it->second;
+  1464: }
+  1465: 
+  1466: const EeEventFlag *EeScheduler::eventFlag(int id) const
+  1467: {
+  1468:     auto it = m_eventFlags.find(id);
+  1469:     return it == m_eventFlags.end() ? nullptr : &it->second;
+  1470: }
+  1471: 
+  1472: GuestThread *EeScheduler::currentThread()
+  1473: {
+  1474:     return thread(m_currentThreadId);
+  1475: }
+  1476: 
+  1477: const GuestThread *EeScheduler::currentThread() const
+  1478: {
+  1479:     return thread(m_currentThreadId);
+  1480: }
+  1481: 
+  1482: int EeScheduler::currentThreadId() const noexcept
+  1483: {
+  1484:     return m_currentThreadId;
+  1485: }
+  1486: 
+  1487: R5900Context *EeScheduler::currentContext()
+  1488: {
+  1489:     GuestThread *self = currentThread();
+  1490:     return self ? &self->activeContext() : nullptr;
+  1491: }
+  1492: 
+  1493: uint8_t *EeScheduler::rdram() const noexcept
+  1494: {
+  1495:     return m_rdram;
+  1496: }
+  1497: 
+  1498: void EeScheduler::bindMainContextForSyscall(R5900Context &ctx, uint8_t *rdram)
+  1499: {
+  1500:     if (m_executorThread == std::thread::id{})
+  1501:     {
+  1502:         reset(rdram, ctx);
+  1503:         GuestThread *main = selectReady();
+  1504:         assert(main != nullptr);
+  1505:         makeRunning(*main);
+  1506:         return;
+  1507:     }
+  1508:     assertExecutor();
+  1509:     m_rdram = rdram;
+  1510:     if (m_currentThreadId == 0)
+  1511:     {
+  1512:         GuestThread *main = thread(kMainThreadId);
+  1513:         assert(main != nullptr);
+  1514:         assert(main->status == EeThreadStatus::Ready);
+  1515:         removeReady(*main);
+  1516:         makeRunning(*main);
+  1517:     }
+  1518: }
+  1519: 
+  1520: EeKernelSnapshot EeScheduler::snapshot() const
+  1521: {
+  1522:     std::lock_guard lock(m_snapshotMutex);
+  1523:     return m_snapshot;
+  1524: }
+  1525: 
+  1526: void EeScheduler::publishSnapshot()
+  1527: {
+  1528:     EeKernelSnapshot next{};
+  1529:     next.sequence = ++m_snapshotSequence;
+  1530:     next.eeCycle = m_eeCycle;
+  1531:     next.sliceEndCycle = m_sliceEndCycle;
+  1532:     next.nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+  1533:     next.runningThreadId = m_currentThreadId;
+  1534:     next.threads.reserve(m_threads.size());
+  1535:     for (const auto &[id, item] : m_threads)
+  1536:     {
+  1537:         if (id < 0)
+  1538:         {
+  1539:             continue;
+  1540:         }
+  1541:         EeThreadSnapshot snapshot{};
+  1542:         snapshot.id = id;
+  1543:         const R5900Context &context = item.activeContext();
+  1544:         snapshot.pc = context.pc;
+  1545:         snapshot.ra = getRegU32(&context, 31);
+  1546:         snapshot.sp = getRegU32(&context, 29);
+  1547:         snapshot.contextGp = getRegU32(&context, 28);
+  1548:         snapshot.entry = item.entry;
+  1549:         snapshot.stack = item.stack;
+  1550:         snapshot.stackSize = item.stackSize;
+  1551:         snapshot.gp = item.gp;
+--- MATCHED LINE(S): 1591, 1596, 1610, 1614, 1620, 1621, 1622, 1623, 1624, 1625, 1628, 1643, 1655, 1673, 1675, 1678, 1682, 1686, 1694 ---
+  1585:     {
+  1586:         std::lock_guard lock(m_snapshotMutex);
+  1587:         m_snapshot = std::move(next);
+  1588:     }
+  1589: }
+  1590: 
+  1591: void EeScheduler::assertExecutor() const
+  1592: {
+  1593:     assert(m_executorThread == std::this_thread::get_id());
+  1594: }
+  1595: 
+  1596: int EeScheduler::allocateThreadId()
+  1597: {
+  1598:     for (int attempts = 0; attempts <= kLastThreadId - kFirstThreadId; ++attempts)
+  1599:     {
+  1600:         const int candidate = m_nextThreadId;
+  1601:         m_nextThreadId = candidate == kLastThreadId ? kFirstThreadId : candidate + 1;
+  1602:         if (!m_threads.contains(candidate))
+  1603:         {
+  1604:             return candidate;
+  1605:         }
+  1606:     }
+  1607:     return 0;
+  1608: }
+  1609: 
+  1610: GuestThread &EeScheduler::acquireInvocationThread()
+  1611: {
+  1612:     for (auto &[id, candidate] : m_threads)
+  1613:     {
+  1614:         if (id < 0 && candidate.status == EeThreadStatus::Dormant && candidate.invocations.empty())
+  1615:         {
+  1616:             return candidate;
+  1617:         }
+  1618:     }
+  1619: 
+  1620:     GuestThread dispatcher{};
+  1621:     dispatcher.id = m_nextInvocationThreadId--;
+  1622:     dispatcher.initialPriority = 0;
+  1623:     dispatcher.currentPriority = 0;
+  1624:     dispatcher.status = EeThreadStatus::Dormant;
+  1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+  1626: }
+  1627: 
+  1628: void EeScheduler::enqueueReady(GuestThread &item, bool front)
+  1629: {
+  1630:     assert(item.currentPriority >= 0 && item.currentPriority < kPriorityCount);
+  1631:     item.status = EeThreadStatus::Ready;
+  1632:     auto &queue = m_readyQueues[item.currentPriority];
+  1633:     if (front)
+  1634:     {
+  1635:         queue.push_front(item.id);
+  1636:     }
+  1637:     else
+  1638:     {
+  1639:         queue.push_back(item.id);
+  1640:     }
+  1641: }
+  1642: 
+  1643: void EeScheduler::removeReady(GuestThread &item)
+  1644: {
+  1645:     if (item.status != EeThreadStatus::Ready)
+  1646:     {
+  1647:         return;
+  1648:     }
+  1649:     auto &queue = m_readyQueues[item.currentPriority];
+  1650:     auto it = std::find(queue.begin(), queue.end(), item.id);
+  1651:     assert(it != queue.end());
+  1652:     queue.erase(it);
+  1653: }
+  1654: 
+  1655: GuestThread *EeScheduler::selectReady()
+  1656: {
+  1657:     for (auto &queue : m_readyQueues)
+  1658:     {
+  1659:         if (queue.empty())
+  1660:         {
+  1661:             continue;
+  1662:         }
+  1663:         const int id = queue.front();
+  1664:         queue.pop_front();
+  1665:         GuestThread *selected = thread(id);
+  1666:         assert(selected != nullptr);
+  1667:         assert(selected->status == EeThreadStatus::Ready);
+  1668:         return selected;
+  1669:     }
+  1670:     return nullptr;
+  1671: }
+  1672: 
+  1673: void EeScheduler::makeRunning(GuestThread &item)
+  1674: {
+  1675:     assert(m_currentThreadId == 0);
+  1676:     assert(item.status == EeThreadStatus::Ready);
+  1677:     item.status = EeThreadStatus::Running;
+  1678:     m_currentThreadId = item.id;
+  1679:     renewTimeSlice();
+  1680: }
+  1681: 
+  1682: void EeScheduler::makeDormant(GuestThread &item)
+  1683: {
+  1684:     removeReady(item);
+  1685:     removeFromWaitObject(item);
+  1686:     item.status = EeThreadStatus::Dormant;
+  1687:     item.wait = {};
+  1688:     item.resumeCompletion = {};
+  1689:     item.suspendCount = 0;
+  1690:     item.wakeupCount = 0;
+  1691:     item.invocations.clear();
+  1692: }
+  1693: 
+  1694: void EeScheduler::removeFromWaitObject(GuestThread &item)
+  1695: {
+  1696:     const int id = item.id;
+  1697:     if (item.wait.reason == EeWaitReason::Semaphore)
+  1698:     {
+  1699:         const int objectId = std::get<EeSemaphoreWait>(item.wait.payload).id;
+  1700:         if (EeSemaphore *object = semaphore(objectId))
+  1701:         {
+  1702:             auto it = std::find(object->waiters.begin(), object->waiters.end(), id);
+  1703:             if (it != object->waiters.end())
+  1704:             {
+  1705:                 object->waiters.erase(it);
+  1706:             }
+  1707:         }
+  1708:     }
+  1709:     else if (item.wait.reason == EeWaitReason::EventFlag)
+  1710:     {
+  1711:         const int objectId = std::get<EeEventFlagWait>(item.wait.payload).id;
+  1712:         if (EeEventFlag *object = eventFlag(objectId))
+--- MATCHED LINE(S): 1724, 1730, 1732, 1735, 1750, 1757, 1764, 1766, 1770, 1772, 1779, 1780, 1784, 1794, 1817, 1821, 1826 ---
+  1718:             }
+  1719:         }
+  1720:     }
+  1721:     item.wait = {};
+  1722: }
+  1723: 
+  1724: void EeScheduler::blockCurrent(EeWaitState wait)
+  1725: {
+  1726:     GuestThread *self = currentThread();
+  1727:     assert(self != nullptr);
+  1728:     self->wait = std::move(wait);
+  1729:     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
+  1730:     m_currentThreadId = 0;
+  1731:     publishSnapshot();
+  1732:     throw EeDispatcherTransfer{};
+  1733: }
+  1734: 
+  1735: void EeScheduler::makeReady(GuestThread &item, int result, bool interruptSafe)
+  1736: {
+  1737:     auto completion = std::move(item.wait.completion);
+  1738:     item.wait = {};
+  1739:     setReturnS32(&item.activeContext(), result);
+  1740:     item.resumeCompletion = std::move(completion);
+  1741:     if (item.suspendCount != 0)
+  1742:     {
+  1743:         item.status = EeThreadStatus::Suspended;
+  1744:         return;
+  1745:     }
+  1746:     enqueueReady(item);
+  1747:     requestPreemptionIfHigher(item, interruptSafe);
+  1748: }
+  1749: 
+  1750: void EeScheduler::requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe)
+  1751: {
+  1752:     const GuestThread *running = currentThread();
+  1753:     if (!running || readyThread.currentPriority >= running->currentPriority)
+  1754:     {
+  1755:         return;
+  1756:     }
+  1757:     m_rescheduleRequested = true;
+  1758:     if (interruptSafe || m_insideInterrupt)
+  1759:     {
+  1760:         m_checkpointPending.store(true, std::memory_order_release);
+  1761:     }
+  1762: }
+  1763: 
+  1764: void EeScheduler::applyPendingPreemption()
+  1765: {
+  1766:     if (!m_rescheduleRequested)
+  1767:     {
+  1768:         return;
+  1769:     }
+  1770:     if (m_currentThreadId == 0)
+  1771:     {
+  1772:         m_rescheduleRequested = false;
+  1773:         m_timeSliceExpired = false;
+  1774:         return;
+  1775:     }
+  1776:     GuestThread *self = currentThread();
+  1777:     assert(self != nullptr);
+  1778:     enqueueReady(*self, !m_timeSliceExpired);
+  1779:     m_currentThreadId = 0;
+  1780:     m_rescheduleRequested = false;
+  1781:     m_timeSliceExpired = false;
+  1782: }
+  1783: 
+  1784: void EeScheduler::processPendingEvents()
+  1785: {
+  1786:     assertExecutor();
+  1787:     processDueDeadlines();
+  1788:     const uint32_t timerInterrupts = m_pendingEeTimerInterrupts;
+  1789:     m_pendingEeTimerInterrupts = 0u;
+  1790:     for (uint32_t timer = 0u; timer < 4u; ++timer)
+  1791:     {
+  1792:         if ((timerInterrupts & (1u << timer)) != 0u)
+  1793:         {
+  1794:             dispatchIrq(false, 9u + timer);
+  1795:         }
+  1796:     }
+  1797:     std::deque<EeEvent> pending;
+  1798:     {
+  1799:         std::lock_guard lock(m_eventMutex);
+  1800:         pending.swap(m_events);
+  1801:     }
+  1802:     for (const EeEvent &event : pending)
+  1803:     {
+  1804:         processEvent(event);
+  1805:     }
+  1806: 
+  1807:     {
+  1808:         std::lock_guard lock(m_eventMutex);
+  1809:         const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+  1810:         const bool cycleEventDue = nextEventCycle != 0u && m_eeCycle >= nextEventCycle;
+  1811:         const bool pendingWork = !m_events.empty() || cycleEventDue || m_stopRequested.load(std::memory_order_acquire);
+  1812:         m_checkpointPending.store(pendingWork, std::memory_order_release);
+  1813:     }
+  1814:     applyPendingPreemption();
+  1815: }
+  1816: 
+  1817: void EeScheduler::processDueDeadlines()
+  1818: {
+  1819:     for (;;)
+  1820:     {
+  1821:         std::vector<ScheduledEvent> due;
+  1822:         std::chrono::steady_clock::time_point pacingDeadline{};
+  1823:         {
+  1824:             std::unique_lock lock(m_eventMutex);
+  1825:             const auto now = std::chrono::steady_clock::now();
+  1826:             for (const ScheduledEvent &item : m_deadlines)
+  1827:             {
+  1828:                 if (item.deadlineCycle <= m_eeCycle &&
+  1829:                     (pacingDeadline == std::chrono::steady_clock::time_point{} ||
+  1830:                      item.hostDeadline < pacingDeadline))
+  1831:                 {
+  1832:                     pacingDeadline = item.hostDeadline;
+  1833:                 }
+  1834:             }
+  1835: 
+  1836:             if (pacingDeadline == std::chrono::steady_clock::time_point{})
+  1837:             {
+  1838:                 updateNextDeadline();
+  1839:                 return;
+  1840:             }
+  1841: 
+  1842:             if (now < pacingDeadline)
+  1843:             {
+  1844:                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
+--- MATCHED LINE(S): 1856, 1866, 1887, 1889, 1896, 1897, 1900, 1904, 1909 ---
+  1850:                     return;
+  1851:                 }
+  1852:             }
+  1853: 
+  1854:             const auto pacedNow = std::chrono::steady_clock::now();
+  1855:             auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(),
+  1856:                                               [this, pacedNow](const ScheduledEvent &item)
+  1857:                                               { return item.deadlineCycle <= m_eeCycle &&
+  1858:                                                        item.hostDeadline <= pacedNow; });
+  1859:             due.insert(due.end(),
+  1860:                        std::make_move_iterator(m_deadlines.begin()),
+  1861:                        std::make_move_iterator(firstFuture));
+  1862:             m_deadlines.erase(m_deadlines.begin(), firstFuture);
+  1863:             updateNextDeadline();
+  1864:         }
+  1865: 
+  1866:         std::sort(due.begin(), due.end(), [](const ScheduledEvent &left, const ScheduledEvent &right)
+  1867:                   {
+  1868:                       if (left.deadlineCycle != right.deadlineCycle)
+  1869:                       {
+  1870:                           return left.deadlineCycle < right.deadlineCycle;
+  1871:                       }
+  1872:                       if (left.event.type != right.event.type)
+  1873:                       {
+  1874:                           return left.event.type < right.event.type;
+  1875:                       }
+  1876:                       if (left.event.id != right.event.id)
+  1877:                       {
+  1878:                           return left.event.id < right.event.id;
+  1879:                       }
+  1880:                       return left.sequence < right.sequence; });
+  1881: 
+  1882:         if (due.empty())
+  1883:         {
+  1884:             return;
+  1885:         }
+  1886: 
+  1887:         for (ScheduledEvent &scheduled : due)
+  1888:         {
+  1889:             if (scheduled.event.type == EeEventType::VBlankStart)
+  1890:             {
+  1891:                 // A vblank that fired more than a period late (the GS or EE fell behind real
+  1892:                 // time) is re-anchored to now. Chaining from the missed deadline would leave a
+  1893:                 // backlog of past deadlines that fire back-to-back once the load drops, running
+  1894:                 // the game faster than real time until the debt is repaid.
+  1895:                 const auto now = std::chrono::steady_clock::now();
+  1896:                 const auto hostBase = (now - scheduled.hostDeadline > kVBlankPeriod) ? now : scheduled.hostDeadline;
+  1897:                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+  1898:                               hostBase + kVBlankDuration,
+  1899:                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+  1900:                 scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
+  1901:                               hostBase + kVBlankPeriod,
+  1902:                               EeEvent{EeEventType::VBlankStart, 0, 0});
+  1903:             }
+  1904:             processEvent(scheduled.event);
+  1905:         }
+  1906:     }
+  1907: }
+  1908: 
+  1909: void EeScheduler::processEvent(const EeEvent &event)
+  1910: {
+  1911:     switch (event.type)
+  1912:     {
+  1913:     case EeEventType::Stop:
+  1914:         requestStop();
+  1915:         break;
+  1916:     case EeEventType::VBlankStart:
+  1917:         ++m_vsyncTick;
+  1918:         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+  1919:         if ((m_vsyncTick & 1u) != 0u)
+  1920:         {
+  1921:             m_runtime.memory().gs().csr.fetch_or(0x2000ull, std::memory_order_acq_rel);
+  1922:         }
+  1923:         else
+  1924:         {
+  1925:             m_runtime.memory().gs().csr.fetch_and(~0x2000ull, std::memory_order_acq_rel);
+  1926:         }
+  1927:         writeGuestU32(m_vsyncFlagAddress, 1u);
+--- MATCHED LINE(S): 1950, 1956 ---
+  1944:             SET_GPR_U32(&invocation.context, 4, static_cast<uint32_t>(m_vsyncTick));
+  1945:             SET_GPR_U32(&invocation.context, 28, m_gsVSyncCallbackGp);
+  1946:             SET_GPR_U32(&invocation.context, 29, m_gsVSyncCallbackSp);
+  1947:             SET_GPR_U32(&invocation.context, 31, 0u);
+  1948:             queueInvocation(std::move(invocation));
+  1949:         }
+  1950:         dispatchIrq(false, 2u);
+  1951:         break;
+  1952:     case EeEventType::ExternalWake:
+  1953:         completeExternalWait(event.id, event.value, KE_OK);
+  1954:         break;
+  1955:     case EeEventType::VBlankEnd:
+  1956:         dispatchIrq(false, 3u);
+  1957:         break;
+  1958:     case EeEventType::Dmac:
+  1959:         break;
+  1960:     case EeEventType::Alarm:
+  1961:     {
+  1962:         auto it = m_alarms.find(static_cast<int>(event.id));
+  1963:         if (it == m_alarms.end())
+  1964:         {
+  1965:             break;
+  1966:         }
+  1967:         const EeAlarm alarm = it->second;
+  1968:         m_alarms.erase(it);
+  1969:         GuestInvocation invocation{};
+  1970:         invocation.kind = GuestInvocationKind::Alarm;
+  1971:         invocation.context.pc = alarm.handler;
+  1972:         SET_GPR_U32(&invocation.context, 4, static_cast<uint32_t>(alarm.id));
+  1973:         SET_GPR_U32(&invocation.context, 5, static_cast<uint32_t>(alarm.ticks));
+  1974:         SET_GPR_U32(&invocation.context, 6, alarm.argument);
+--- MATCHED LINE(S): 1984 ---
+  1978:         queueInvocation(std::move(invocation));
+  1979:         break;
+  1980:     }
+  1981:     }
+  1982: }
+  1983: 
+  1984: void EeScheduler::finishEventWaiters(EeEventFlag &flag, bool interruptSafe)
+  1985: {
+  1986:     for (auto it = flag.waiters.begin(); it != flag.waiters.end();)
+  1987:     {
+  1988:         GuestThread *waiter = thread(*it);
+  1989:         assert(waiter != nullptr);
+  1990:         const EeEventFlagWait wait = std::get<EeEventFlagWait>(waiter->wait.payload);
+  1991:         if (!eventCondition(flag.bits, wait.bits, wait.mode))
+  1992:         {
+  1993:             ++it;
+  1994:             continue;
+  1995:         }
+  1996:         const uint32_t observed = flag.bits;
+  1997:         writeGuestU32(wait.resultAddress, observed);
+  1998:         if ((wait.mode & WEF_CLEAR_ALL) != 0u)
+  1999:         {
+  2000:             flag.bits = 0;
+  2001:         }
+  2002:         else if ((wait.mode & WEF_CLEAR) != 0u)
+--- MATCHED LINE(S): 2011, 2017, 2030, 2044, 2065 ---
+  2005:         }
+  2006:         it = flag.waiters.erase(it);
+  2007:         makeReady(*waiter, KE_OK, interruptSafe);
+  2008:     }
+  2009: }
+  2010: 
+  2011: bool EeScheduler::eventCondition(uint32_t current, uint32_t requested, uint32_t mode)
+  2012: {
+  2013:     return (mode & WEF_OR) != 0u ? (current & requested) != 0u
+  2014:                                  : (current & requested) == requested;
+  2015: }
+  2016: 
+  2017: int EeScheduler::waitObjectId(const EeWaitState &wait)
+  2018: {
+  2019:     switch (wait.reason)
+  2020:     {
+  2021:     case EeWaitReason::Semaphore:
+  2022:         return std::get<EeSemaphoreWait>(wait.payload).id;
+  2023:     case EeWaitReason::EventFlag:
+  2024:         return std::get<EeEventFlagWait>(wait.payload).id;
+  2025:     default:
+  2026:         return 0;
+  2027:     }
+  2028: }
+  2029: 
+  2030: void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
+  2031: {
+  2032:     if (address == 0u)
+  2033:     {
+  2034:         return;
+  2035:     }
+  2036:     const uint32_t physical = address & 0x1FFFFFFFu;
+  2037:     if (!m_rdram || physical > PS2_RAM_SIZE - sizeof(value))
+  2038:     {
+  2039:         return;
+  2040:     }
+  2041:     std::memcpy(m_rdram + physical, &value, sizeof(value));
+  2042: }
+  2043: 
+  2044: void EeScheduler::waitForEvent()
+  2045: {
+  2046:     std::unique_lock lock(m_eventMutex);
+  2047:     if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+  2048:     {
+  2049:         return;
+  2050:     }
+  2051:     const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
+  2052:     const bool hasTimerDeadline = timerCycles != std::numeric_limits<uint64_t>::max();
+  2053:     if (m_deadlines.empty() && !hasTimerDeadline)
+  2054:     {
+  2055:         m_eventCv.wait(lock, [this]()
+  2056:                        { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire); });
+  2057:         return;
+  2058:     }
+  2059: 
+  2060:     uint64_t deadlineCycle = 0u;
+  2061:     auto hostDeadline = std::chrono::steady_clock::time_point::max();
+  2062:     if (!m_deadlines.empty())
+  2063:     {
+  2064:         const auto next = std::min_element(m_deadlines.begin(), m_deadlines.end(),
+  2065:                                            [](const ScheduledEvent &left, const ScheduledEvent &right)
+  2066:                                            {
+  2067:                                                if (left.deadlineCycle != right.deadlineCycle)
+  2068:                                                {
+  2069:                                                    return left.deadlineCycle < right.deadlineCycle;
+  2070:                                                }
+  2071:                                                return left.sequence < right.sequence;
+  2072:                                            });
+  2073:         deadlineCycle = next->deadlineCycle;
+  2074:         hostDeadline = next->hostDeadline;
+  2075:     }
+  2076:     if (hasTimerDeadline)
+  2077:     {
+  2078:         const auto timerHostDeadline = std::chrono::steady_clock::now() + eeCyclesToHostDuration(timerCycles);
+  2079:         if (timerHostDeadline < hostDeadline)
+  2080:         {
+  2081:             deadlineCycle = m_eeCycle + timerCycles;
+  2082:             hostDeadline = timerHostDeadline;
+  2083:         }
+--- MATCHED LINE(S): 2104, 2110, 2116, 2124, 2135, 2148, 2154, 2163, 2171, 2174, 2175, 2181 ---
+  2098:             remaining -= step;
+  2099:         }
+  2100:         m_checkpointPending.store(true, std::memory_order_release);
+  2101:     }
+  2102: }
+  2103: 
+  2104: void EeScheduler::scheduleEvent(uint64_t deadlineCycle,
+  2105:                                 std::chrono::steady_clock::time_point hostDeadline,
+  2106:                                 EeEvent event)
+  2107: {
+  2108:     {
+  2109:         std::lock_guard lock(m_eventMutex);
+  2110:         m_deadlines.push_back(ScheduledEvent{deadlineCycle, hostDeadline, event, ++m_eventSequence});
+  2111:         updateNextDeadline();
+  2112:     }
+  2113:     m_eventCv.notify_one();
+  2114: }
+  2115: 
+  2116: void EeScheduler::updateNextDeadline()
+  2117: {
+  2118:     if (m_deadlines.empty())
+  2119:     {
+  2120:         m_nextDeadlineCycle.store(0u, std::memory_order_release);
+  2121:         return;
+  2122:     }
+  2123:     const auto it = std::min_element(m_deadlines.begin(), m_deadlines.end(),
+  2124:                                      [](const ScheduledEvent &left, const ScheduledEvent &right)
+  2125:                                      {
+  2126:                                          if (left.deadlineCycle != right.deadlineCycle)
+  2127:                                          {
+  2128:                                              return left.deadlineCycle < right.deadlineCycle;
+  2129:                                          }
+  2130:                                          return left.sequence < right.sequence;
+  2131:                                      });
+  2132:     m_nextDeadlineCycle.store(it->deadlineCycle, std::memory_order_release);
+  2133: }
+  2134: 
+  2135: bool EeScheduler::hasReadyAtOrAbovePriority(int priority) const
+  2136: {
+  2137:     const int last = std::clamp(priority, 0, kPriorityCount - 1);
+  2138:     for (int p = 0; p <= last; ++p)
+  2139:     {
+  2140:         if (!m_readyQueues[static_cast<size_t>(p)].empty())
+  2141:         {
+  2142:             return true;
+  2143:         }
+  2144:     }
+  2145:     return false;
+  2146: }
+  2147: 
+  2148: void EeScheduler::renewTimeSlice()
+  2149: {
+  2150:     m_sliceEndCycle = m_eeCycle + kDefaultTimeSliceCycles;
+  2151:     m_timeSliceExpired = false;
+  2152: }
+  2153: 
+  2154: void EeScheduler::copyMainContextToRuntime()
+  2155: {
+  2156:     const GuestThread *main = thread(kMainThreadId);
+  2157:     if (main)
+  2158:     {
+  2159:         m_runtime.m_cpuContext = main->context;
+  2160:     }
+  2161: }
+  2162: 
+  2163: void EeScheduler::publishDebugContext(const R5900Context &context)
+  2164: {
+  2165:     m_runtime.m_debugPc.store(context.pc, std::memory_order_relaxed);
+  2166:     m_runtime.m_debugRa.store(getRegU32(&context, 31), std::memory_order_relaxed);
+  2167:     m_runtime.m_debugSp.store(getRegU32(&context, 29), std::memory_order_relaxed);
+  2168:     m_runtime.m_debugGp.store(getRegU32(&context, 28), std::memory_order_relaxed);
+  2169: }
+  2170: 
+  2171: void EeScheduler::publishIdleDebugContext()
+  2172: {
+  2173:     // Temporary IRQ/RPC/alarm invocations deliberately return to PC=0. Once
+  2174:     // the scheduler is idle, show a real EE thread context instead of leaving
+  2175:     // the debugger pinned to that completed dispatcher frame.
+  2176:     const GuestThread *selected = thread(kMainThreadId);
+  2177:     if (!selected)
+  2178:     {
+  2179:         for (const auto &[id, candidate] : m_threads)
+  2180:         {
+  2181:             if (id > 0 && candidate.status != EeThreadStatus::Dormant)
+  2182:             {
+  2183:                 selected = &candidate;
+  2184:                 break;
+  2185:             }
+  2186:         }
+  2187:     }
+  2188: 
+  2189:     if (selected)
+  2190:     {
+  2191:         publishDebugContext(selected->activeContext());
+  2192:     }
+  2193: }
+
+MATCH AUDIT: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Dispatcher.cpp
+--- MATCHED LINE(S): 7, 9, 22, 23 ---
+     2: #include "Dispatcher.h"
+     3: #include "System.h"
+     4: 
+     5: namespace ps2_syscalls
+     6: {
+     7:     bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     8:     {
+     9:         if (dispatchSyscallOverride(syscallNumber, rdram, ctx, runtime))
+    10:         {
+    11:             return true;
+    12:         }
+    13: 
+    14:         switch (syscallNumber)
+    15:         {
+    16:         case 0x01:
+    17:             ResetEE(rdram, ctx, runtime);
+    18:             return true;
+    19:         case 0x02:
+    20:             GsSetCrt(rdram, ctx, runtime);
+    21:             return true;
+    22:         case 0x04:
+    23:             ExitThread(rdram, ctx, runtime);
+    24:             return true;
+    25:         case 0x10:
+    26:             AddIntcHandler(rdram, ctx, runtime);
+    27:             return true;
+    28:         case 0x11:
+    29:             RemoveIntcHandler(rdram, ctx, runtime);
+    30:             return true;
+    31:         case 0x12:
+    32:             AddDmacHandler(rdram, ctx, runtime);
+    33:             return true;
+    34:         case 0x13:
+    35:             RemoveDmacHandler(rdram, ctx, runtime);
+--- MATCHED LINE(S): 87 ---
+    82:             return true;
+    83:         case 0x22:
+    84:             StartThread(rdram, ctx, runtime);
+    85:             return true;
+    86:         case 0x23:
+    87:             ExitThread(rdram, ctx, runtime);
+    88:             return true;
+    89:         case 0x24:
+    90:             ExitDeleteThread(rdram, ctx, runtime);
+    91:             return true;
+    92:         case 0x25:
+    93:         case static_cast<uint32_t>(-0x26):
+    94:             TerminateThread(rdram, ctx, runtime);
+    95:             return true;
+    96:         case 0x29:
+    97:             ChangeThreadPriority(rdram, ctx, runtime);
+    98:             return true;
+    99:         case static_cast<uint32_t>(-0x2A):
+
+MATCH AUDIT: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+--- MATCHED LINE(S): 4 ---
+     1: #include "ps2_runtime.h"
+     2: #include "ps2_log.h"
+     3: #include "ps2_stubs.h"
+     4: #include "ps2_syscalls.h"
+     5: #include "game_overrides.h"
+     6: #include "ps2_runtime_macros.h"
+     7: #include "runtime/gs/gs_frontend.h"
+     8: #include "runtime/gs/gs_cpu_backend.h"
+     9: #include "runtime/ee_scheduler.h"
+    10: #include "ThreadNaming.h"
+    11: #include "Kernel/Stubs/Audio.h"
+    12: #include "Kernel/Stubs/GS.h"
+    13: #include "Kernel/Stubs/MPEG.h"
+    14: #include "ps2_host_backend.h"
+    15: #include "ps2_iop_host.h"
+    16: #include "ps2_audio_stream.h"
+    17: #include "ps2x/iop/iop_subsystem.h"
+    18: 
+--- MATCHED LINE(S): 1561, 1563, 1566, 1570, 1574, 1575, 1576, 1578, 1584, 1596 ---
+  1556: {
+  1557:     // VCALLMS and VCALLMSR both route here.
+  1558:     executeVU0Microprogram(rdram, ctx, address);
+  1559: }
+  1560: 
+  1561: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
+  1562: {
+  1563:     handleSyscall(rdram, ctx, 0);
+  1564: }
+  1565: 
+  1566: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+  1567: {
+  1568:     if (ctx->in_delay_slot)
+  1569:     {
+  1570:         throw std::runtime_error("Attempted to execute a syscall inside a branch delay slot! "
+  1571:                                  "This breaks the atomic basic block model and is structurally unsupported by the emulator.");
+  1572:     }
+  1573: 
+  1574:     const uint32_t syscallId = (encodedSyscallId != 0u)
+  1575:                                    ? encodedSyscallId
+  1576:                                    : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+  1577: 
+  1578:     if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
+  1579:     {
+  1580:         return;
+  1581:     }
+  1582: 
+  1583:     // God help you
+  1584:     ps2_syscalls::TODO(rdram, ctx, this, encodedSyscallId);
+  1585: }
+  1586: 
+  1587: void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+  1588: {
+  1589:     raiseCop0Exception(ctx, EXCEPTION_BREAKPOINT);
+  1590: }
+  1591: 
+  1592: void PS2Runtime::drainCompletedDmacHandlers(uint8_t *rdram)
+  1593: {
+  1594:     for (uint32_t cause : m_memory.consumeCompletedDmacCauses())
+  1595:     {
+  1596:         ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
+  1597:     }
+  1598: }
+  1599: 
+  1600: void PS2Runtime::handleTrap(uint8_t *rdram, R5900Context *ctx)
+  1601: {
+  1602:     raiseCop0Exception(ctx, EXCEPTION_TRAP);
+  1603: }
+  1604: 
+  1605: void PS2Runtime::handleTLBR(uint8_t *rdram, R5900Context *ctx)
+  1606: {
+  1607:     uint32_t vpn = 0;
+  1608:     uint32_t pfn = 0;
+  1609:     uint32_t mask = 0;
+  1610:     bool valid = false;
+--- MATCHED LINE(S): 2442, 2445, 2446, 2454, 2458, 2464, 2468, 2478, 2482, 2498, 2503, 2508, 2509, 2511, 2513, 2521 ---
+  2437: {
+  2438:     std::lock_guard lock(m_eeKernelStateMutex);
+  2439:     m_eeExitHandlers.erase(threadId);
+  2440: }
+  2441: 
+  2442: bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  2443: {
+  2444:     std::lock_guard lock(m_eeKernelStateMutex);
+  2445:     const auto it = m_eeSyscallOverrides.find(syscallNumber);
+  2446:     if (it == m_eeSyscallOverrides.end())
+  2447:     {
+  2448:         return false;
+  2449:     }
+  2450:     handler = it->second;
+  2451:     return true;
+  2452: }
+  2453: 
+  2454: void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+  2455: {
+  2456:     constexpr uint32_t kTableBase = 0x80011F80u & 0x1FFFFFFFu;
+  2457:     constexpr uint32_t kMirrorLimit = 0x00080000u;
+  2458:     const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+  2459:     const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+  2460: 
+  2461:     std::lock_guard lock(m_eeKernelStateMutex);
+  2462:     if (handler == 0u)
+  2463:     {
+  2464:         m_eeSyscallOverrides.erase(syscallNumber);
+  2465:     }
+  2466:     else
+  2467:     {
+  2468:         m_eeSyscallOverrides[syscallNumber] = handler;
+  2469:     }
+  2470:     if (!rdram || address < 0 || address + 4 > kMirrorLimit)
+  2471:     {
+  2472:         return;
+  2473:     }
+  2474:     const uint32_t guestAddress = static_cast<uint32_t>(address);
+  2475:     std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+  2476:     if (handler == 0u)
+  2477:     {
+  2478:         m_eeSyscallMirrorAddresses.erase(guestAddress);
+  2479:     }
+  2480:     else
+  2481:     {
+  2482:         m_eeSyscallMirrorAddresses.insert(guestAddress);
+  2483:     }
+  2484: }
+  2485: 
+  2486: void PS2Runtime::initializeEeKernelState(uint8_t *rdram)
+  2487: {
+  2488:     if (!rdram)
+  2489:     {
+  2490:         return;
+  2491:     }
+  2492:     constexpr uint32_t kTableGuestBase = 0x80011F80u;
+  2493:     constexpr uint32_t kTableBase = kTableGuestBase & 0x1FFFFFFFu;
+  2494:     constexpr uint32_t kMirrorLimit = 0x00080000u;
+  2495:     constexpr uint32_t kProbeBase = 0x000002F0u;
+  2496: 
+  2497:     std::lock_guard lock(m_eeKernelStateMutex);
+  2498:     for (const uint32_t address : m_eeSyscallMirrorAddresses)
+  2499:     {
+  2500:         const uint32_t zero = 0u;
+  2501:         std::memcpy(rdram + address, &zero, sizeof(zero));
+  2502:     }
+  2503:     m_eeSyscallMirrorAddresses.clear();
+  2504:     const uint32_t high = kTableGuestBase >> 16;
+  2505:     const uint32_t low = kTableGuestBase & 0xFFFFu;
+  2506:     std::memcpy(rdram + kProbeBase, &high, sizeof(high));
+  2507:     std::memcpy(rdram + kProbeBase + 8u, &low, sizeof(low));
+  2508:     m_eeSyscallMirrorAddresses.insert(kProbeBase);
+  2509:     m_eeSyscallMirrorAddresses.insert(kProbeBase + 8u);
+  2510: 
+  2511:     for (const auto &[syscallNumber, handler] : m_eeSyscallOverrides)
+  2512:     {
+  2513:         const int64_t offset = static_cast<int64_t>(static_cast<int32_t>(syscallNumber)) * 4;
+  2514:         const int64_t address = static_cast<int64_t>(kTableBase) + offset;
+  2515:         if (address < 0 || address + 4 > kMirrorLimit)
+  2516:         {
+  2517:             continue;
+  2518:         }
+  2519:         const uint32_t guestAddress = static_cast<uint32_t>(address);
+  2520:         std::memcpy(rdram + guestAddress, &handler, sizeof(handler));
+  2521:         m_eeSyscallMirrorAddresses.insert(guestAddress);
+  2522:     }
+  2523: }
+  2524: 
+  2525: void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+  2526: {
+  2527:     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
+  2528: }
+  2529: 
+  2530: void PS2Runtime::run()
+  2531: {
+  2532:     m_stopRequested.store(false, std::memory_order_relaxed);
+  2533:     ps2_stubs::resetSifState();
+  2534:     resetIop();
+  2535:     ps2_stubs::resetAudioStubState();
+
+6. CONTROLLED RUNNER STATUS — PID 30304
+PROCESS: ps2EntryRunner
+PID: 30304
+RESPONDING: True
+START TIME: 11/29/2026 19:05:43
+CPU SECONDS: 78.890625
+WORKING SET MB: 149.03
+PRIVATE MEMORY MB: 170.58
+WINDOW TITLE: PS2-Recomp | Mark of Kri, The (USA) | SCUS_971.40
+WINDOW HANDLE: 26871962
+
+7. EXISTING V118.9.61 LAUNCH LOG REFERENCES
+STDERR: D:\Downloads\MarkOfKri_Audits\V118_9_61_STDERR_20261129_190543.txt
+
+SOURCE MODIFICATIONS: NONE
+BUILD/CONFIGURE: NOT INVOKED
+RUNNER LAUNCH: NOT INVOKED
+PROCESS TERMINATION: NOT REQUESTED
+ACTUAL ELAPSED: 0.20 seconds
