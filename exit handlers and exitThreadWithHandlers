@@ -1,0 +1,1227 @@
+
+========================================================================================
+1. THREAD EXIT IMPLEMENTATION
+========================================================================================
+
+SOURCE: Thread.cpp — exit handlers and exitThreadWithHandlers
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+TOTAL LINES: 446
+     1: #include "Common.h"
+     2: #include "Thread.h"
+     3: #include "runtime/ee_scheduler.h"
+     4: 
+     5: namespace ps2_syscalls
+     6: {
+     7:     namespace
+     8:     {
+     9:         EeScheduler &scheduler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    10:         {
+    11:             EeScheduler &result = runtime->eeScheduler();
+    12:             result.bindMainContextForSyscall(*ctx, rdram);
+    13:             return result;
+    14:         }
+    15: 
+    16:         int rawThreadStatus(EeThreadStatus status)
+    17:         {
+    18:             switch (status)
+    19:             {
+    20:             case EeThreadStatus::Running:
+    21:                 return THS_RUN;
+    22:             case EeThreadStatus::Ready:
+    23:                 return THS_READY;
+    24:             case EeThreadStatus::Waiting:
+    25:                 return THS_WAIT;
+    26:             case EeThreadStatus::WaitingSuspended:
+    27:                 return THS_WAITSUSPEND;
+    28:             case EeThreadStatus::Suspended:
+    29:                 return THS_SUSPEND;
+    30:             case EeThreadStatus::Dormant:
+    31:                 return THS_DORMANT;
+    32:             }
+    33:             return THS_DORMANT;
+    34:         }
+    35: 
+    36:         int rawWaitType(EeWaitReason reason)
+    37:         {
+    38:             switch (reason)
+    39:             {
+    40:             case EeWaitReason::Sleep:
+    41:                 return TSW_SLEEP;
+    42:             case EeWaitReason::Semaphore:
+    43:                 return TSW_SEMA;
+    44:             case EeWaitReason::EventFlag:
+    45:                 return TSW_EVENT;
+    46:             case EeWaitReason::VSync:
+    47:                 return 4;
+    48:             case EeWaitReason::External:
+    49:             case EeWaitReason::Mpeg:
+    50:                 return 5;
+    51:             case EeWaitReason::None:
+    52:                 return TSW_NONE;
+    53:             }
+    54:             return TSW_NONE;
+    55:         }
+    56: 
+    57:         int waitId(const GuestThread &thread)
+    58:         {
+    59:             if (thread.wait.reason == EeWaitReason::Semaphore)
+    60:             {
+    61:                 return std::get<EeSemaphoreWait>(thread.wait.payload).id;
+    62:             }
+    63:             if (thread.wait.reason == EeWaitReason::EventFlag)
+    64:             {
+    65:                 return std::get<EeEventFlagWait>(thread.wait.payload).id;
+    66:             }
+    67:             return 0;
+    68:         }
+    69: 
+    70:         [[noreturn]] void exitThreadWithHandlers(int tid,
+    71:                                                  R5900Context *ctx,
+    72:                                                  PS2Runtime *runtime,
+    73:                                                  bool deleteThread)
+    74:         {
+    75:             EeScheduler &ee = runtime->eeScheduler();
+    76:             const auto handlers = runtime->takeEeExitHandlers(tid);
+    77:             std::vector<GuestInvocation> invocations;
+    78:             invocations.reserve(handlers.size());
+    79:             for (const PS2Runtime::EeExitHandlerRegistration &handler : handlers)
+    80:             {
+    81:                 if (handler.function == 0u || !runtime->hasFunction(handler.function))
+    82:                 {
+    83:                     continue;
+    84:                 }
+    85:                 GuestInvocation invocation{};
+    86:                 invocation.kind = GuestInvocationKind::ExitHandler;
+    87:                 invocation.context = *ctx;
+    88:                 invocation.context.pc = handler.function;
+    89:                 SET_GPR_U32(&invocation.context, 4, handler.argument);
+    90:                 SET_GPR_U32(&invocation.context, 29, ee.invocationStackTop());
+    91:                 SET_GPR_U32(&invocation.context, 31, 0u);
+    92:                 invocations.push_back(std::move(invocation));
+    93:             }
+    94:             if (invocations.empty())
+    95:             {
+    96:                 ee.exitCurrent(deleteThread);
+    97:             }
+    98:             invocations.back().onComplete = [runtime, deleteThread](const R5900Context &, R5900Context &)
+    99:             {
+   100:                 runtime->eeScheduler().exitCurrent(deleteThread);
+   101:             };
+   102:             ee.invokeCurrentSequence(std::move(invocations));
+   103:         }
+   104: 
+   105:         void changePriorityImpl(uint8_t *rdram,
+   106:                                 R5900Context *ctx,
+   107:                                 PS2Runtime *runtime,
+   108:                                 bool interruptSafe)
+   109:         {
+   110:             EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   111:             const int id = static_cast<int>(getRegU32(ctx, 4));
+   112:             const int priority = static_cast<int>(getRegU32(ctx, 5));
+   113:             int oldPriority = 0;
+   114:             const int result = ee.changePriority(id, priority, interruptSafe, oldPriority);
+   115:             // The EE kernel returns the previous priority; middleware (CRI ADX) restores it after locking.
+   116:             setReturnS32(ctx, result == KE_OK ? oldPriority : result);
+   117:             ee.transferIfRequested(interruptSafe);
+   118:         }
+   119: 
+   120:         void rotateReadyQueueImpl(uint8_t *rdram,
+   121:                                   R5900Context *ctx,
+   122:                                   PS2Runtime *runtime,
+   123:                                   bool interruptSafe)
+   124:         {
+   125:             EeScheduler &ee = scheduler(rdram, ctx, runtime);
+
+SOURCE: Thread.cpp — ExitThread and ExitDeleteThread wrappers
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Thread.cpp
+TOTAL LINES: 446
+   270:         if (!runtime->hasFunction(target->entry))
+   271:         {
+   272:             setReturnS32(ctx, KE_ERROR);
+   273:             return;
+   274:         }
+   275:         if (target->stack == 0u && target->stackSize != 0u)
+   276:         {
+   277:             target->stack = runtime->guestMalloc(target->stackSize, 16u);
+   278:             if (target->stack == 0u)
+   279:             {
+   280:                 setReturnS32(ctx, KE_ERROR);
+   281:                 return;
+   282:             }
+   283:             target->ownsStack = true;
+   284:         }
+   285:         const int result = ee.startThread(id, arg, *ctx, false);
+   286:         setReturnS32(ctx, result);
+   287:         ee.transferIfRequested(false);
+   288:     }
+   289: 
+   290:     void ExitThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   291:     {
+   292:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   293:         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, false);
+   294:     }
+   295: 
+   296:     void ExitDeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   297:     {
+   298:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   299:         exitThreadWithHandlers(ee.currentThreadId(), ctx, runtime, true);
+   300:     }
+   301: 
+   302:     void TerminateThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   303:     {
+   304:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   305:         uint32_t ownedStack = 0;
+   306:         const int result = ee.terminateThread(static_cast<int>(getRegU32(ctx, 4)), ownedStack, false);
+   307:         if (ownedStack != 0u)
+   308:         {
+   309:             runtime->guestFree(ownedStack);
+   310:         }
+   311:         setReturnS32(ctx, result);
+   312:     }
+   313: 
+   314:     void SuspendThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   315:     {
+   316:         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+   317:         int id = static_cast<int>(getRegU32(ctx, 4));
+   318:         if (id == 0)
+   319:         {
+   320:             id = ee.currentThreadId();
+   321:         }
+   322:         // The EE kernel returns the thread id on success; CRI middleware checks for it.
+   323:         const int result = ee.suspendThread(id, false);
+   324:         setReturnS32(ctx, result == KE_OK ? id : result);
+
+SOURCE: System.cpp — numeric syscall and override dispatch
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp
+TOTAL LINES: 1007
+   350:                   << ", RA=0x" << caller_ra
+   351:                   << ", Encoded=0x" << encodedSyscallId
+   352:                   << ", v0=0x" << v0
+   353:                   << ", v1=0x" << v1
+   354:                   << ", Chosen=0x" << syscallId
+   355:                   << std::dec << std::endl;
+   356: 
+   357:         std::cerr << "  Args: $a0=0x" << std::hex << getRegU32(ctx, 4)
+   358:                   << ", $a1=0x" << getRegU32(ctx, 5)
+   359:                   << ", $a2=0x" << getRegU32(ctx, 6)
+   360:                   << ", $a3=0x" << getRegU32(ctx, 7) << std::dec << std::endl;
+   361: 
+   362:         // Common syscalls:
+   363:         // 0x04: Exit
+   364:         // 0x06: LoadExecPS2
+   365:         // 0x07: ExecPS2
+   366:         if (syscallId == 0x04u)
+   367:         {
+   368:             std::cerr << "  -> Syscall is Exit(), calling ExitThread stub." << std::endl;
+   369:             ExitThread(rdram, ctx, runtime);
+   370:             return;
+   371:         }
+   372: 
+   373:         static std::mutex s_unknownMutex;
+   374:         static std::unordered_map<uint32_t, uint64_t> s_unknownCounts;
+   375:         {
+   376:             std::lock_guard<std::mutex> lock(s_unknownMutex);
+   377:             const uint64_t count = ++s_unknownCounts[syscallId];
+   378:             if (count == 1 || (count % 5000u) == 0u)
+   379:             {
+   380:                 std::cerr << "  -> Unknown syscallId=0x" << std::hex << syscallId
+   381:                           << " hits=" << std::dec << count << std::endl;
+   382:             }
+   383:         }
+   384: 
+   385:         // Bootstrap default: avoid hard-failing loops that probe syscall availability.
+   386:         setReturnS32(ctx, 0);
+   387:     }
+   388: 
+   389:     bool dispatchSyscallOverride(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   390:     {
+   391:         uint32_t handler = 0u;
+   392:         if (!runtime || !ctx ||
+   393:             !runtime->findEeSyscallOverride(syscallNumber, handler) ||
+   394:             handler == 0u)
+   395:         {
+   396:             return false;
+   397:         }
+   398: 
+   399:         EeScheduler &scheduler = runtime->eeScheduler();
+   400:         scheduler.bindMainContextForSyscall(*ctx, rdram);
+   401:         if (scheduler.hasInvocation(GuestInvocationKind::SyscallOverride, syscallNumber))
+   402:         {
+   403:             return false;
+   404:         }
+   405: 
+   406:         if (!runtime->hasFunction(handler))
+   407:         {
+   408:             setReturnS32(ctx, KE_ERROR);
+   409:             return true;
+   410:         }
+   411: 
+   412:         GuestInvocation invocation{};
+   413:         invocation.kind = GuestInvocationKind::SyscallOverride;
+   414:         invocation.tag = syscallNumber;
+   415:         invocation.context = *ctx;
+   416:         invocation.context.pc = handler;
+   417:         SET_GPR_U32(&invocation.context, 29, scheduler.invocationStackTop());
+   418:         SET_GPR_U32(&invocation.context, 31, 0u);
+   419:         invocation.onComplete = [](const R5900Context &completed, R5900Context &parent)
+   420:         {
+   421:             parent.r[2] = completed.r[2];
+   422:         };
+   423:         scheduler.invokeCurrent(std::move(invocation));
+   424:     }
+   425: 
+   426:     static bool tryResolveGuestSyscallMirrorAddr(uint32_t syscallIndex, uint32_t &guestAddr)
+   427:     {
+   428:         const int64_t offsetBytes =
+   429:             static_cast<int64_t>(static_cast<int32_t>(syscallIndex)) * static_cast<int64_t>(sizeof(uint32_t));
+   430:         const int64_t guestAddr64 = static_cast<int64_t>(kGuestSyscallTablePhysBase) + offsetBytes;
+   431:         if (guestAddr64 < 0 || (guestAddr64 + static_cast<int64_t>(sizeof(uint32_t))) > static_cast<int64_t>(kGuestSyscallMirrorLimit))
+   432:         {
+   433:             return false;
+   434:         }
+   435: 
+   436:         guestAddr = static_cast<uint32_t>(guestAddr64);
+   437:         return true;
+   438:     }
+   439: 
+   440:     static void writeGuestKernelWord(uint8_t *rdram, uint32_t guestAddr, uint32_t value)
+   441:     {
+   442:         if (!rdram)
+   443:         {
+   444:             return;
+   445:         }
+   446: 
+   447:         if (uint8_t *ptr = getMemPtr(rdram, guestAddr))
+   448:         {
+   449:             std::memcpy(ptr, &value, sizeof(value));
+   450:         }
+   451:     }
+   452: 
+   453:     void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime)
+   454:     {
+   455:         if (!runtime)
+   456:         {
+   457:             return;
+   458:         }
+   459:         runtime->initializeEeKernelState(rdram);
+   460:     }
+   461: 
+   462:     void SetSyscall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   463:     {
+   464:         const uint32_t syscallIndex = getRegU32(ctx, 4);
+   465:         const uint32_t handler = getRegU32(ctx, 5);
+   466:         runtime->setEeSyscallOverride(rdram, syscallIndex, handler);
+   467: 
+   468:         setReturnS32(ctx, 0);
+   469:     }
+   470: 
+   471:     // 0x3C SetupThread
+   472:     // args: $a0 = gp, $a1 = stack, $a2 = stack_size, $a3 = args, $t0 = root_func
+   473:     void SetupThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+   474:     {
+
+SOURCE: Dispatcher.cpp — syscall 0x04 dispatch
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Dispatcher.cpp
+TOTAL LINES: 334
+     1: #include "Common.h"
+     2: #include "Dispatcher.h"
+     3: #include "System.h"
+     4: 
+     5: namespace ps2_syscalls
+     6: {
+     7:     bool dispatchNumericSyscall(uint32_t syscallNumber, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     8:     {
+     9:         if (dispatchSyscallOverride(syscallNumber, rdram, ctx, runtime))
+    10:         {
+    11:             return true;
+    12:         }
+    13: 
+    14:         switch (syscallNumber)
+    15:         {
+    16:         case 0x01:
+    17:             ResetEE(rdram, ctx, runtime);
+    18:             return true;
+    19:         case 0x02:
+    20:             GsSetCrt(rdram, ctx, runtime);
+    21:             return true;
+    22:         case 0x04:
+    23:             ExitThread(rdram, ctx, runtime);
+    24:             return true;
+    25:         case 0x10:
+    26:             AddIntcHandler(rdram, ctx, runtime);
+    27:             return true;
+    28:         case 0x11:
+    29:             RemoveIntcHandler(rdram, ctx, runtime);
+    30:             return true;
+    31:         case 0x12:
+    32:             AddDmacHandler(rdram, ctx, runtime);
+
+SOURCE: EeScheduler.cpp — exitCurrent
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+TOTAL LINES: 2193
+   539: [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
+   540: {
+   541:     assertExecutor();
+   542:     GuestThread *exiting = currentThread();
+   543:     assert(exiting != nullptr);
+   544:     const int id = exiting->id;
+   545:     const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+   546:     makeDormant(*exiting);
+   547:     m_currentThreadId = 0;
+   548:     if (deleteThreadRecord && id != kMainThreadId)
+   549:     {
+   550:         m_threads.erase(id);
+   551:     }
+   552:     if (ownedStack != 0u)
+   553:     {
+   554:         m_runtime.guestFree(ownedStack);
+   555:     }
+   556:     publishSnapshot();
+   557:     throw EeDispatcherTransfer{};
+   558: }
+   559: 
+   560: int EeScheduler::terminateThread(int id, uint32_t &ownedStack, bool interruptSafe)
+   561: {
+   562:     assertExecutor();
+   563:     ownedStack = 0;
+
+SOURCE: EeScheduler.cpp — thread snapshot
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+TOTAL LINES: 2193
+  1520: EeKernelSnapshot EeScheduler::snapshot() const
+  1521: {
+  1522:     std::lock_guard lock(m_snapshotMutex);
+  1523:     return m_snapshot;
+  1524: }
+  1525: 
+  1526: void EeScheduler::publishSnapshot()
+  1527: {
+  1528:     EeKernelSnapshot next{};
+  1529:     next.sequence = ++m_snapshotSequence;
+  1530:     next.eeCycle = m_eeCycle;
+  1531:     next.sliceEndCycle = m_sliceEndCycle;
+  1532:     next.nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+  1533:     next.runningThreadId = m_currentThreadId;
+  1534:     next.threads.reserve(m_threads.size());
+  1535:     for (const auto &[id, item] : m_threads)
+  1536:     {
+  1537:         if (id < 0)
+  1538:         {
+  1539:             continue;
+  1540:         }
+  1541:         EeThreadSnapshot snapshot{};
+  1542:         snapshot.id = id;
+  1543:         const R5900Context &context = item.activeContext();
+  1544:         snapshot.pc = context.pc;
+  1545:         snapshot.ra = getRegU32(&context, 31);
+  1546:         snapshot.sp = getRegU32(&context, 29);
+  1547:         snapshot.contextGp = getRegU32(&context, 28);
+  1548:         snapshot.entry = item.entry;
+  1549:         snapshot.stack = item.stack;
+  1550:         snapshot.stackSize = item.stackSize;
+  1551:         snapshot.gp = item.gp;
+  1552:         snapshot.initialPriority = item.initialPriority;
+  1553:         snapshot.currentPriority = item.currentPriority;
+  1554:         snapshot.status = item.status;
+  1555:         snapshot.waitReason = item.wait.reason;
+  1556:         snapshot.waitId = waitObjectId(item.wait);
+  1557:         snapshot.suspendCount = item.suspendCount;
+  1558:         snapshot.wakeupCount = item.wakeupCount;
+  1559:         snapshot.invocationDepth = static_cast<uint32_t>(item.invocations.size());
+  1560:         next.threads.push_back(snapshot);
+  1561:     }
+  1562:     std::sort(next.threads.begin(), next.threads.end(), [](const auto &left, const auto &right)
+  1563:               { return left.id < right.id; });
+  1564:     next.semaphores.reserve(m_semaphores.size());
+  1565:     for (const auto &[id, item] : m_semaphores)
+  1566:     {
+  1567:         next.semaphores.push_back(EeSemaphoreSnapshot{id,
+
+SOURCE: EeScheduler.cpp — ready selection and dormant transition
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+TOTAL LINES: 2193
+  1655: GuestThread *EeScheduler::selectReady()
+  1656: {
+  1657:     for (auto &queue : m_readyQueues)
+  1658:     {
+  1659:         if (queue.empty())
+  1660:         {
+  1661:             continue;
+  1662:         }
+  1663:         const int id = queue.front();
+  1664:         queue.pop_front();
+  1665:         GuestThread *selected = thread(id);
+  1666:         assert(selected != nullptr);
+  1667:         assert(selected->status == EeThreadStatus::Ready);
+  1668:         return selected;
+  1669:     }
+  1670:     return nullptr;
+  1671: }
+  1672: 
+  1673: void EeScheduler::makeRunning(GuestThread &item)
+  1674: {
+  1675:     assert(m_currentThreadId == 0);
+  1676:     assert(item.status == EeThreadStatus::Ready);
+  1677:     item.status = EeThreadStatus::Running;
+  1678:     m_currentThreadId = item.id;
+  1679:     renewTimeSlice();
+  1680: }
+  1681: 
+  1682: void EeScheduler::makeDormant(GuestThread &item)
+  1683: {
+  1684:     removeReady(item);
+  1685:     removeFromWaitObject(item);
+  1686:     item.status = EeThreadStatus::Dormant;
+  1687:     item.wait = {};
+  1688:     item.resumeCompletion = {};
+  1689:     item.suspendCount = 0;
+  1690:     item.wakeupCount = 0;
+  1691:     item.invocations.clear();
+  1692: }
+  1693: 
+  1694: void EeScheduler::removeFromWaitObject(GuestThread &item)
+  1695: {
+  1696:     const int id = item.id;
+
+SOURCE: EeScheduler.cpp — idle event wait
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+TOTAL LINES: 2193
+  2044: void EeScheduler::waitForEvent()
+  2045: {
+  2046:     std::unique_lock lock(m_eventMutex);
+  2047:     if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+  2048:     {
+  2049:         return;
+  2050:     }
+  2051:     const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
+  2052:     const bool hasTimerDeadline = timerCycles != std::numeric_limits<uint64_t>::max();
+  2053:     if (m_deadlines.empty() && !hasTimerDeadline)
+  2054:     {
+  2055:         m_eventCv.wait(lock, [this]()
+  2056:                        { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire); });
+  2057:         return;
+  2058:     }
+  2059: 
+  2060:     uint64_t deadlineCycle = 0u;
+  2061:     auto hostDeadline = std::chrono::steady_clock::time_point::max();
+  2062:     if (!m_deadlines.empty())
+  2063:     {
+  2064:         const auto next = std::min_element(m_deadlines.begin(), m_deadlines.end(),
+  2065:                                            [](const ScheduledEvent &left, const ScheduledEvent &right)
+  2066:                                            {
+  2067:                                                if (left.deadlineCycle != right.deadlineCycle)
+  2068:                                                {
+  2069:                                                    return left.deadlineCycle < right.deadlineCycle;
+  2070:                                                }
+  2071:                                                return left.sequence < right.sequence;
+  2072:                                            });
+  2073:         deadlineCycle = next->deadlineCycle;
+  2074:         hostDeadline = next->hostDeadline;
+  2075:     }
+  2076:     if (hasTimerDeadline)
+  2077:     {
+  2078:         const auto timerHostDeadline = std::chrono::steady_clock::now() + eeCyclesToHostDuration(timerCycles);
+  2079:         if (timerHostDeadline < hostDeadline)
+  2080:         {
+  2081:             deadlineCycle = m_eeCycle + timerCycles;
+  2082:             hostDeadline = timerHostDeadline;
+  2083:         }
+  2084:     }
+  2085: 
+  2086:     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
+  2087:                                                { return !m_events.empty() ||
+  2088:                                                         m_stopRequested.load(std::memory_order_acquire); });
+
+SOURCE: EeScheduler.cpp — idle debug context
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+TOTAL LINES: 2193
+  2171: void EeScheduler::publishIdleDebugContext()
+  2172: {
+  2173:     // Temporary IRQ/RPC/alarm invocations deliberately return to PC=0. Once
+  2174:     // the scheduler is idle, show a real EE thread context instead of leaving
+  2175:     // the debugger pinned to that completed dispatcher frame.
+  2176:     const GuestThread *selected = thread(kMainThreadId);
+  2177:     if (!selected)
+  2178:     {
+  2179:         for (const auto &[id, candidate] : m_threads)
+  2180:         {
+  2181:             if (id > 0 && candidate.status != EeThreadStatus::Dormant)
+  2182:             {
+  2183:                 selected = &candidate;
+  2184:                 break;
+  2185:             }
+  2186:         }
+  2187:     }
+  2188: 
+  2189:     if (selected)
+  2190:     {
+  2191:         publishDebugContext(selected->activeContext());
+  2192:     }
+  2193: }
+
+SOURCE: ee_scheduler.h — thread status enum
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h
+TOTAL LINES: 464
+    25: enum class EeThreadStatus : uint8_t
+    26: {
+    27:     Running,
+    28:     Ready,
+    29:     Waiting,
+    30:     WaitingSuspended,
+    31:     Suspended,
+    32:     Dormant,
+    33: };
+    34: 
+    35: enum class EeWaitReason : uint8_t
+    36: {
+    37:     None,
+    38:     Sleep,
+    39:     Semaphore,
+    40:     EventFlag,
+    41:     VSync,
+    42:     External,
+    43:     Mpeg,
+    44: };
+
+========================================================================================
+2. EXIT HANDLER / SYSCALL OVERRIDE REFERENCES
+========================================================================================
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+LINE 2417: void PS2Runtime::addEeExitHandler(int threadId, uint32_t function, uint32_t argument)
+  }
+  
+>> void PS2Runtime::addEeExitHandler(int threadId, uint32_t function, uint32_t argument)
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+LINE 2420: m_eeExitHandlers[threadId].push_back({function, argument});
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+>>     m_eeExitHandlers[threadId].push_back({function, argument});
+  }
+  
+LINE 2426: auto it = m_eeExitHandlers.find(threadId);
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+>>     auto it = m_eeExitHandlers.find(threadId);
+      if (it == m_eeExitHandlers.end())
+      {
+LINE 2427: if (it == m_eeExitHandlers.end())
+      std::lock_guard lock(m_eeKernelStateMutex);
+      auto it = m_eeExitHandlers.find(threadId);
+>>     if (it == m_eeExitHandlers.end())
+      {
+          return {};
+LINE 2432: m_eeExitHandlers.erase(it);
+      }
+      auto handlers = std::move(it->second);
+>>     m_eeExitHandlers.erase(it);
+      return handlers;
+  }
+LINE 2439: m_eeExitHandlers.erase(threadId);
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+>>     m_eeExitHandlers.erase(threadId);
+  }
+  
+LINE 2442: bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  }
+  
+>> bool PS2Runtime::findEeSyscallOverride(uint32_t syscallNumber, uint32_t &handler) const
+  {
+      std::lock_guard lock(m_eeKernelStateMutex);
+LINE 2454: void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+  }
+  
+>> void PS2Runtime::setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler)
+  {
+      constexpr uint32_t kTableBase = 0x80011F80u & 0x1FFFFFFFu;
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Dispatcher.cpp
+LINE 281: SetSyscall(rdram, ctx, runtime);
+              return true;
+          case 0x74:
+>>             SetSyscall(rdram, ctx, runtime);
+              return true;
+          case 0x76:
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp
+LINE 393: !runtime->findEeSyscallOverride(syscallNumber, handler) ||
+          uint32_t handler = 0u;
+          if (!runtime || !ctx ||
+>>             !runtime->findEeSyscallOverride(syscallNumber, handler) ||
+              handler == 0u)
+          {
+LINE 462: void SetSyscall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      }
+  
+>>     void SetSyscall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+      {
+          const uint32_t syscallIndex = getRegU32(ctx, 4);
+LINE 466: runtime->setEeSyscallOverride(rdram, syscallIndex, handler);
+          const uint32_t syscallIndex = getRegU32(ctx, 4);
+          const uint32_t handler = getRegU32(ctx, 5);
+>>         runtime->setEeSyscallOverride(rdram, syscallIndex, handler);
+  
+          setReturnS32(ctx, 0);
+LINE 1003: runtime->addEeExitHandler(tid, func, arg);
+          ee.bindMainContextForSyscall(*ctx, rdram);
+          const int tid = ee.currentThreadId();
+>>         runtime->addEeExitHandler(tid, func, arg);
+  
+          setReturnS32(ctx, 0);
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.h
+LINE 26: void SetSyscall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t encodedSyscallId);
+      void initializeGuestKernelState(uint8_t *rdram, PS2Runtime *runtime);
+>>     void SetSyscall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void SetupThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+      void SetupHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
+========================================================================================
+3. GENERATED GUEST CROSS-REFERENCES TO EXIT FUNCTIONS
+========================================================================================
+Generated C++ files inspected: 7227
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ExecOSD_0x393238.cpp
+LINE 43: // 0x39324c: 0xc0e4c58  jal         func_393160
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ExecOSD_0x393238.cpp
+LINE 52: ctx->pc = 0x393160u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ExecOSD_0x393238.cpp
+LINE 53: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393160u, 0x39324Cu, 0x393254u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ExecPS2_0x393168.cpp
+LINE 56: // 0x39318c: 0xc0e4c58  jal         func_393160
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ExecPS2_0x393168.cpp
+LINE 65: ctx->pc = 0x393160u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ExecPS2_0x393168.cpp
+LINE 66: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393160u, 0x39318Cu, 0x393194u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 15: // Address: 0x393210 - 0x393238
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 16: void Exit_0x393210(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 18: PS_LOG_ENTRY("Exit_0x393210");
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 26: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 28: // 0x393210: 0x27bdffe0  addiu       $sp, $sp, -0x20
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 29: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 37: // 0x39321c: 0xc0e4c58  jal         func_393160
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 46: ctx->pc = 0x393160u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 47: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393160u, 0x39321Cu, 0x393224u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 61: // 0x393230: 0x80e2aa0  j           func_38AA80
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 69: ctx->pc = 0x38AA80u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Exit_0x393210.cpp
+LINE 70: ps2__Exit_0x38aa80(rdram, ctx, runtime); return;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 158: // 0x3937cc: 0xc0e4c84  jal         func_393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 167: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 168: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x3937CCu, 0x3937D4u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 298: // 0x393834: 0xc0e4c84  jal         func_393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 307: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 308: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x393834u, 0x39383Cu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 465: // 0x3938b0: 0xc0e4c84  jal         func_393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 474: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\InitTLB32MB_0x393758.cpp
+LINE 475: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x3938B0u, 0x3938B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 15: // Address: 0x38b5a0 - 0x38b5c8
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 16: void kill_0x38b5a0(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 18: PS_LOG_ENTRY("kill_0x38b5a0");
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 26: ctx->pc = 0x38b5a0u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 28: // 0x38b5a0: 0x27bdfff0  addiu       $sp, $sp, -0x10
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 29: ctx->pc = 0x38b5a0u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 49: ctx->pc = 0x38B5B0u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 50: // 0x38b5b0: 0xc0e4c84  jal         func_393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 51: ctx->pc = 0x38B5B0u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 55: ctx->branch_pc = 0x38B5B0u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 59: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\kill_0x38b5a0.cpp
+LINE 60: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393210u, 0x38B5B0u, 0x38B5B8u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadExecPS2_0x3931c8.cpp
+LINE 15: // Address: 0x3931c8 - 0x393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadExecPS2_0x3931c8.cpp
+LINE 49: // 0x3931e4: 0xc0e4c58  jal         func_393160
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadExecPS2_0x3931c8.cpp
+LINE 58: ctx->pc = 0x393160u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadExecPS2_0x3931c8.cpp
+LINE 59: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x393160u, 0x3931E4u, 0x3931ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadExecPS2_0x3931c8.cpp
+LINE 95: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 15: // Address: 0x38aa80 - 0x38aa90
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 16: void ps2__Exit_0x38aa80(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 18: PS_LOG_ENTRY("ps2__Exit_0x38aa80");
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 26: ctx->pc = 0x38aa80u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 28: // 0x38aa80: 0x24030004  addiu       $v1, $zero, 0x4
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 29: ctx->pc = 0x38aa80u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 31: // 0x38aa84: 0xc  syscall     0
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2__Exit_0x38aa80.cpp
+LINE 32: ctx->pc = 0x38aa84u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\RFU003_0x38aa70.cpp
+LINE 15: // Address: 0x38aa70 - 0x38aa80
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\RFU003_0x38aa70.cpp
+LINE 49: ctx->pc = 0x38AA80u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\TerminateLibrary_0x393160.cpp
+LINE 15: // Address: 0x393160 - 0x393168
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\TerminateLibrary_0x393160.cpp
+LINE 16: void TerminateLibrary_0x393160(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\TerminateLibrary_0x393160.cpp
+LINE 18: PS_LOG_ENTRY("TerminateLibrary_0x393160");
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\TerminateLibrary_0x393160.cpp
+LINE 21: ctx->pc = 0x393160u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\TerminateLibrary_0x393160.cpp
+LINE 23: // 0x393160: 0x80e4dc6  j           func_393718
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\TerminateLibrary_0x393160.cpp
+LINE 24: ctx->pc = 0x393160u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_kill_r_0x382a10.cpp
+LINE 52: // 0x382a30: 0xc0e2d68  jal         func_38B5A0
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_kill_r_0x382a10.cpp
+LINE 61: ctx->pc = 0x38B5A0u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_kill_r_0x382a10.cpp
+LINE 62: if (!runtime->dispatchGuestBranch(rdram, ctx, 0x38B5A0u, 0x382A30u, 0x382A38u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_start_0x100008.cpp
+LINE 195: // 0x1000ac: 0x80e4c84  j           func_393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_start_0x100008.cpp
+LINE 203: ctx->pc = 0x393210u;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_start_0x100008.cpp
+LINE 204: Exit_0x393210(rdram, ctx, runtime); return;
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 88245: g_ps2RecompiledFunctionTable[666270] = ps2__Exit_0x38aa80; // 0x38aa80
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 88246: g_ps2RecompiledFunctionTable[666272] = ps2__Exit_0x38aa80; // 0x38aa88
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 88460: g_ps2RecompiledFunctionTable[666982] = kill_0x38b5a0; // 0x38b5a0
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 88461: g_ps2RecompiledFunctionTable[666988] = kill_0x38b5a0; // 0x38b5b8
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 89189: g_ps2RecompiledFunctionTable[674902] = TerminateLibrary_0x393160; // 0x393160
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 89195: g_ps2RecompiledFunctionTable[674946] = Exit_0x393210; // 0x393210
+FILE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\table\register_functions_full.cpp
+LINE 89196: g_ps2RecompiledFunctionTable[674951] = Exit_0x393210; // 0x393224
+Files with references: 12
+Total reference lines: 73
+
+========================================================================================
+4. GUEST ELF RAW INSTRUCTIONS
+========================================================================================
+ELF: D:\Downloads\Mark of Kri, The (USA)\Mark of Kri, The (USA)\SCUS_971.40
+ELF bytes: 5442946
+ELF SHA256: 10EB2236A43DC07DAF32CB2E9372C902811019FA898A9B3D2F59BD4B577FCB58
+
+GUEST CODE AT 0x0038AA80
+Segment VA: 0x00100000
+Segment file offset: 0x00001000
+Segment file size: 0x002A1000
+Segment memory size: 0x002A1000
+Instruction file offset: 0x0028BA80
+0x0038AA80: ADDIU        $r3,$r0,4                    raw=0x24030004
+0x0038AA84: SYSCALL      code=0x0                     raw=0x0000000C
+0x0038AA88: JR           $r31                         raw=0x03E00008
+0x0038AA8C: NOP                                       raw=0x00000000
+0x0038AA90: ADDIU        $r3,$r0,5                    raw=0x24030005
+0x0038AA94: SYSCALL      code=0x0                     raw=0x0000000C
+0x0038AA98: JR           $r31                         raw=0x03E00008
+0x0038AA9C: NOP                                       raw=0x00000000
+
+GUEST CODE AT 0x0038B5A0
+Segment VA: 0x00100000
+Segment file offset: 0x00001000
+Segment file size: 0x002A1000
+Segment memory size: 0x002A1000
+Instruction file offset: 0x0028C5A0
+0x0038B5A0: ADDIU        $r29,$r29,                   raw=0x27BDFFF0
+0x0038B5A4: ADDIU        $r2,$r0,1                    raw=0x24020001
+0x0038B5A8: BNE          $r4,$r2 -> 0x0038B5B8        raw=0x14820003
+0x0038B5AC: SD           $r31,0($r29)                 raw=0xFFBF0000
+0x0038B5B0: JAL          0x00393210                   raw=0x0C0E4C84
+0x0038B5B4: DADDU        $r4,$r5,$r0                  raw=0x00A0202D
+0x0038B5B8: LD           $r31,0($r29)                 raw=0xDFBF0000
+0x0038B5BC: DADDU        $r2,$r0,$r0                  raw=0x0000102D
+0x0038B5C0: JR           $r31                         raw=0x03E00008
+0x0038B5C4: ADDIU        $r29,$r29,16                 raw=0x27BD0010
+0x0038B5C8: ADDIU        $r29,$r29,                   raw=0x27BDFFF0
+0x0038B5CC: SD           $r31,0($r29)                 raw=0xFFBF0000
+
+GUEST CODE AT 0x00393160
+Segment VA: 0x00100000
+Segment file offset: 0x00001000
+Segment file size: 0x002A1000
+Segment memory size: 0x002A1000
+Instruction file offset: 0x00294160
+0x00393160: J            0x00393718                   raw=0x080E4DC6
+0x00393164: NOP                                       raw=0x00000000
+0x00393168: ADDIU        $r29,$r29,                   raw=0x27BDFFB0
+0x0039316C: SD           $r19,48($r29)                raw=0xFFB30030
+0x00393170: SD           $r18,32($r29)                raw=0xFFB20020
+0x00393174: DADDU        $r19,$r7,$r0                 raw=0x00E0982D
+0x00393178: SD           $r17,16($r29)                raw=0xFFB10010
+0x0039317C: DADDU        $r18,$r6,$r0                 raw=0x00C0902D
+0x00393180: SD           $r16,0($r29)                 raw=0xFFB00000
+0x00393184: DADDU        $r17,$r5,$r0                 raw=0x00A0882D
+0x00393188: SD           $r31,64($r29)                raw=0xFFBF0040
+0x0039318C: JAL          0x00393160                   raw=0x0C0E4C58
+0x00393190: DADDU        $r16,$r4,$r0                 raw=0x0080802D
+0x00393194: DADDU        $r4,$r16,$r0                 raw=0x0200202D
+0x00393198: DADDU        $r5,$r17,$r0                 raw=0x0220282D
+0x0039319C: DADDU        $r6,$r18,$r0                 raw=0x0240302D
+
+GUEST CODE AT 0x00393210
+Segment VA: 0x00100000
+Segment file offset: 0x00001000
+Segment file size: 0x002A1000
+Segment memory size: 0x002A1000
+Instruction file offset: 0x00294210
+0x00393210: ADDIU        $r29,$r29,                   raw=0x27BDFFE0
+0x00393214: SD           $r16,0($r29)                 raw=0xFFB00000
+0x00393218: SD           $r31,16($r29)                raw=0xFFBF0010
+0x0039321C: JAL          0x00393160                   raw=0x0C0E4C58
+0x00393220: DADDU        $r16,$r4,$r0                 raw=0x0080802D
+0x00393224: DADDU        $r4,$r16,$r0                 raw=0x0200202D
+0x00393228: LD           $r31,16($r29)                raw=0xDFBF0010
+0x0039322C: LD           $r16,0($r29)                 raw=0xDFB00000
+0x00393230: J            0x0038AA80                   raw=0x080E2AA0
+0x00393234: ADDIU        $r29,$r29,32                 raw=0x27BD0020
+0x00393238: ADDIU        $r29,$r29,                   raw=0x27BDFFD0
+0x0039323C: SD           $r17,16($r29)                raw=0xFFB10010
+0x00393240: SD           $r16,0($r29)                 raw=0xFFB00000
+0x00393244: DADDU        $r17,$r5,$r0                 raw=0x00A0882D
+0x00393248: SD           $r31,32($r29)                raw=0xFFBF0020
+0x0039324C: JAL          0x00393160                   raw=0x0C0E4C58
+
+========================================================================================
+5. CURRENT RUN LOG EVIDENCE
+========================================================================================
+
+LOG: D:\Downloads\MarkOfKri_Audits\V118_9_61_STDERR_20261129_190543.txt
+Bytes: 577
+Created: 11/29/2026 19:05:43
+Last write: 11/29/2026 19:05:43
+FULL STDERR:
+[async-stack-exclude] event=applied range_base=0x1ff0000 range_end=0x2000000 floor=0x1f00000 old_top=0x2000000 new_top=0x1ff0000 remaining=0xf0000
+[SetupHeap] base=0x1e5d14c alignedBase=0x1e5d150 size=0x192eb4 runtimeBase=0x1e5d150 runtimeEnd=0x1e5d150
+[async-stack-reserve] event=success requested=0x4000 allocated=0x4000 floor=0x1f00000 old_top=0x1ff0000 base=0x1fec000 returned_sp=0x1fefff0 new_top=0x1fec000 remaining_before=0xf0000 remaining_after=0xec000
+[async-stack-cache] event=new-key inserted=1 owner_id=1 depth=0 key=0x100000000 stack_sp=0x1fefff0 cache_size=1
+
+LOG: D:\Downloads\MarkOfKri_Audits\V118_9_61_STDOUT_20261129_190543.txt
+Bytes: 759363
+Created: 11/29/2026 19:05:43
+Last write: 11/29/2026 21:49:58
+LAST 160 STDOUT LINES:
+[run:tick] tick=571080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=571920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=572880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573240 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573360 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573480 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573600 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573720 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573840 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=573960 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=574920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=575880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576240 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576360 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576480 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576600 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576720 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576840 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=576960 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=577920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=578880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579240 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579360 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579480 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579600 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579720 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579840 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=579960 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=580920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=581880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582240 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582360 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582480 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582600 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582720 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582840 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=582960 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=583920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=584880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585240 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585360 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585480 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585600 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585720 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585840 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=585960 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=586920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587280 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587400 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587520 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587640 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587760 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=587880 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588000 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588120 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588240 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588360 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588480 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588600 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588720 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588840 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=588960 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589080 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589200 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589320 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589440 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589560 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589680 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589800 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=589920 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=590040 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp=0x439b70 dispfb1=0x1400 display1=0x1bf27f00000000 activeThreads=1 dma=0 gif=0 gsw=0 vif=0
+[run:tick] tick=590160 pc=0x38aa88 ra=0x38b5b8 sp=0x1ffeec0 gp
+PC FREQUENCY IN LAST 600 LINES:
+PC 0x38aa88 : 600
+
+========================================================================================
+6. RUNNER IDENTITY AND LIVE SAMPLE
+========================================================================================
+PID: 30304
+Process: ps2EntryRunner
+Responding: True
+CPU seconds before sample: 1342.453125
+Start time: 11/29/2026 19:05:43
+Working set: 68464640
+Private memory: 182837248
+Executable path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_full_table_20261129_103036\ps2xRuntime\Release\ps2EntryRunner.exe
+EXECUTABLE PATH: MATCH
+CPU seconds after sample: 1342.6875
+CPU delta over 2 seconds: 0
+Responding after sample: True
+Expected runner path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_full_table_20261129_103036\ps2xRuntime\Release\ps2EntryRunner.exe
+Runner file size: 86647808
+Runner SHA256: 474DC89DAEC70702C7186DFB164B6FBECCE7CF8EB697F4AC4592670F81B5F74E
+Expected SHA256: 474DC89DAEC70702C7186DFB164B6FBECCE7CF8EB697F4AC4592670F81B5F74E
+RUNNER HASH: MATCH
+
+========================================================================================
+7. SOURCE REPOSITORY STATE
+========================================================================================
+HEAD: ccc1655f4fe015b1615eb1a5d63e15acf6d69561
+GIT STATUS:
+ M ps2xRecomp/src/lib/elf_parser.cpp
+ M ps2xRecomp/src/lib/fpu_translator.cpp
+ M ps2xRecomp/src/lib/ps2_recompiler.cpp
+ M ps2xRecomp/src/lib/r5900_decoder.cpp
+ M ps2xRuntime/CMakeLists.txt
+ M ps2xRuntime/include/ps2_runtime_macros.h
+ M ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+ M ps2xRuntime/src/lib/Kernel/Stubs/FileIO.cpp
+ M ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+ M ps2xRuntime/src/lib/gs/ps2_gs_memory.cpp
+ M ps2xRuntime/src/lib/ps2_runtime.cpp
+ M ps2xRuntime/src/main.cpp
+ M ps2xTest/CMakeLists.txt
+ M ps2xTest/gs_cache/gs_memory_cache_tests.cpp
+ M ps2xTest/src/code_generator_tests.cpp
+ M ps2xTest/src/main.cpp
+ M ps2xTest/src/ps2_float_semantics_tests.cpp
+ M ps2xTest/src/ps2_recompiler_tests.cpp
+ M ps2xTest/src/ps2_runtime_kernel_tests.cpp
+ M ps2xTest/src/r5900_decoder_tests.cpp
+?? PS2RECOMP_BUILD_ARTIFACT_DISCOVERY.txt
+?? ps2xRecomp/src/lib/fpu_translator.cpp.20261125_192933.bak
+?? ps2xRecomp/src/lib/r5900_decoder.cpp.bak_20261125_171238
+?? ps2xRecomp/src/lib/r5900_decoder.cpp.bak_20261125_171826
+?? ps2xRecomp/src/lib/r5900_decoder.cpp.bak_20261125_172228
+?? ps2xRuntime/CMakeLists.txt.bak_V88_20261129_004505
+?? ps2xRuntime/include/ps2_runtime_macros.h.20261125_193426.bak
+?? ps2xRuntime/include/ps2_runtime_macros.h.20261125_193954.bak
+?? ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp.backup_20261125_165803
+?? ps2xRuntime/src/lib/gs/ps2_gs_memory.cpp.backup_20261125_165803
+?? ps2xRuntime/src/lib/ps2_runtime.cpp.bak_V92_20261129_152629
+?? ps2xRuntime/vc140.pdb
+?? ps2xTest/generated_fpu_execution_fixture.cpp
+?? ps2xTest/src/code_generator_tests.cpp.20261125_191641.bak
+?? ps2xTest/src/code_generator_tests.cpp.bak_20261125_172510
+?? ps2xTest/src/fpu_execution_main.cpp
+?? ps2xTest/src/generate_fpu_execution_fixture.cpp
+?? ps2xTest/src/generate_fpu_execution_fixture.cpp.20261125_193426.bak
+?? ps2xTest/src/generate_fpu_execution_fixture.cpp.20261125_231917.bak
+?? ps2xTest/src/generate_fpu_execution_fixture.cpp.20261125_233139.bak
+?? ps2xTest/src/generate_fpu_execution_fixture.cpp.20261125_233353.bak
+?? ps2xTest/src/generate_fpu_execution_fixture.cpp.20261125_233445.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_193426.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_193954.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_194351.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_231917.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_233139.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_233353.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261125_233445.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261126_001930.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261126_003540.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.20261126_005250.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.pre_compare_registration_20261126_005619.bak
+?? ps2xTest/src/generated_fpu_execution_tests.cpp.pre_scope_repair_20261126_005430.bak
+?? ps2xTest/src/ps2_float_semantics_tests.cpp.20261125_193029.bak
+?? ps2xTest/src/ps2_float_semantics_tests.cpp.bak_20261125_173454
+?? ps2xTest/src/ps2_float_semantics_tests.cpp.bak_20261125_174104
+?? ps2xTest/src/ps2_float_semantics_tests.cpp.bak_20261125_174446
+?? ps2xTest/src/ps2_float_semantics_tests.cpp.bak_20261125_174600
+?? ps2xTest/src/ps2_float_semantics_tests.cpp.bak_runtime_fix_20261125_174246
+?? ps2xTest/src/r5900_decoder_tests.cpp.20261125_191641.bak
+?? ps2xTest/src/r5900_decoder_tests.cpp.bak_20261125_172753
+?? ps2xTest/src/r5900_decoder_tests.cpp.bak_20261125_173220
+
+========================================================================================
+8. STAGE CLASSIFICATION
+========================================================================================
+CONFIRMED FROM SOURCE AND PRIOR RUNTIME EVIDENCE:
+1. Numeric syscall 0x04 is routed to ExitThread().
+2. ExitThread() calls exitThreadWithHandlers(currentThreadId, ..., false).
+3. exitCurrent(false) makes the current thread Dormant and clears currentThreadId.
+4. The scheduler catches EeDispatcherTransfer and resumes its run loop.
+5. No ready thread plus no pending invocation enters waitForEvent().
+6. Idle debug publication can expose the saved main-thread context.
+7. Snapshot thread count includes dormant nonnegative thread records.
+
+NOT YET PROVEN BY THE EXISTING RUN:
+1. Whether the guest reached syscall 0x04 through intended normal shutdown.
+2. Whether an earlier initialization or allocation failure caused the exit.
+3. Whether a runtime-installed guest syscall override changed the syscall 0x04 path.
+4. Whether the game has other runnable threads or pending invocations at exit time.
+
+SAFETY DECISION:
+Do not alter heap boundaries or callback-stack reservations based on this exit-path evidence.
+Do not change syscall 0x04 semantics merely to keep the window alive.
+Do not terminate PID 30304.
+No source/build/runner changes were performed by this audit.
+
+========================================================================================
+EXECUTION SUMMARY
+========================================================================================
+Report: D:\Downloads\MarkOfKri_Audits\V118_9_150_FINAL_EXIT_PATH_CLOSURE_20261129_215029.txt
+Report lines: 1222
+Estimated elapsed: 5–25 seconds
+Actual elapsed: 8.793 seconds
+Clipboard: complete report copied
+PowerShell session remains open.
