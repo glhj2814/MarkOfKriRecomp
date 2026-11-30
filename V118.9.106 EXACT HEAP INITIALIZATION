@@ -1,0 +1,1752 @@
+MARK OF KRI — V118.9.106 EXACT HEAP INITIALIZATION / NEW CONTROL-FLOW AUDIT
+Generated: 2026-11-29 20:33:34
+MODE: READ-ONLY
+
+=== MATCH: PS2Runtime::resetGuestHeapLocked @ line 1745 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1737:     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1738:     if (guestLimit == 0u || guestLimit > hardLimit)
+  1739:     {
+  1740:         return hardLimit;
+  1741:     }
+  1742:     return guestLimit;
+  1743: }
+  1744: 
+  1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+  1746: {
+  1747:     uint32_t base = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1748:     uint32_t limit = clampGuestHeapLimit(guestLimit);
+  1749:     if (base == 0u)
+  1750:     {
+  1751:         const uint32_t fallbackBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1752:         base = alignGuestHeapValue(clampGuestHeapBase(fallbackBase), kGuestHeapDefaultAlignment);
+  1753:     }
+  1754: 
+  1755:     if (limit <= base)
+  1756:     {
+  1757:         base = alignGuestHeapValue(clampGuestHeapBase(m_guestHeapSuggestedBase), kGuestHeapDefaultAlignment);
+  1758:         limit = clampGuestHeapLimit(0u);
+  1759:     }
+  1760: 
+  1761:     if (limit <= base)
+  1762:     {
+  1763:         base = 0u;
+  1764:         limit = 0u;
+  1765:     }
+  1766: 
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+  1815:     }
+  1816: 
+  1817:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  1818:     if (allocSize == 0u)
+  1819:     {
+  1820:         return 0u;
+  1821:     }
+  1822: 
+  1823:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1824:     {
+  1825:         const GuestHeapBlock block = m_guestHeapBlocks[i];
+  1826:         if (!block.free)
+  1827:         {
+  1828:             continue;
+  1829:         }
+  1830: 
+  1831:         const uint64_t blockStart = block.addr;
+  1832:         const uint64_t blockEnd = blockStart + static_cast<uint64_t>(block.size);
+  1833:         const uint32_t alignedAddr = alignGuestHeapValue(block.addr, normalizedAlignment);
+  1834:         if (alignedAddr < block.addr)
+  1835:         {
+  1836:             continue;
+  1837:         }
+  1838: 
+  1839:         const uint64_t alignedStart = alignedAddr;
+  1840:         if (alignedStart > blockEnd)
+
+=== MATCH: PS2Runtime::ensureGuestHeapInitializedLocked @ line 1779 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+  1815:     }
+  1816: 
+  1817:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  1818:     if (allocSize == 0u)
+  1819:     {
+  1820:         return 0u;
+  1821:     }
+  1822: 
+  1823:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1824:     {
+  1825:         const GuestHeapBlock block = m_guestHeapBlocks[i];
+  1826:         if (!block.free)
+  1827:         {
+  1828:             continue;
+  1829:         }
+  1830: 
+  1831:         const uint64_t blockStart = block.addr;
+  1832:         const uint64_t blockEnd = blockStart + static_cast<uint64_t>(block.size);
+  1833:         const uint32_t alignedAddr = alignGuestHeapValue(block.addr, normalizedAlignment);
+  1834:         if (alignedAddr < block.addr)
+  1835:         {
+  1836:             continue;
+  1837:         }
+  1838: 
+  1839:         const uint64_t alignedStart = alignedAddr;
+  1840:         if (alignedStart > blockEnd)
+  1841:         {
+  1842:             continue;
+  1843:         }
+  1844: 
+  1845:         const uint64_t allocEnd = alignedStart + static_cast<uint64_t>(allocSize);
+  1846:         if (allocEnd > blockEnd)
+  1847:         {
+  1848:             continue;
+  1849:         }
+  1850: 
+  1851:         const uint32_t prefixSize = static_cast<uint32_t>(alignedStart - blockStart);
+  1852:         const uint32_t suffixSize = static_cast<uint32_t>(blockEnd - allocEnd);
+  1853: 
+  1854:         std::vector<GuestHeapBlock> replacement;
+  1855:         replacement.reserve(3);
+  1856:         if (prefixSize > 0u)
+  1857:         {
+  1858:             replacement.push_back({block.addr, prefixSize, true});
+  1859:         }
+  1860:         replacement.push_back({alignedAddr, allocSize, false});
+  1861:         if (suffixSize > 0u)
+  1862:         {
+  1863:             replacement.push_back({static_cast<uint32_t>(allocEnd), suffixSize, true});
+  1864:         }
+  1865: 
+  1866:         m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+  1867:         m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i),
+  1868:                                  replacement.begin(),
+  1869:                                  replacement.end());
+  1870: 
+  1871:         m_guestHeapEnd = std::max(m_guestHeapEnd, static_cast<uint32_t>(allocEnd));
+  1872:         return alignedAddr;
+  1873:     }
+  1874: 
+
+=== MATCH: PS2Runtime::clampGuestHeapBase @ line 1724 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1716: {
+  1717:     if (!isGuestHeapAlignmentValid(alignment))
+  1718:     {
+  1719:         return kGuestHeapDefaultAlignment;
+  1720:     }
+  1721:     return std::max(alignment, kGuestHeapDefaultAlignment);
+  1722: }
+  1723: 
+  1724: uint32_t PS2Runtime::clampGuestHeapBase(uint32_t guestBase) const
+  1725: {
+  1726:     uint32_t normalized = guestBase;
+  1727:     if (normalized >= PS2_RAM_SIZE)
+  1728:     {
+  1729:         normalized &= PS2_RAM_MASK;
+  1730:     }
+  1731:     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1732:     return std::min(normalized, hardLimit);
+  1733: }
+  1734: 
+  1735: uint32_t PS2Runtime::clampGuestHeapLimit(uint32_t guestLimit) const
+  1736: {
+  1737:     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1738:     if (guestLimit == 0u || guestLimit > hardLimit)
+  1739:     {
+  1740:         return hardLimit;
+  1741:     }
+  1742:     return guestLimit;
+  1743: }
+  1744: 
+  1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+  1746: {
+  1747:     uint32_t base = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1748:     uint32_t limit = clampGuestHeapLimit(guestLimit);
+  1749:     if (base == 0u)
+  1750:     {
+  1751:         const uint32_t fallbackBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1752:         base = alignGuestHeapValue(clampGuestHeapBase(fallbackBase), kGuestHeapDefaultAlignment);
+  1753:     }
+  1754: 
+  1755:     if (limit <= base)
+  1756:     {
+  1757:         base = alignGuestHeapValue(clampGuestHeapBase(m_guestHeapSuggestedBase), kGuestHeapDefaultAlignment);
+  1758:         limit = clampGuestHeapLimit(0u);
+  1759:     }
+  1760: 
+  1761:     if (limit <= base)
+  1762:     {
+  1763:         base = 0u;
+  1764:         limit = 0u;
+  1765:     }
+  1766: 
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+  1815:     }
+  1816: 
+  1817:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  1818:     if (allocSize == 0u)
+  1819:     {
+
+=== MATCH: PS2Runtime::clampGuestHeapLimit @ line 1735 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  1727:     if (normalized >= PS2_RAM_SIZE)
+  1728:     {
+  1729:         normalized &= PS2_RAM_MASK;
+  1730:     }
+  1731:     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1732:     return std::min(normalized, hardLimit);
+  1733: }
+  1734: 
+  1735: uint32_t PS2Runtime::clampGuestHeapLimit(uint32_t guestLimit) const
+  1736: {
+  1737:     const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+  1738:     if (guestLimit == 0u || guestLimit > hardLimit)
+  1739:     {
+  1740:         return hardLimit;
+  1741:     }
+  1742:     return guestLimit;
+  1743: }
+  1744: 
+  1745: void PS2Runtime::resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit)
+  1746: {
+  1747:     uint32_t base = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+  1748:     uint32_t limit = clampGuestHeapLimit(guestLimit);
+  1749:     if (base == 0u)
+  1750:     {
+  1751:         const uint32_t fallbackBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+  1752:         base = alignGuestHeapValue(clampGuestHeapBase(fallbackBase), kGuestHeapDefaultAlignment);
+  1753:     }
+  1754: 
+  1755:     if (limit <= base)
+  1756:     {
+  1757:         base = alignGuestHeapValue(clampGuestHeapBase(m_guestHeapSuggestedBase), kGuestHeapDefaultAlignment);
+  1758:         limit = clampGuestHeapLimit(0u);
+  1759:     }
+  1760: 
+  1761:     if (limit <= base)
+  1762:     {
+  1763:         base = 0u;
+  1764:         limit = 0u;
+  1765:     }
+  1766: 
+  1767:     m_guestHeapBlocks.clear();
+  1768:     if (limit > base)
+  1769:     {
+  1770:         m_guestHeapBlocks.push_back({base, limit - base, true});
+  1771:     }
+  1772: 
+  1773:     m_guestHeapBase = base;
+  1774:     m_guestHeapEnd = base;
+  1775:     m_guestHeapLimit = limit;
+  1776:     m_guestHeapConfigured = true;
+  1777: }
+  1778: 
+  1779: void PS2Runtime::ensureGuestHeapInitializedLocked()
+  1780: {
+  1781:     if (m_guestHeapConfigured)
+  1782:     {
+  1783:         return;
+  1784:     }
+  1785: 
+  1786:     const uint32_t suggested = (m_guestHeapSuggestedBase == 0u) ? kGuestHeapDefaultBase : m_guestHeapSuggestedBase;
+  1787:     resetGuestHeapLocked(suggested, clampGuestHeapLimit(0u));
+  1788: }
+  1789: 
+  1790: int32_t PS2Runtime::findGuestHeapBlockIndexLocked(uint32_t guestAddr) const
+  1791: {
+  1792:     const uint32_t normalizedAddr = guestAddr & PS2_RAM_MASK;
+  1793:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1794:     {
+  1795:         const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1796:         if (!block.free && block.addr == normalizedAddr)
+  1797:         {
+  1798:             return static_cast<int32_t>(i);
+  1799:         }
+  1800:     }
+  1801:     return -1;
+  1802: }
+  1803: 
+  1804: uint32_t PS2Runtime::allocateGuestBlockLocked(uint32_t size, uint32_t alignment)
+  1805: {
+  1806:     if (size == 0u)
+  1807:     {
+  1808:         return 0u;
+  1809:     }
+  1810: 
+  1811:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  1812:     if (size > (std::numeric_limits<uint32_t>::max() - (kGuestHeapDefaultAlignment - 1u)))
+  1813:     {
+  1814:         return 0u;
+  1815:     }
+  1816: 
+  1817:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  1818:     if (allocSize == 0u)
+  1819:     {
+  1820:         return 0u;
+  1821:     }
+  1822: 
+  1823:     for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1824:     {
+  1825:         const GuestHeapBlock block = m_guestHeapBlocks[i];
+  1826:         if (!block.free)
+  1827:         {
+  1828:             continue;
+  1829:         }
+  1830: 
+
+=== MATCH: PS2Runtime::guestHeapBase @ line 2066 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  2058:         return;
+  2059:     }
+  2060: 
+  2061:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2062:     ensureGuestHeapInitializedLocked();
+  2063:     freeGuestBlockLocked(guestAddr);
+  2064: }
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2070: }
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+  2089:                   << " requested=0" << std::endl;
+  2090:         return 0u;
+  2091:     }
+  2092: 
+  2093:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  2094:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  2095:     if (allocSize == 0u)
+  2096:     {
+  2097:         std::cerr << "[async-stack-reserve] event=failure reason=aligned_size_zero"
+  2098:                   << " requested=0x" << std::hex << size << std::dec
+  2099:                   << std::endl;
+  2100:         return 0u;
+  2101:     }
+  2102: 
+  2103:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  2104:     uint32_t top = m_asyncCallbackStackTop;
+  2105:     if (top > PS2_RAM_SIZE)
+  2106:     {
+  2107:         top = PS2_RAM_SIZE;
+  2108:     }
+  2109:     top &= ~(kGuestHeapDefaultAlignment - 1u);
+  2110: 
+  2111:     const uint32_t floor = m_asyncCallbackStackFloor;
+  2112:     const uint32_t remainingBefore = top > floor ? top - floor : 0u;
+  2113: 
+  2114:     if (top <= allocSize)
+  2115:     {
+  2116:         std::cerr << "[async-stack-reserve] event=failure reason=top_not_above_allocation"
+  2117:                   << " requested=0x" << std::hex << allocSize
+  2118:                   << " floor=0x" << floor
+  2119:                   << " old_top=0x" << top
+  2120:                   << " remaining=0x" << remainingBefore << std::dec
+  2121:                   << std::endl;
+  2122:         return 0u;
+  2123:     }
+  2124: 
+  2125:     uint32_t base = top - allocSize;
+  2126:     base &= ~(normalizedAlignment - 1u);
+  2127:     if (base < floor || base >= top)
+  2128:     {
+  2129:         std::cerr << "[async-stack-reserve] event=failure"
+  2130:                   << " reason=" << (base < floor ? "below_floor" : "invalid_base")
+  2131:                   << " requested=0x" << std::hex << allocSize
+  2132:                   << " floor=0x" << floor
+  2133:                   << " old_top=0x" << top
+  2134:                   << " candidate_base=0x" << base
+  2135:                   << " remaining=0x" << remainingBefore << std::dec
+  2136:                   << std::endl;
+  2137:         return 0u;
+  2138:     }
+  2139: 
+  2140:     m_asyncCallbackStackTop = base;
+  2141:     const uint32_t returnedSp = top - 0x10u;
+  2142:     const uint32_t remainingAfter = base > floor ? base - floor : 0u;
+  2143: 
+  2144:     std::cerr << "[async-stack-reserve] event=success"
+  2145:               << " requested=0x" << std::hex << size
+  2146:               << " allocated=0x" << allocSize
+  2147:               << " floor=0x" << floor
+  2148:               << " old_top=0x" << top
+  2149:               << " base=0x" << base
+  2150:               << " returned_sp=0x" << returnedSp
+  2151:               << " new_top=0x" << m_asyncCallbackStackTop
+  2152:               << " remaining_before=0x" << remainingBefore
+  2153:               << " remaining_after=0x" << remainingAfter << std::dec
+  2154:               << std::endl;
+  2155: 
+  2156:     return returnedSp;
+  2157: }
+  2158: 
+  2159: void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+  2160: {
+  2161:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+
+=== MATCH: PS2Runtime::guestHeapEnd @ line 2072 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  2064: }
+  2065: 
+  2066: uint32_t PS2Runtime::guestHeapBase() const
+  2067: {
+  2068:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2069:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+  2070: }
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+  2089:                   << " requested=0" << std::endl;
+  2090:         return 0u;
+  2091:     }
+  2092: 
+  2093:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  2094:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  2095:     if (allocSize == 0u)
+  2096:     {
+  2097:         std::cerr << "[async-stack-reserve] event=failure reason=aligned_size_zero"
+  2098:                   << " requested=0x" << std::hex << size << std::dec
+  2099:                   << std::endl;
+  2100:         return 0u;
+  2101:     }
+  2102: 
+  2103:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  2104:     uint32_t top = m_asyncCallbackStackTop;
+  2105:     if (top > PS2_RAM_SIZE)
+  2106:     {
+  2107:         top = PS2_RAM_SIZE;
+  2108:     }
+  2109:     top &= ~(kGuestHeapDefaultAlignment - 1u);
+  2110: 
+  2111:     const uint32_t floor = m_asyncCallbackStackFloor;
+  2112:     const uint32_t remainingBefore = top > floor ? top - floor : 0u;
+  2113: 
+  2114:     if (top <= allocSize)
+  2115:     {
+  2116:         std::cerr << "[async-stack-reserve] event=failure reason=top_not_above_allocation"
+  2117:                   << " requested=0x" << std::hex << allocSize
+  2118:                   << " floor=0x" << floor
+  2119:                   << " old_top=0x" << top
+  2120:                   << " remaining=0x" << remainingBefore << std::dec
+  2121:                   << std::endl;
+  2122:         return 0u;
+  2123:     }
+  2124: 
+  2125:     uint32_t base = top - allocSize;
+  2126:     base &= ~(normalizedAlignment - 1u);
+  2127:     if (base < floor || base >= top)
+  2128:     {
+  2129:         std::cerr << "[async-stack-reserve] event=failure"
+  2130:                   << " reason=" << (base < floor ? "below_floor" : "invalid_base")
+  2131:                   << " requested=0x" << std::hex << allocSize
+  2132:                   << " floor=0x" << floor
+  2133:                   << " old_top=0x" << top
+  2134:                   << " candidate_base=0x" << base
+  2135:                   << " remaining=0x" << remainingBefore << std::dec
+  2136:                   << std::endl;
+  2137:         return 0u;
+  2138:     }
+  2139: 
+  2140:     m_asyncCallbackStackTop = base;
+  2141:     const uint32_t returnedSp = top - 0x10u;
+  2142:     const uint32_t remainingAfter = base > floor ? base - floor : 0u;
+  2143: 
+  2144:     std::cerr << "[async-stack-reserve] event=success"
+  2145:               << " requested=0x" << std::hex << size
+  2146:               << " allocated=0x" << allocSize
+  2147:               << " floor=0x" << floor
+  2148:               << " old_top=0x" << top
+  2149:               << " base=0x" << base
+  2150:               << " returned_sp=0x" << returnedSp
+  2151:               << " new_top=0x" << m_asyncCallbackStackTop
+  2152:               << " remaining_before=0x" << remainingBefore
+  2153:               << " remaining_after=0x" << remainingAfter << std::dec
+  2154:               << std::endl;
+  2155: 
+  2156:     return returnedSp;
+  2157: }
+  2158: 
+  2159: void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+  2160: {
+  2161:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  2162:     const uint32_t oldTop = m_asyncCallbackStackTop;
+  2163:     const uint32_t floor = m_asyncCallbackStackFloor;
+  2164: 
+  2165:     if (end <= floor || base >= m_asyncCallbackStackTop)
+  2166:     {
+  2167:         std::cerr << "[async-stack-exclude] event=no_overlap"
+
+=== MATCH: PS2Runtime::guestHeapLimit @ line 2078 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+  2070: }
+  2071: 
+  2072: uint32_t PS2Runtime::guestHeapEnd() const
+  2073: {
+  2074:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2075:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+  2076: }
+  2077: 
+  2078: uint32_t PS2Runtime::guestHeapLimit() const
+  2079: {
+  2080:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+  2081:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+  2082: }
+  2083: 
+  2084: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+  2085: {
+  2086:     if (size == 0u)
+  2087:     {
+  2088:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+  2089:                   << " requested=0" << std::endl;
+  2090:         return 0u;
+  2091:     }
+  2092: 
+  2093:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+  2094:     const uint32_t allocSize = alignGuestHeapValue(size, kGuestHeapDefaultAlignment);
+  2095:     if (allocSize == 0u)
+  2096:     {
+  2097:         std::cerr << "[async-stack-reserve] event=failure reason=aligned_size_zero"
+  2098:                   << " requested=0x" << std::hex << size << std::dec
+  2099:                   << std::endl;
+  2100:         return 0u;
+  2101:     }
+  2102: 
+  2103:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  2104:     uint32_t top = m_asyncCallbackStackTop;
+  2105:     if (top > PS2_RAM_SIZE)
+  2106:     {
+  2107:         top = PS2_RAM_SIZE;
+  2108:     }
+  2109:     top &= ~(kGuestHeapDefaultAlignment - 1u);
+  2110: 
+  2111:     const uint32_t floor = m_asyncCallbackStackFloor;
+  2112:     const uint32_t remainingBefore = top > floor ? top - floor : 0u;
+  2113: 
+  2114:     if (top <= allocSize)
+  2115:     {
+  2116:         std::cerr << "[async-stack-reserve] event=failure reason=top_not_above_allocation"
+  2117:                   << " requested=0x" << std::hex << allocSize
+  2118:                   << " floor=0x" << floor
+  2119:                   << " old_top=0x" << top
+  2120:                   << " remaining=0x" << remainingBefore << std::dec
+  2121:                   << std::endl;
+  2122:         return 0u;
+  2123:     }
+  2124: 
+  2125:     uint32_t base = top - allocSize;
+  2126:     base &= ~(normalizedAlignment - 1u);
+  2127:     if (base < floor || base >= top)
+  2128:     {
+  2129:         std::cerr << "[async-stack-reserve] event=failure"
+  2130:                   << " reason=" << (base < floor ? "below_floor" : "invalid_base")
+  2131:                   << " requested=0x" << std::hex << allocSize
+  2132:                   << " floor=0x" << floor
+  2133:                   << " old_top=0x" << top
+  2134:                   << " candidate_base=0x" << base
+  2135:                   << " remaining=0x" << remainingBefore << std::dec
+  2136:                   << std::endl;
+  2137:         return 0u;
+  2138:     }
+  2139: 
+  2140:     m_asyncCallbackStackTop = base;
+  2141:     const uint32_t returnedSp = top - 0x10u;
+  2142:     const uint32_t remainingAfter = base > floor ? base - floor : 0u;
+  2143: 
+  2144:     std::cerr << "[async-stack-reserve] event=success"
+  2145:               << " requested=0x" << std::hex << size
+  2146:               << " allocated=0x" << allocSize
+  2147:               << " floor=0x" << floor
+  2148:               << " old_top=0x" << top
+  2149:               << " base=0x" << base
+  2150:               << " returned_sp=0x" << returnedSp
+  2151:               << " new_top=0x" << m_asyncCallbackStackTop
+  2152:               << " remaining_before=0x" << remainingBefore
+  2153:               << " remaining_after=0x" << remainingAfter << std::dec
+  2154:               << std::endl;
+  2155: 
+  2156:     return returnedSp;
+  2157: }
+  2158: 
+  2159: void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+  2160: {
+  2161:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+  2162:     const uint32_t oldTop = m_asyncCallbackStackTop;
+  2163:     const uint32_t floor = m_asyncCallbackStackFloor;
+  2164: 
+  2165:     if (end <= floor || base >= m_asyncCallbackStackTop)
+  2166:     {
+  2167:         std::cerr << "[async-stack-exclude] event=no_overlap"
+  2168:                   << " range_base=0x" << std::hex << base
+  2169:                   << " range_end=0x" << end
+  2170:                   << " floor=0x" << floor
+  2171:                   << " old_top=0x" << oldTop
+  2172:                   << " new_top=0x" << m_asyncCallbackStackTop << std::dec
+  2173:                   << std::endl;
+
+=== ALL m_guestHeapBlocks REFERENCES ===
+   579: m_guestHeapBlocks.clear();
+  1767: m_guestHeapBlocks.clear();
+  1770: m_guestHeapBlocks.push_back({base, limit - base, true});
+  1793: for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1795: const GuestHeapBlock &block = m_guestHeapBlocks[i];
+  1823: for (size_t i = 0; i < m_guestHeapBlocks.size(); ++i)
+  1825: const GuestHeapBlock block = m_guestHeapBlocks[i];
+  1866: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+  1867: m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i),
+  1880: if (m_guestHeapBlocks.empty())
+  1886: while (i < m_guestHeapBlocks.size())
+  1888: GuestHeapBlock &prev = m_guestHeapBlocks[i - 1];
+  1889: GuestHeapBlock &curr = m_guestHeapBlocks[i];
+  1894: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+  1909: m_guestHeapBlocks[static_cast<size_t>(index)].free = true;
+  1989: const uint32_t oldAddr = m_guestHeapBlocks[blockIndex].addr;
+  1990: const uint32_t oldSize = m_guestHeapBlocks[blockIndex].size;
+  1998: m_guestHeapBlocks[blockIndex].size = requestedSize;
+  1999: m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u),
+  2006: if (blockIndex + 1u < m_guestHeapBlocks.size())
+  2008: GuestHeapBlock &next = m_guestHeapBlocks[blockIndex + 1u];
+  2009: const uint64_t blockEnd = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].addr) +
+  2010: static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size);
+  2013: const uint64_t combined = static_cast<uint64_t>(m_guestHeapBlocks[blockIndex].size) +
+  2017: const uint32_t extraNeeded = requestedSize - m_guestHeapBlocks[blockIndex].size;
+  2018: m_guestHeapBlocks[blockIndex].size = requestedSize;
+  2021: m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(blockIndex + 1u));
+
+=== MATCH: PS2Runtime::PS2Runtime @ line 559 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   549:             std::memcpy(s_uploadBuffer.data() + dstOffset, s_scratch.data() + srcOffset, copyRowBytes);
+   550:         }
+   551:     }
+   552: 
+   553:     UpdateTexture(tex, s_uploadBuffer.data());
+   554:     outWidth = width;
+   555:     outHeight = height;
+   556:     s_hasUploadedFrame = true;
+   557: }
+   558: 
+   559: PS2Runtime::PS2Runtime()
+   560: {
+   561:     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+   562:     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+   563: 
+   564:     m_eeScheduler = std::make_unique<EeScheduler>(*this);
+   565: 
+   566:     // Assign rather than memset: R5900Context's constructor zeroes itself and
+   567:     // then applies the COP0 reset values, which a memset here would discard.
+   568:     m_cpuContext = R5900Context{};
+   569: 
+   570:     // R0 is always zero in MIPS
+   571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+   572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+   605: 
+   606: PS2Runtime::~PS2Runtime()
+   607: {
+   608:     try
+   609:     {
+   610:         requestStop();
+   611:         m_iopSubsystem.reset();
+   612:         m_iopHost.reset();
+   613: #if defined(PLATFORM_VITA)
+   614:         m_audioBackend.stopAll();
+   615:         m_audioBackend.setAudioReady(false);
+   616: #else
+   617:         if (IsAudioDeviceReady())
+   618:         {
+   619:             CloseAudioDevice();
+   620:             m_audioBackend.setAudioReady(false);
+   621:         }
+   622: #endif
+   623:         if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   624:         {
+
+=== MATCH: PS2Runtime::reset @ line 697 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   687: {
+   688:     auto scope = m_iopHost->enterCall(nullptr, rdram);
+   689:     m_iopSubsystem->onSifTransfer(transfer);
+   690: }
+   691: 
+   692: void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
+   693: {
+   694:     m_iopSubsystem->runEeCycles(eeCycles);
+   695: }
+   696: 
+   697: void PS2Runtime::resetIop()
+   698: {
+   699:     m_iopSubsystem->reset();
+   700: }
+   701: 
+   702: ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
+   703: {
+   704:     return m_iopSubsystem->debugSnapshot();
+   705: }
+   706: 
+   707: uint32_t PS2Runtime::allocateIopMemory(uint32_t size, uint32_t alignment)
+   708: {
+   709:     return m_iopSubsystem ? m_iopSubsystem->allocateMemory(size, alignment) : 0u;
+   710: }
+   711: 
+   712: bool PS2Runtime::freeIopMemory(uint32_t address)
+   713: {
+   714:     return m_iopSubsystem && m_iopSubsystem->freeMemory(address);
+   715: }
+   716: 
+   717: bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size) const
+   718: {
+   719:     return m_iopSubsystem && m_iopSubsystem->readMemory(address, destination, size);
+   720: }
+   721: 
+   722: bool PS2Runtime::writeIopMemory(uint32_t address, const void *source, size_t size)
+   723: {
+   724:     return m_iopSubsystem && m_iopSubsystem->writeMemory(address, source, size);
+   725: }
+   726: 
+   727: bool PS2Runtime::zeroIopMemory(uint32_t address, size_t size)
+   728: {
+   729:     return m_iopSubsystem && m_iopSubsystem->zeroMemory(address, size);
+   730: }
+   731: 
+   732: bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
+   733: {
+   734:     return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
+   735: }
+   736: 
+   737: bool PS2Runtime::syncCoreSubsystems()
+   738: {
+   739:     uint8_t *const rdram = m_memory.getRDRAM();
+   740:     uint8_t *const gsVram = m_memory.getGSVRAM();
+   741:     if (!rdram || !gsVram)
+   742:     {
+   743:         return false;
+   744:     }
+   745: 
+   746:     if (m_boundRdram == rdram && m_boundGSVram == gsVram)
+   747:     {
+   748:         return true;
+   749:     }
+   750: 
+   751:     m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
+   752:     m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
+   753:                                     { m_gs.processGIFPacket(data, size); });
+   754:     m_memory.setGifArbiter(&m_gifArbiter);
+   755:     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
+   756:                                  {
+   757:                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+   758:                                      if (!cpuContext)
+   759:                                      {
+   760:                                          cpuContext = &m_cpuContext;
+   761:                                      }
+   762:                                      m_vu1.state().dBitEnabled =
+
+=== MATCH: m_guestHeapBase @ line 580 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   570:     // R0 is always zero in MIPS
+   571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+   572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+   605: 
+   606: PS2Runtime::~PS2Runtime()
+   607: {
+   608:     try
+   609:     {
+   610:         requestStop();
+   611:         m_iopSubsystem.reset();
+   612:         m_iopHost.reset();
+   613: #if defined(PLATFORM_VITA)
+   614:         m_audioBackend.stopAll();
+   615:         m_audioBackend.setAudioReady(false);
+   616: #else
+   617:         if (IsAudioDeviceReady())
+   618:         {
+   619:             CloseAudioDevice();
+   620:             m_audioBackend.setAudioReady(false);
+   621:         }
+   622: #endif
+   623:         if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   624:         {
+   625:             m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   626:             m_debugUiInitialized = false;
+   627:         }
+   628: 
+   629:         if (IsWindowReady())
+   630:         {
+   631:             raylib_CloseWindow();
+   632:         }
+   633: 
+   634:         m_loadedModules.clear();
+   635:     }
+   636:     catch (const std::exception &e)
+   637:     {
+   638:         std::cerr << "[~PS2Runtime] cleanup exception: " << e.what() << std::endl;
+   639:     }
+   640:     catch (...)
+   641:     {
+   642:         std::cerr << "[~PS2Runtime] cleanup exception: unknown" << std::endl;
+   643:     }
+   644: }
+   645: 
+
+=== MATCH: m_guestHeapEnd @ line 581 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+   572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+   605: 
+   606: PS2Runtime::~PS2Runtime()
+   607: {
+   608:     try
+   609:     {
+   610:         requestStop();
+   611:         m_iopSubsystem.reset();
+   612:         m_iopHost.reset();
+   613: #if defined(PLATFORM_VITA)
+   614:         m_audioBackend.stopAll();
+   615:         m_audioBackend.setAudioReady(false);
+   616: #else
+   617:         if (IsAudioDeviceReady())
+   618:         {
+   619:             CloseAudioDevice();
+   620:             m_audioBackend.setAudioReady(false);
+   621:         }
+   622: #endif
+   623:         if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   624:         {
+   625:             m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   626:             m_debugUiInitialized = false;
+   627:         }
+   628: 
+   629:         if (IsWindowReady())
+   630:         {
+   631:             raylib_CloseWindow();
+   632:         }
+   633: 
+   634:         m_loadedModules.clear();
+   635:     }
+   636:     catch (const std::exception &e)
+   637:     {
+   638:         std::cerr << "[~PS2Runtime] cleanup exception: " << e.what() << std::endl;
+   639:     }
+   640:     catch (...)
+   641:     {
+   642:         std::cerr << "[~PS2Runtime] cleanup exception: unknown" << std::endl;
+   643:     }
+   644: }
+   645: 
+   646: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+
+=== MATCH: m_guestHeapLimit @ line 582 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+   605: 
+   606: PS2Runtime::~PS2Runtime()
+   607: {
+   608:     try
+   609:     {
+   610:         requestStop();
+   611:         m_iopSubsystem.reset();
+   612:         m_iopHost.reset();
+   613: #if defined(PLATFORM_VITA)
+   614:         m_audioBackend.stopAll();
+   615:         m_audioBackend.setAudioReady(false);
+   616: #else
+   617:         if (IsAudioDeviceReady())
+   618:         {
+   619:             CloseAudioDevice();
+   620:             m_audioBackend.setAudioReady(false);
+   621:         }
+   622: #endif
+   623:         if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   624:         {
+   625:             m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   626:             m_debugUiInitialized = false;
+   627:         }
+   628: 
+   629:         if (IsWindowReady())
+   630:         {
+   631:             raylib_CloseWindow();
+   632:         }
+   633: 
+   634:         m_loadedModules.clear();
+   635:     }
+   636:     catch (const std::exception &e)
+   637:     {
+   638:         std::cerr << "[~PS2Runtime] cleanup exception: " << e.what() << std::endl;
+   639:     }
+   640:     catch (...)
+   641:     {
+   642:         std::cerr << "[~PS2Runtime] cleanup exception: unknown" << std::endl;
+   643:     }
+   644: }
+   645: 
+   646: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+   647: {
+
+=== MATCH: m_guestHeapSuggestedBase @ line 583 ===
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp
+   573:     m_cpuContext.vu0_q = 1.0f;
+   574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+   575: 
+   576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+   577: 
+   578:     m_loadedModules.clear();
+   579:     m_guestHeapBlocks.clear();
+   580:     m_guestHeapBase = kGuestHeapDefaultBase;
+   581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+   582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   583:     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+   584:     m_guestHeapConfigured = false;
+   585:     m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+   586:     m_asyncCallbackStackTop = PS2_RAM_SIZE;
+   587: }
+   588: 
+   589: void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+   590:                                      DebugUiCallback drawCallback,
+   591:                                      DebugUiCallback shutdownCallback,
+   592:                                      void *userData)
+   593: {
+   594:     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   595:     {
+   596:         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   597:         m_debugUiInitialized = false;
+   598:     }
+   599: 
+   600:     m_debugUiInitCallback = initCallback;
+   601:     m_debugUiDrawCallback = drawCallback;
+   602:     m_debugUiShutdownCallback = shutdownCallback;
+   603:     m_debugUiUserData = userData;
+   604: }
+   605: 
+   606: PS2Runtime::~PS2Runtime()
+   607: {
+   608:     try
+   609:     {
+   610:         requestStop();
+   611:         m_iopSubsystem.reset();
+   612:         m_iopHost.reset();
+   613: #if defined(PLATFORM_VITA)
+   614:         m_audioBackend.stopAll();
+   615:         m_audioBackend.setAudioReady(false);
+   616: #else
+   617:         if (IsAudioDeviceReady())
+   618:         {
+   619:             CloseAudioDevice();
+   620:             m_audioBackend.setAudioReady(false);
+   621:         }
+   622: #endif
+   623:         if (m_debugUiInitialized && m_debugUiShutdownCallback)
+   624:         {
+   625:             m_debugUiShutdownCallback(*this, m_debugUiUserData);
+   626:             m_debugUiInitialized = false;
+   627:         }
+   628: 
+   629:         if (IsWindowReady())
+   630:         {
+   631:             raylib_CloseWindow();
+   632:         }
+   633: 
+   634:         m_loadedModules.clear();
+   635:     }
+   636:     catch (const std::exception &e)
+   637:     {
+   638:         std::cerr << "[~PS2Runtime] cleanup exception: " << e.what() << std::endl;
+   639:     }
+   640:     catch (...)
+   641:     {
+   642:         std::cerr << "[~PS2Runtime] cleanup exception: unknown" << std::endl;
+   643:     }
+   644: }
+   645: 
+   646: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+   647: {
+   648:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+
+=== GENERATED FUNCTION NOT FOUND: malloc_0x381970.cpp ===
+CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\malloc_0x381970.cpp
+
+=== GENERATED FUNCTION NOT FOUND: _malloc_r_0x381c00.cpp ===
+CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_malloc_r_0x381c00.cpp
+
+=== GENERATED FUNCTION NOT FOUND: _sbrk_r_0x382660.cpp ===
+CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\_sbrk_r_0x382660.cpp
+
+=== GENERATED FUNCTION NOT FOUND: sbrk_0x38b4c8.cpp ===
+CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\sbrk_0x38b4c8.cpp
+
+=== GENERATED FUNCTION NOT FOUND: ps2___builtin_new_0x37ff10.cpp ===
+CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_new_0x37ff10.cpp
+
+=== GENERATED FUNCTION NOT FOUND: ps2___builtin_vec_new_0x3800b0.cpp ===
+CANDIDATE: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ps2___builtin_vec_new_0x3800b0.cpp
+
+=== MEMINITTEMPBUFFER LOCATION SEARCH ===
+FOUND: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memInitTempBuffer__Fv_0x3451c8.cpp
+
+=== MEMINITTEMPBUFFER SOURCE ===
+PATH: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\memInitTempBuffer__Fv_0x3451c8.cpp
+SIZE: 8196
+LINES: 210
+     1: #include <stdexcept>
+     2: #include "ps2_runtime_macros.h"
+     3: #include "ps2_runtime.h"
+     4: #include <ps2_recompiled_functions.h>
+     5: #include <ps2_recompiled_stubs.h>
+     6: 
+     7: #include "ps2_syscalls.h"
+     8: #include "ps2_stubs.h"
+     9: 
+    10: #ifdef PS2_FUNCTION_LOG_TRACKER
+    11: #include "ps2_log.h"
+    12: #endif
+    13: 
+    14: // Function: memInitTempBuffer__Fv
+    15: // Address: 0x3451c8 - 0x345248
+    16: void memInitTempBuffer__Fv_0x3451c8(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+    17: #ifdef PS2_FUNCTION_LOG_TRACKER
+    18:     PS_LOG_ENTRY("memInitTempBuffer__Fv_0x3451c8");
+    19: #endif
+    20: 
+    21:     switch (ctx->pc) {
+    22:         case 0x3451e0u: goto label_3451e0;
+    23:         case 0x3451ecu: goto label_3451ec;
+    24:         case 0x3451fcu: goto label_3451fc;
+    25:         case 0x345214u: goto label_345214;
+    26:         case 0x345228u: goto label_345228;
+    27:         case 0x345238u: goto label_345238;
+    28:         default: break;
+    29:     }
+    30: 
+    31:     ctx->pc = 0x3451c8u;
+    32: 
+    33:     // 0x3451c8: 0x27bdfff0  addiu       $sp, $sp, -0x10
+    34:     ctx->pc = 0x3451c8u;
+    35:     SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 4294967280));
+    36:     // 0x3451cc: 0x8f82df10  lw          $v0, -0x20F0($gp)
+    37:     ctx->pc = 0x3451ccu;
+    38:     SET_GPR_S32(ctx, 2, (int32_t)READ32(ADD32(GPR_U32(ctx, 28), 4294958864)));
+    39:     // 0x3451d0: 0x10400003  beqz        $v0, . + 4 + (0x3 << 2)
+    40:     ctx->pc = 0x3451D0u;
+    41:     {
+    42:         const bool branch_taken_0x3451d0 = (GPR_U64(ctx, 2) == GPR_U64(ctx, 0));
+    43:         ctx->pc = 0x3451D4u;
+    44:         ctx->in_delay_slot = true;
+    45:         ctx->branch_pc = 0x3451D0u;
+    46:         // 0x3451d4: 0xffbf0000  sd          $ra, 0x0($sp) (Delay Slot)
+    47:         WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 31));
+    48:         ctx->in_delay_slot = false;
+    49:         if (branch_taken_0x3451d0) {
+    50:             ctx->pc = 0x3451E0u;
+    51:             goto label_3451e0;
+    52:         }
+    53:     }
+    54:     ctx->pc = 0x3451D8u;
+    55:     // 0x3451d8: 0xc0d145e  jal         func_345178
+    56:     ctx->pc = 0x3451D8u;
+    57:     SET_GPR_U32(ctx, 31, 0x3451E0u);
+    58:     ctx->pc = 0x345178u;
+    59:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x345178u, 0x3451D8u, 0x3451E0u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    60:         return;
+    61:     }
+    62:     ctx->pc = 0x3451E0u;
+    63: label_3451e0:
+    64:     // 0x3451e0: 0x3c040007  lui         $a0, 0x7
+    65:     ctx->pc = 0x3451e0u;
+    66:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)7 << 16));
+    67:     // 0x3451e4: 0xc0e002c  jal         func_3800B0
+    68:     ctx->pc = 0x3451E4u;
+    69:     SET_GPR_U32(ctx, 31, 0x3451ECu);
+    70:     ctx->pc = 0x3451E8u;
+    71:     ctx->in_delay_slot = true;
+    72:     ctx->branch_pc = 0x3451E4u;
+    73:     // 0x3451e8: 0x3484fff0  ori         $a0, $a0, 0xFFF0 (Delay Slot)
+    74:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)65520);
+    75:     ctx->in_delay_slot = false;
+    76:     ctx->pc = 0x3800B0u;
+    77:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x3451E4u, 0x3451ECu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+    78:         return;
+    79:     }
+    80:     ctx->pc = 0x3451ECu;
+    81: label_3451ec:
+    82:     // 0x3451ec: 0x14400009  bnez        $v0, . + 4 + (0x9 << 2)
+    83:     ctx->pc = 0x3451ECu;
+    84:     {
+    85:         const bool branch_taken_0x3451ec = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+    86:         ctx->pc = 0x3451F0u;
+    87:         ctx->in_delay_slot = true;
+    88:         ctx->branch_pc = 0x3451ECu;
+    89:         // 0x3451f0: 0xaf82df10  sw          $v0, -0x20F0($gp) (Delay Slot)
+    90:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958864), GPR_U32(ctx, 2));
+    91:         ctx->in_delay_slot = false;
+    92:         if (branch_taken_0x3451ec) {
+    93:             ctx->pc = 0x345214u;
+    94:             goto label_345214;
+    95:         }
+    96:     }
+    97:     ctx->pc = 0x3451F4u;
+    98:     // 0x3451f4: 0xc0d4bd4  jal         func_352F50
+    99:     ctx->pc = 0x3451F4u;
+   100:     SET_GPR_U32(ctx, 31, 0x3451FCu);
+   101:     ctx->pc = 0x352F50u;
+   102:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352F50u, 0x3451F4u, 0x3451FCu, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   103:         return;
+   104:     }
+   105:     ctx->pc = 0x3451FCu;
+   106: label_3451fc:
+   107:     // 0x3451fc: 0x3c050043  lui         $a1, 0x43
+   108:     ctx->pc = 0x3451fcu;
+   109:     SET_GPR_S32(ctx, 5, (int32_t)((uint32_t)67 << 16));
+   110:     // 0x345200: 0x3c060007  lui         $a2, 0x7
+   111:     ctx->pc = 0x345200u;
+   112:     SET_GPR_S32(ctx, 6, (int32_t)((uint32_t)7 << 16));
+   113:     // 0x345204: 0x40202d  daddu       $a0, $v0, $zero
+   114:     ctx->pc = 0x345204u;
+   115:     SET_GPR_U64(ctx, 4, (uint64_t)GPR_U64(ctx, 2) + (uint64_t)GPR_U64(ctx, 0));
+   116:     // 0x345208: 0x24a5bd70  addiu       $a1, $a1, -0x4290
+   117:     ctx->pc = 0x345208u;
+   118:     SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 4294950256));
+   119:     // 0x34520c: 0xc0d4ac6  jal         func_352B18
+   120:     ctx->pc = 0x34520Cu;
+   121:     SET_GPR_U32(ctx, 31, 0x345214u);
+   122:     ctx->pc = 0x345210u;
+   123:     ctx->in_delay_slot = true;
+   124:     ctx->branch_pc = 0x34520Cu;
+   125:     // 0x345210: 0x34c6fff0  ori         $a2, $a2, 0xFFF0 (Delay Slot)
+   126:     SET_GPR_U64(ctx, 6, GPR_U64(ctx, 6) | (uint64_t)(uint16_t)65520);
+   127:     ctx->in_delay_slot = false;
+   128:     ctx->pc = 0x352B18u;
+   129:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x352B18u, 0x34520Cu, 0x345214u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   130:         return;
+   131:     }
+   132:     ctx->pc = 0x345214u;
+   133: label_345214:
+   134:     // 0x345214: 0x8f84df18  lw          $a0, -0x20E8($gp)
+   135:     ctx->pc = 0x345214u;
+   136:     SET_GPR_S32(ctx, 4, (int32_t)READ32(ADD32(GPR_U32(ctx, 28), 4294958872)));
+   137:     // 0x345218: 0x10800004  beqz        $a0, . + 4 + (0x4 << 2)
+   138:     ctx->pc = 0x345218u;
+   139:     {
+   140:         const bool branch_taken_0x345218 = (GPR_U64(ctx, 4) == GPR_U64(ctx, 0));
+   141:         ctx->pc = 0x34521Cu;
+   142:         ctx->in_delay_slot = true;
+   143:         ctx->branch_pc = 0x345218u;
+   144:         // 0x34521c: 0xaf80df14  sw          $zero, -0x20EC($gp) (Delay Slot)
+   145:         WRITE32(ADD32(GPR_U32(ctx, 28), 4294958868), GPR_U32(ctx, 0));
+   146:         ctx->in_delay_slot = false;
+   147:         if (branch_taken_0x345218) {
+   148:             ctx->pc = 0x34522Cu;
+   149:             goto label_34522c;
+   150:         }
+   151:     }
+   152:     ctx->pc = 0x345220u;
+   153:     // 0x345220: 0xc0e000e  jal         func_380038
+   154:     ctx->pc = 0x345220u;
+   155:     SET_GPR_U32(ctx, 31, 0x345228u);
+   156:     ctx->pc = 0x380038u;
+   157:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x380038u, 0x345220u, 0x345228u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   158:         return;
+   159:     }
+   160:     ctx->pc = 0x345228u;
+   161: label_345228:
+   162:     // 0x345228: 0xaf80df18  sw          $zero, -0x20E8($gp)
+   163:     ctx->pc = 0x345228u;
+   164:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 0));
+   165: label_34522c:
+   166:     // 0x34522c: 0x3c040003  lui         $a0, 0x3
+   167:     ctx->pc = 0x34522cu;
+   168:     SET_GPR_S32(ctx, 4, (int32_t)((uint32_t)3 << 16));
+   169:     // 0x345230: 0xc0e002c  jal         func_3800B0
+   170:     ctx->pc = 0x345230u;
+   171:     SET_GPR_U32(ctx, 31, 0x345238u);
+   172:     ctx->pc = 0x345234u;
+   173:     ctx->in_delay_slot = true;
+   174:     ctx->branch_pc = 0x345230u;
+   175:     // 0x345234: 0x34840d40  ori         $a0, $a0, 0xD40 (Delay Slot)
+   176:     SET_GPR_U64(ctx, 4, GPR_U64(ctx, 4) | (uint64_t)(uint16_t)3392);
+   177:     ctx->in_delay_slot = false;
+   178:     ctx->pc = 0x3800B0u;
+   179:     if (!runtime->dispatchGuestBranch(rdram, ctx, 0x3800B0u, 0x345230u, 0x345238u, PS2Runtime::GuestBranchKind::DirectCall, "JAL")) {
+   180:         return;
+   181:     }
+   182:     ctx->pc = 0x345238u;
+   183: label_345238:
+   184:     // 0x345238: 0xdfbf0000  ld          $ra, 0x0($sp)
+   185:     ctx->pc = 0x345238u;
+   186:     SET_GPR_U64(ctx, 31, READ64(ADD32(GPR_U32(ctx, 29), 0)));
+   187:     // 0x34523c: 0xaf82df18  sw          $v0, -0x20E8($gp)
+   188:     ctx->pc = 0x34523cu;
+   189:     WRITE32(ADD32(GPR_U32(ctx, 28), 4294958872), GPR_U32(ctx, 2));
+   190:     // 0x345240: 0x3e00008  jr          $ra
+   191:     ctx->pc = 0x345240u;
+   192:     {
+   193:         const uint32_t jumpTarget = GPR_U32(ctx, 31);
+   194:         ctx->pc = 0x345244u;
+   195:         ctx->in_delay_slot = true;
+   196:         ctx->branch_pc = 0x345240u;
+   197:         // 0x345244: 0x27bd0010  addiu       $sp, $sp, 0x10 (Delay Slot)
+   198:         SET_GPR_S32(ctx, 29, (int32_t)ADD32(GPR_U32(ctx, 29), 16));
+   199:         ctx->in_delay_slot = false;
+   200:         ctx->pc = jumpTarget;
+   201:         #if defined(PS2X_STRICT_RETURN_DIAGNOSTICS) && PS2X_STRICT_RETURN_DIAGNOSTICS
+   202:         (void)runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0x345240u, 0u, PS2Runtime::GuestBranchKind::Return, "JR $ra");
+   203:         return;
+   204:         #else
+   205:         ctx->pc = jumpTarget;
+   206:         return;
+   207:         #endif
+   208:     }
+   209:     ctx->pc = 0x345248u;
+   210: }
+
+=== GENERATED SOURCE SEARCH FOR ALLOCATION SIZES ===
+PATTERN [458736] MATCHES: 0
+PATTERN [200000] MATCHES: 1132
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ActivateFullScreen__16engLoadIndicatorb_0x2e6480.cpp:98: // 0x2e64d0: 0x1200000b  beqz        $s0, . + 4 + (0xB << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\adjustForCameraCollisions__6CameraP8Vector3dT1_0x1087f0.cpp:76: // 0x108830: 0xc6200000  lwc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:243: // 0x19a758: 0x12000007  beqz        $s0, . + 4 + (0x7 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_processCommandCase__FP9ObjHandleP10HeaderCase_0x19abb8.cpp:5146: // 0x19b930: 0x52000005  beql        $s0, $zero, . + 4 + (0x5 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\birdBeamDestroy__10SfxManager_0x24d338.cpp:40: // 0x24d344: 0x12000009  beqz        $s0, . + 4 + (0x9 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\birdBeamDestroy__10SfxManager_0x24d338.cpp:112: // 0x24d370: 0x1200000a  beqz        $s0, . + 4 + (0xA << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\birdBeam__10SfxManagerP7Point4dffiUiPUcUif_0x23f0f0.cpp:1859: // 0x23f8f0: 0x1200000c  beqz        $s0, . + 4 + (0xC << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\birdLadderSetCollision__FP6Mscobjb_0x1ee238.cpp:363: // 0x1ee3a4: 0x12000003  beqz        $s0, . + 4 + (0x3 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\birdLadderUpdate__FP6Mscobj_0x1ee5d0.cpp:769: // 0x1ee7e8: 0x1200000a  beqz        $s0, . + 4 + (0xA << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\birdTrigger_RunAway__Fv_0x1f3680.cpp:288: // 0x1f3754: 0x1200000b  beqz        $s0, . + 4 + (0xB << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Build__7tCamerai_0x3506e0.cpp:544: // 0x35095c: 0xe4200000  swc1        $f0, 0x0($at)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Build__7tCamerai_0x3506e0.cpp:595: // 0x3509a0: 0xc4200000  lwc1        $f0, 0x0($at)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Build__7tCamerai_0x3506e0.cpp:1217: // 0x350cb0: 0xc6200000  lwc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\changeMesh__8EngObj3DPCcb_0x2f4d70.cpp:77: // 0x2f4da4: 0x12000003  beqz        $s0, . + 4 + (0x3 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkAttachToParent__5Obj3D_0x16c0c8.cpp:857: // 0x16c3a4: 0x52000006  beql        $s0, $zero, . + 4 + (0x6 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkAttachToParent__5Obj3D_0x16c0c8.cpp:2879: // 0x16cad0: 0xc6200000  lwc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkCollision__10ObjManagerP9ObjHandleT1_0x17a650.cpp:212: // 0x17a6d4: 0x12000008  beqz        $s0, . + 4 + (0x8 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkGroundCollisions__8ColliderRC7Point4dR7Point4d_0x18a1f8.cpp:3017: // 0x18ac9c: 0x12000009  beqz        $s0, . + 4 + (0x9 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkGroundCollisions__8ColliderRC7Point4dR7Point4d_0x18a1f8.cpp:3054: // 0x18acb4: 0x12000003  beqz        $s0, . + 4 + (0x3 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkGroupStealthLock__6PlayerP9ObjHandle_0x203a30.cpp:1062: // 0x203d2c: 0x1200000e  beqz        $s0, . + 4 + (0xE << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkGroupStealthLock__6PlayerP9ObjHandle_0x203a30.cpp:1273: // 0x203dc8: 0x5200000c  beql        $s0, $zero, . + 4 + (0xC << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkGroupStealthLock__6PlayerP9ObjHandle_0x203a30.cpp:1569: // 0x203e90: 0x1200000d  beqz        $s0, . + 4 + (0xD << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkLevelObjCollisions__8ColliderRC7Point4dR7Point4d_0x189958.cpp:186: // 0x189a0c: 0x1200000b  beqz        $s0, . + 4 + (0xB << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkObjCylinderCollision__8ColliderP5Obj3DP12ObjCollision_0x18cc90.cpp:1539: // 0x18d174: 0xae200000  sw          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkObjCylinderCollision__8ColliderP5Obj3DP12ObjCollision_0x18cc90.cpp:2819: // 0x18d66c: 0xae200000  sw          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkObjCylinderCollision__8ColliderP5Obj3DP12ObjCollision_0x18cc90.cpp:3107: // 0x18d768: 0xe6200000  swc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkObjVolumeCollision__8ColliderUiP5Obj3DP12ObjCollision_0x18d870.cpp:779: // 0x18db28: 0x12000009  beqz        $s0, . + 4 + (0x9 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkRemoveObjs__10ObjManager_0x17afc0.cpp:545: // 0x17b130: 0x1200000a  beqz        $s0, . + 4 + (0xA << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\checkTweenObjVolumeCollision__8ColliderUiP5Obj3DP12ObjCollision_0x18db78.cpp:1272: // 0x18e0b0: 0x12000009  beqz        $s0, . + 4 + (0x9 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\chrInitAcosTable__Fv_0x2fc068.cpp:105: // 0x2fc0c0: 0xe6200000  swc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:115: // 0x355148: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:148: // 0x355174: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:311: // 0x3551e4: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:350: // 0x355218: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:458: // 0x3552a8: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:491: // 0x3552d4: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Clear__13sysDisplayEnvUi_0x3550e8.cpp:512: // 0x3552f0: 0xfe200000  sd          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\closeToBigHorn__3Npc_0x1c7550.cpp:209: // 0x1c75fc: 0xc6200000  lwc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\CollectTriggers__17envTriggerManagerPC8Vector4dT1PUsi_0x33d238.cpp:119: // 0x33d280: 0xc7200000  lwc1        $f0, 0x0($t9)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\CollectTriggers__17envTriggerManagerPC8Vector4dT1PUsi_0x33d238.cpp:338: // 0x33d34c: 0xc7200000  lwc1        $f0, 0x0($t9)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkAttackBoneCollisionEffect__FP9ObjHandleT0UsP12ObjCollision_0x18f6f8.cpp:1937: // 0x18fd14: 0xc5200000  lwc1        $f0, 0x0($t1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkAttackBoneCollisionEffect__FP9ObjHandleT0UsP12ObjCollision_0x18f6f8.cpp:2460: // 0x18ff2c: 0xc5200000  lwc1        $f0, 0x0($t1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkAttackCollisionVsAllObj__FP9ObjHandle_0x191d78.cpp:66: // 0x191da4: 0x1200000d  beqz        $s0, . + 4 + (0xD << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkAttackCollision__FP9ObjHandleT0_0x191a90.cpp:378: // 0x191b94: 0x12000003  beqz        $s0, . + 4 + (0x3 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkNetVelocity__FP9ObjHandleT0P12ObjCollision_0x191f08.cpp:527: // 0x1920cc: 0xc6200000  lwc1        $f0, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collis_checkHierEnvCollisions__FP4HierRC7Point4dR7Point4dP8Vector3dPUc7eWeaponPb_0x192478.cpp:644: // 0x19268c: 0x12000007  beqz        $s0, . + 4 + (0x7 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collis_checkHierEnvCollisions__FP4HierRC7Point4dR7Point4dP8Vector3dPUc7eWeaponPb_0x192478.cpp:796: // 0x1926d8: 0x12000007  beqz        $s0, . + 4 + (0x7 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collis_checkHierEnvCollisions__FP4HierRC7Point4dR7Point4dP8Vector3dPUc7eWeaponPb_0x192478.cpp:1089: // 0x1927c0: 0xae200000  sw          $zero, 0x0($s1)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\command_checkGroundAttack__FP9ObjHandleP10HeaderCase_0x1988e0.cpp:1100: // 0x198c30: 0x12000007  beqz        $s0, . + 4 + (0x7 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\command_checkKeyF__FP5ActorP10HeaderCase_0x197590.cpp:322: // 0x19765c: 0x12000008  beqz        $s0, . + 4 + (0x8 << 2)
+PATTERN [0x6FFF0] MATCHES: 0
+PATTERN [0x30D40] MATCHES: 17
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\getNearestWayposWithType__13WayposManagerP7Point4dUcff_0x1d3028.cpp:47: // 0x1d3038: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\MaskfogLevBBB__10SfxManagerP13sfxFogSystemsUc_0x24e708.cpp:51: // 0x24e720: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ParseGlobalTextureFile__FPcT0UcPPc_0x318c78.cpp:65: // 0x318c90: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetParticleAlphaMode__13GenericSystemUcUcUcUc_0x312a00.cpp:51: // 0x312a14: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2508: // 0x30d400: 0x50400001  beql        $v0, $zero, . + 4 + (0x1 << 2)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2509: ctx->pc = 0x30D400u;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2511: const bool branch_taken_0x30d400 = (GPR_U64(ctx, 2) == GPR_U64(ctx, 0));
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2512: if (branch_taken_0x30d400) {
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2513: ctx->pc = 0x30D404u;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2515: ctx->branch_pc = 0x30D400u;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2516: // 0x30d404: 0x1cd  break       0, 7 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2519: ctx->pc = 0x30D408u;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2523: ctx->pc = 0x30D408u;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2525: // 0x30d408: 0xc7a10020  lwc1        $f1, 0x20($sp)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2526: ctx->pc = 0x30d408u;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2528: // 0x30d40c: 0x1810  mfhi        $v1
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerPC7Point4d_0x30c960.cpp:2529: ctx->pc = 0x30d40cu;
+PATTERN [0x6FFF] MATCHES: 0
+PATTERN [0x30D] MATCHES: 2430
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddTransparentStrip__9envYModelP16envYPolysetStripUcP10tRenderEnv_0x32a620.cpp:43: // 0x32a62c: 0x30d300ff  andi        $s3, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\BeginDraw__16engLoadIndicatorRPUci_0x2e4520.cpp:77: // 0x2e454c: 0x30d30001  andi        $s3, $a2, 0x1 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkAttackBoneCollisionDamage__FP9ObjHandleT0UsP12ObjCollision_0x18ee68.cpp:87: // 0x18ee7c: 0x30d4ffff  andi        $s4, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\collider_checkAttackBoneVsShapeCollision__FP9ObjHandleT0UsP12ObjCollision_0x190f88.cpp:47: // 0x190f94: 0x30d4ffff  andi        $s4, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\CreateFileSystemSema__13FileInterface_0x357fa0.cpp:131: // 0x357ff8: 0x24a5cf30  addiu       $a1, $a1, -0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\createSplash__10SfxManagerP7Point4dUc_0x2253a0.cpp:53: // 0x2253b8: 0x30d000ff  andi        $s0, $a2, 0xFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\CreateSystem__15ParticleManager15eParticleSystemUsi_0x3110e0.cpp:55: // 0x3110f8: 0x30d4ffff  andi        $s4, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\DrawCell__7envGridP10tRenderEnvffffUcUcUc_0x320188.cpp:59: // 0x3201a8: 0x30d700ff  andi        $s7, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\DrawCube__FRC7Point4dRC6MatrixUcUcUcUcPC6MatrixRC8CullData_0x337140.cpp:49: // 0x337154: 0x30d700ff  andi        $s7, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\drawFogLayer1__FG8Vector3dT0UcUcUcUcUcffff_0x232530.cpp:68: // 0x232544: 0x30de00ff  andi        $fp, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\drawFogLayer2__FG8Vector3dT0UcUcUcUcUcffff_0x2336d0.cpp:62: // 0x2336ec: 0x30de00ff  andi        $fp, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\drawFogLayer__FG8Vector3dT0UcUcUcUcUc_0x231a60.cpp:50: // 0x231a70: 0x30d300ff  andi        $s3, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\DrawScreenBorder__16engLoadIndicatorRPUcUc_0x2e5778.cpp:81: // 0x2e57bc: 0x30d100ff  andi        $s1, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\EnterFSCriticalSection__13FileInterface_0x357f28.cpp:129: // 0x357f7c: 0x24a5cf30  addiu       $a1, $a1, -0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetFileSize__13FileInterfacePCci_0x357c80.cpp:269: // 0x357ce8: 0x24a5cf30  addiu       $a1, $a1, -0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\GetFileSize__13FileInterfacePCci_0x357c80.cpp:280: // 0x357ce8: 0x24a5cf30  addiu       $a1, $a1, -0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\getNearestWayposWithType__13WayposManagerP7Point4dUcff_0x1d3028.cpp:47: // 0x1d3038: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\getPathStartWaypos__13WayposManagerP4_ObjUsUc_0x1d3220.cpp:47: // 0x1d322c: 0x30d7ffff  andi        $s7, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\knockb_canDislocateTorso__FP9ObjHandle_0x1ab190.cpp:157: // 0x1ab200: 0x30d000ff  andi        $s0, $a2, 0xFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\knockb_checkDislocate__FP9ObjHandle_0x1a9388.cpp:667: // 0x1a9540: 0x30d200ff  andi        $s2, $a2, 0xFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\knockb_checkDislocate__FP9ObjHandle_0x1a9388.cpp:2482: // 0x1a9a20: 0x30d000ff  andi        $s0, $a2, 0xFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadFile__13FileInterfacePCciPvPFPv_vT3_0x357da0.cpp:320: // 0x357e20: 0x24a5cf30  addiu       $a1, $a1, -0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\LoadFile__13FileInterfacePCciPvPFPv_vT3_0x357da0.cpp:331: // 0x357e20: 0x24a5cf30  addiu       $a1, $a1, -0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\MakeTransparent__15texVramManager2RC12IColorVectorUcR15texAlignedImage_0x33ed20.cpp:493: // 0x33ee74: 0x30d3ffff  andi        $s3, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\MaskfogLevBBB__10SfxManagerP13sfxFogSystemsUc_0x24e708.cpp:51: // 0x24e720: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\mcgBuildMainFileSummary__FR21GameSaveBufferSummaryiUsb_0x2ca2d0.cpp:271: // 0x2ca348: 0x30d2ffff  andi        $s2, $a2, 0xFFFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\mcgBuildMainFileSummary__FR21GameSaveBufferSummaryiUsb_0x2ca2d0.cpp:283: // 0x2ca348: 0x30d2ffff  andi        $s2, $a2, 0xFFFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ParseBootFur__23chrSpecialVertexManagerPUcUs_0x2ff9b8.cpp:47: // 0x2ff9d0: 0x30d0ffff  andi        $s0, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ParseFur__23modSpecialVertexManagerPUcUs_0x2eeca0.cpp:47: // 0x2eecb8: 0x30d0ffff  andi        $s0, $a2, 0xFFFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ParseGlobalTextureFile__FPcT0UcPPc_0x318c78.cpp:65: // 0x318c90: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ParseTriggerChunk__17envTriggerManagerPUcUc_0x33cf10.cpp:53: // 0x33cf28: 0x30d000ff  andi        $s0, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\primDrawLine__FP7Point4dT0UcUcUcUcRC8Vector2d_0x343928.cpp:74: // 0x343954: 0x30d200ff  andi        $s2, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\sCreate__17modModelResourcesPCc_0x2e6638.cpp:421: // 0x2e66e0: 0x24a530d0  addiu       $a1, $a1, 0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\sCreate__17modModelResourcesPCc_0x2e6638.cpp:432: // 0x2e66e0: 0x24a530d0  addiu       $a1, $a1, 0x30D0 (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Send8HTexture__16envTextureLoaderUcUc_0x33cdd0.cpp:64: // 0x33cdf8: 0x30d200ff  andi        $s2, $a2, 0xFF (Delay Slot)
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetAllTimerColors__11sysProfilerUcUcUcUc_0x104748.cpp:68: // 0x10477c: 0x30d200ff  andi        $s2, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\setColor__8EngObj3DUcUcUcUc_0x2f3d20.cpp:44: // 0x2f3d34: 0x30d500ff  andi        $s5, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\SetParticleAlphaMode__13GenericSystemUcUcUcUc_0x312a00.cpp:51: // 0x312a14: 0x30d400ff  andi        $s4, $a2, 0xFF
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:15: // Address: 0x30d930 - 0x30e9b8
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:16: void Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930(uint8_t* rdram, R5900Context* ctx, PS2Runtime *runtime) {
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:18: PS_LOG_ENTRY("Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930");
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:22: case 0x30dabcu: goto label_30dabc;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:23: case 0x30dadcu: goto label_30dadc;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:24: case 0x30dbbcu: goto label_30dbbc;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:25: case 0x30dc98u: goto label_30dc98;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:26: case 0x30dcbcu: goto label_30dcbc;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:27: case 0x30dd60u: goto label_30dd60;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:28: case 0x30de78u: goto label_30de78;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:29: case 0x30df90u: goto label_30df90;
+D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Setup__10LeafSystemP15ParticleManagerP8EdSystem_0x30d930.cpp:43: ctx->pc = 0x30d930u;
+
+=== V92 TRACE — ALL MALLOC EVENTS WITH ±8 LINES ===
+
+MALLOC EVENT LINE 13878
+ 13870: [trace-dispatch] 13868 kind=1 src=0x1000dc tgt=0x351c78
+ 13871: [trace-dispatch] 13869 kind=1 src=0x351ccc tgt=0x2bdcb8
+ 13872: [trace-dispatch] 13870 kind=1 src=0x100198 tgt=0x2e0388
+ 13873: [trace-dispatch] 13871 kind=1 src=0x2e04a0 tgt=0x35a6e8
+ 13874: [trace-dispatch] 13872 kind=1 src=0x2e04a8 tgt=0x344bc0
+ 13875: [trace-dispatch] 13873 kind=1 src=0x344bc8 tgt=0x3451c8
+ 13876: [trace-dispatch] 13874 kind=1 src=0x3451e4 tgt=0x3800b0
+ 13877: [trace-dispatch] 13875 kind=1 src=0x3800b8 tgt=0x37ff10
+ 13878: [trace-dispatch] 13876 kind=1 src=0x37ff2c tgt=0x381970
+ 13879: [trace-dispatch] 13877 kind=1 src=0x345230 tgt=0x3800b0
+ 13880: [trace-dispatch] 13878 kind=1 src=0x3800b8 tgt=0x37ff10
+ 13881: [trace-dispatch] 13879 kind=1 src=0x37ff2c tgt=0x381970
+ 13882: [trace-dispatch] 13880 kind=1 src=0x37ff58 tgt=0x37db60
+ 13883: [trace-dispatch] 13881 kind=1 src=0x37db68 tgt=0x381970
+ 13884: [trace-dispatch] 13882 kind=3 src=0x37ff84 tgt=0x37fe18
+ 13885: [trace-dispatch] 13883 kind=1 src=0x37fe34 tgt=0x37e198
+ 13886: [trace-dispatch] 13884 kind=1 src=0x37e1bc tgt=0x3801e0
+
+MALLOC EVENT LINE 13881
+ 13873: [trace-dispatch] 13871 kind=1 src=0x2e04a0 tgt=0x35a6e8
+ 13874: [trace-dispatch] 13872 kind=1 src=0x2e04a8 tgt=0x344bc0
+ 13875: [trace-dispatch] 13873 kind=1 src=0x344bc8 tgt=0x3451c8
+ 13876: [trace-dispatch] 13874 kind=1 src=0x3451e4 tgt=0x3800b0
+ 13877: [trace-dispatch] 13875 kind=1 src=0x3800b8 tgt=0x37ff10
+ 13878: [trace-dispatch] 13876 kind=1 src=0x37ff2c tgt=0x381970
+ 13879: [trace-dispatch] 13877 kind=1 src=0x345230 tgt=0x3800b0
+ 13880: [trace-dispatch] 13878 kind=1 src=0x3800b8 tgt=0x37ff10
+ 13881: [trace-dispatch] 13879 kind=1 src=0x37ff2c tgt=0x381970
+ 13882: [trace-dispatch] 13880 kind=1 src=0x37ff58 tgt=0x37db60
+ 13883: [trace-dispatch] 13881 kind=1 src=0x37db68 tgt=0x381970
+ 13884: [trace-dispatch] 13882 kind=3 src=0x37ff84 tgt=0x37fe18
+ 13885: [trace-dispatch] 13883 kind=1 src=0x37fe34 tgt=0x37e198
+ 13886: [trace-dispatch] 13884 kind=1 src=0x37e1bc tgt=0x3801e0
+ 13887: [trace-dispatch] 13885 kind=1 src=0x37fe4c tgt=0x3801c0
+ 13888: [trace-dispatch] 13886 kind=1 src=0x37ff98 tgt=0x37dc18
+ 13889: [trace-dispatch] 13887 kind=1 src=0x37dc3c tgt=0x37db60
+
+MALLOC EVENT LINE 13883
+ 13875: [trace-dispatch] 13873 kind=1 src=0x344bc8 tgt=0x3451c8
+ 13876: [trace-dispatch] 13874 kind=1 src=0x3451e4 tgt=0x3800b0
+ 13877: [trace-dispatch] 13875 kind=1 src=0x3800b8 tgt=0x37ff10
+ 13878: [trace-dispatch] 13876 kind=1 src=0x37ff2c tgt=0x381970
+ 13879: [trace-dispatch] 13877 kind=1 src=0x345230 tgt=0x3800b0
+ 13880: [trace-dispatch] 13878 kind=1 src=0x3800b8 tgt=0x37ff10
+ 13881: [trace-dispatch] 13879 kind=1 src=0x37ff2c tgt=0x381970
+ 13882: [trace-dispatch] 13880 kind=1 src=0x37ff58 tgt=0x37db60
+ 13883: [trace-dispatch] 13881 kind=1 src=0x37db68 tgt=0x381970
+ 13884: [trace-dispatch] 13882 kind=3 src=0x37ff84 tgt=0x37fe18
+ 13885: [trace-dispatch] 13883 kind=1 src=0x37fe34 tgt=0x37e198
+ 13886: [trace-dispatch] 13884 kind=1 src=0x37e1bc tgt=0x3801e0
+ 13887: [trace-dispatch] 13885 kind=1 src=0x37fe4c tgt=0x3801c0
+ 13888: [trace-dispatch] 13886 kind=1 src=0x37ff98 tgt=0x37dc18
+ 13889: [trace-dispatch] 13887 kind=1 src=0x37dc3c tgt=0x37db60
+ 13890: [trace-dispatch] 13888 kind=1 src=0x37db68 tgt=0x381970
+ 13891: [trace-dispatch] 13889 kind=1 src=0x37dc78 tgt=0x37bbc0
+
+MALLOC EVENT LINE 13890
+ 13882: [trace-dispatch] 13880 kind=1 src=0x37ff58 tgt=0x37db60
+ 13883: [trace-dispatch] 13881 kind=1 src=0x37db68 tgt=0x381970
+ 13884: [trace-dispatch] 13882 kind=3 src=0x37ff84 tgt=0x37fe18
+ 13885: [trace-dispatch] 13883 kind=1 src=0x37fe34 tgt=0x37e198
+ 13886: [trace-dispatch] 13884 kind=1 src=0x37e1bc tgt=0x3801e0
+ 13887: [trace-dispatch] 13885 kind=1 src=0x37fe4c tgt=0x3801c0
+ 13888: [trace-dispatch] 13886 kind=1 src=0x37ff98 tgt=0x37dc18
+ 13889: [trace-dispatch] 13887 kind=1 src=0x37dc3c tgt=0x37db60
+ 13890: [trace-dispatch] 13888 kind=1 src=0x37db68 tgt=0x381970
+ 13891: [trace-dispatch] 13889 kind=1 src=0x37dc78 tgt=0x37bbc0
+ 13892: [trace-dispatch] 13890 kind=3 src=0x37bbd0 tgt=0x37bbe8
+ 13893: [trace-dispatch] 13891 kind=3 src=0x37bbfc tgt=0x37bc10
+ 13894: [trace-dispatch] 13892 kind=1 src=0x37bc44 tgt=0x3824bc
+ 13895: [trace-dispatch] 13893 kind=1 src=0x37ffa0 tgt=0x37c678
+ 13896: [trace-dispatch] 13894 kind=3 src=0x37c6dc tgt=0x37bc10
+ 13897: [trace-dispatch] 13895 kind=1 src=0x37c724 tgt=0x37fa98
+ 13898: [trace-dispatch] 13896 kind=1 src=0x37fac4 tgt=0x37f3c8
+
+MALLOC EVENT LINE 13909
+ 13901: [trace-dispatch] 13899 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13902: [trace-dispatch] 13900 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13903: [trace-dispatch] 13901 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13904: [trace-dispatch] 13902 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13905: [trace-dispatch] 13903 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13906: [trace-dispatch] 13904 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13907: [trace-dispatch] 13905 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13908: [trace-dispatch] 13906 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13909: [trace-dispatch] 13907 kind=1 src=0x37f2f4 tgt=0x381970
+ 13910: [trace-dispatch] 13908 kind=1 src=0x37f300 tgt=0x381970
+ 13911: [trace-dispatch] 13909 kind=1 src=0x37f350 tgt=0x37f200
+ 13912: [trace-dispatch] 13910 kind=1 src=0x37f350 tgt=0x37f200
+ 13913: [trace-dispatch] 13911 kind=1 src=0x37f350 tgt=0x37f200
+ 13914: [trace-dispatch] 13912 kind=1 src=0x37f350 tgt=0x37f200
+ 13915: [trace-dispatch] 13913 kind=1 src=0x37f350 tgt=0x37f200
+ 13916: [trace-dispatch] 13914 kind=1 src=0x37f350 tgt=0x37f200
+ 13917: [trace-dispatch] 13915 kind=1 src=0x37f350 tgt=0x37f200
+
+MALLOC EVENT LINE 13910
+ 13902: [trace-dispatch] 13900 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13903: [trace-dispatch] 13901 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13904: [trace-dispatch] 13902 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13905: [trace-dispatch] 13903 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13906: [trace-dispatch] 13904 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13907: [trace-dispatch] 13905 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13908: [trace-dispatch] 13906 kind=1 src=0x37f2c4 tgt=0x37f1b8
+ 13909: [trace-dispatch] 13907 kind=1 src=0x37f2f4 tgt=0x381970
+ 13910: [trace-dispatch] 13908 kind=1 src=0x37f300 tgt=0x381970
+ 13911: [trace-dispatch] 13909 kind=1 src=0x37f350 tgt=0x37f200
+ 13912: [trace-dispatch] 13910 kind=1 src=0x37f350 tgt=0x37f200
+ 13913: [trace-dispatch] 13911 kind=1 src=0x37f350 tgt=0x37f200
+ 13914: [trace-dispatch] 13912 kind=1 src=0x37f350 tgt=0x37f200
+ 13915: [trace-dispatch] 13913 kind=1 src=0x37f350 tgt=0x37f200
+ 13916: [trace-dispatch] 13914 kind=1 src=0x37f350 tgt=0x37f200
+ 13917: [trace-dispatch] 13915 kind=1 src=0x37f350 tgt=0x37f200
+ 13918: [trace-dispatch] 13916 kind=1 src=0x37f350 tgt=0x37f200
+
+=== HEAP ARITHMETIC CROSS-CHECK ===
+Base:       0x01E5D150
+Limit:      0x01F00000
+Capacity:   667,312
+Alloc #1:   458,736
+Alloc #2:   200,000
+Combined:   658,736
+Remaining:  8,576
+
+=== SUMMARY ===
+Purpose: determine the actual initial free-block size and exact guest new/malloc control flow.
+No source files modified.
+No configure/build/link operations.
+No runner launch.
+No runner termination.
+WARNINGS: 0
+FAILURES: 0
+ESTIMATED ELAPSED: 2-20 seconds
+ACTUAL ELAPSED: 12.06 seconds
