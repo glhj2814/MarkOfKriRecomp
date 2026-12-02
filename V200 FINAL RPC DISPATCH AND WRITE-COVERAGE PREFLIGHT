@@ -1,0 +1,1047 @@
+MARK OF KRI - V200 FINAL RPC DISPATCH AND WRITE-COVERAGE PREFLIGHT
+Started: 2026-12-01 19:08:06
+READ ONLY: YES
+NO SOURCE EDITS / NO BUILD / NO RUNNER / NO PROCESS ACTIONS
+Estimated duration: 5-25 seconds
+ISO BASELINE: PASS - 523 files verified, zero failures, 2048-byte sectors; not rehashed.
+Purpose: obtain the missing SifCallRpc dispatch body and classify trace coverage.
+
+=== TRACK 1: ISO FILESYSTEM / CONTENT INTEGRITY ===
+Baseline: PASS
+Verified files: 523
+Failed files: 0
+Logical sector size: 2048
+Full content rehash: NOT PERFORMED
+Interpretation: previously verified ISO integrity remains closed; this script does not rescan the ISO.
+
+=== HASH: RuntimeHeader ===
+Path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+Bytes: 22206
+SHA256: 49F09A65161452FB161D9BA726F4D2B556B0CDF992F514DD7668B56F83E5BC99
+EXPECTED HASH: MATCH
+
+=== HASH: RpcCpp ===
+Path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+Bytes: 37747
+SHA256: 38AA2006A5240A8D29B087844DF2822284210F2F928C50A5F4D2B0AE3ED2A5B5
+EXPECTED HASH: MATCH
+
+=== HASH: RuntimeMacros ===
+Path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h
+Bytes: 47631
+SHA256: B1041A4815D463B0ACF29E186CEFF956EEB8C4A33EF6AD2DEA864740B51E54C0
+EXPECTED HASH: MATCH
+
+=== RPC ABI SELECTION / REQUEST CONSTRUCTION / DISPATCH BODY ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+  330:         }
+  331: 
+  332:         SifRpcDebugEvent event = makeRpcDebugEvent("BindRpc", ctx, runtime);
+  333:         event.clientPtr = clientPtr;
+  334:         event.serverPtr = serverPtr;
+  335:         event.sid = rpcId;
+  336:         event.mode = mode;
+  337:         event.result = 0;
+  338:         pushSifRpcDebugEvent(event);
+  339:         setReturnS32(ctx, 0);
+  340:     }
+  341: 
+  342:     void SifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  343:     {
+  344:         std::lock_guard<std::recursive_mutex> rpcCallLock(g_sif_call_rpc_mutex);
+  345: 
+  346:         const uint32_t clientPtr = getRegU32(ctx, 4);
+  347:         const uint32_t rpcNum = getRegU32(ctx, 5);
+  348:         const uint32_t mode = getRegU32(ctx, 6);
+  349:         const uint32_t sendBuf = getRegU32(ctx, 7);
+  350:         const uint32_t stackPointer = getRegU32(ctx, 29);
+  351: 
+  352:         const uint32_t sendSizeRegisters = getRegU32(ctx, 8);
+  353:         const uint32_t receiveBufferRegisters = getRegU32(ctx, 9);
+  354:         const uint32_t receiveSizeRegisters = getRegU32(ctx, 10);
+  355:         const uint32_t endFunctionRegisters = getRegU32(ctx, 11);
+  356:         uint32_t endParameterRegisters = 0u;
+  357:         (void)readStackU32(rdram, stackPointer, 0x0u, endParameterRegisters);
+  358: 
+  359:         uint32_t sendSizeStack = 0u;
+  360:         uint32_t receiveBufferStack = 0u;
+  361:         uint32_t receiveSizeStack = 0u;
+  362:         uint32_t endFunctionStack = 0u;
+  363:         uint32_t endParameterStack = 0u;
+  364:         (void)readStackU32(rdram, stackPointer, 0x10u, sendSizeStack);
+  365:         (void)readStackU32(rdram, stackPointer, 0x14u, receiveBufferStack);
+  366:         (void)readStackU32(rdram, stackPointer, 0x18u, receiveSizeStack);
+  367:         (void)readStackU32(rdram, stackPointer, 0x1Cu, endFunctionStack);
+  368:         (void)readStackU32(rdram, stackPointer, 0x20u, endParameterStack);
+  369: 
+  370:         const auto looksLikeGuestPointer = [](uint32_t value)
+  371:         {
+  372:             if (value == 0u)
+  373:             {
+  374:                 return true;
+  375:             }
+  376:             const uint32_t normalized = value & 0x1FFFFFFFu;
+  377:             return normalized >= 0x10000u && normalized < PS2_RAM_SIZE;
+  378:         };
+  379:         const auto looksLikeSize = [](uint32_t value)
+  380:         {
+  381:             return value <= 0x02000000u;
+  382:         };
+  383:         const auto plausiblePack = [&](uint32_t sendSize,
+  384:                                        uint32_t receiveBuffer,
+  385:                                        uint32_t receiveSize,
+  386:                                        uint32_t endFunction)
+  387:         {
+  388:             return looksLikeSize(sendSize) &&
+  389:                    looksLikeGuestPointer(receiveBuffer) &&
+  390:                    looksLikeSize(receiveSize) &&
+  391:                    (endFunction == 0u || looksLikeGuestPointer(endFunction));
+  392:         };
+  393: 
+  394:         const bool registerPackPlausible =
+  395:             plausiblePack(sendSizeRegisters,
+  396:                           receiveBufferRegisters,
+  397:                           receiveSizeRegisters,
+  398:                           endFunctionRegisters);
+  399:         const bool stackPackPlausible =
+  400:             plausiblePack(sendSizeStack,
+  401:                           receiveBufferStack,
+  402:                           receiveSizeStack,
+  403:                           endFunctionStack);
+  404: 
+  405:         uint32_t sidHint = 0u;
+  406:         {
+  407:             std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  408:             const auto clientIt = g_rpc_clients.find(clientPtr);
+  409:             if (clientIt != g_rpc_clients.end())
+  410:             {
+  411:                 sidHint = clientIt->second.sid;
+  412:             }
+  413:         }
+  414: 
+  415:         ps2x::iop::RpcAbi selectedAbi = ps2x::iop::RpcAbi::RuntimeDefault;
+  416:         {
+  417:             ps2x::iop::RpcAbiRequest request{};
+  418:             request.boundSid = sidHint;
+  419:             request.function = rpcNum;
+  420:             request.registers = {
+  421:                 sendSizeRegisters,
+  422:                 receiveBufferRegisters,
+  423:                 receiveSizeRegisters,
+  424:                 endFunctionRegisters,
+  425:                 endParameterRegisters,
+  426:                 registerPackPlausible,
+  427:             };
+  428:             request.stack = {
+  429:                 sendSizeStack,
+  430:                 receiveBufferStack,
+  431:                 receiveSizeStack,
+  432:                 endFunctionStack,
+  433:                 endParameterStack,
+  434:                 stackPackPlausible,
+  435:             };
+  436:             selectedAbi = PS2IopTransport::selectRpcAbi(runtime, request);
+  437:         }
+  438: 
+  439:         bool useRegisterConvention = selectedAbi != ps2x::iop::RpcAbi::Stack;
+  440:         if (selectedAbi == ps2x::iop::RpcAbi::RuntimeDefault && !registerPackPlausible && stackPackPlausible)
+  441:         {
+  442:             const bool registersHaveCallback = endFunctionRegisters != 0u && looksLikeGuestPointer(endFunctionRegisters);
+  443:             const bool stackHasCallback = endFunctionStack != 0u && looksLikeGuestPointer(endFunctionStack);
+  444:             if (!(registersHaveCallback && !stackHasCallback))
+  445:             {
+  446:                 useRegisterConvention = false;
+  447:             }
+  448:         }
+  449:         else if (selectedAbi == ps2x::iop::RpcAbi::Registers)
+  450:         {
+  451:             useRegisterConvention = true;
+  452:         }
+  453: 
+  454:         const uint32_t sendSize = useRegisterConvention ? sendSizeRegisters : sendSizeStack;
+  455:         const uint32_t receiveBuffer = useRegisterConvention ? receiveBufferRegisters : receiveBufferStack;
+  456:         const uint32_t receiveSize = useRegisterConvention ? receiveSizeRegisters : receiveSizeStack;
+  457:         const uint32_t endFunction = useRegisterConvention ? endFunctionRegisters : endFunctionStack;
+  458:         const uint32_t endParameter = useRegisterConvention ? endParameterRegisters : endParameterStack;
+  459: 
+  460:         auto *client = reinterpret_cast<t_SifRpcClientData *>(getMemPtr(rdram, clientPtr));
+  461:         if (!client)
+  462:         {
+  463:             SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", ctx, runtime);
+  464:             event.clientPtr = clientPtr;
+  465:             event.sid = sidHint;
+  466:             event.rpcNum = rpcNum;
+  467:             event.mode = mode;
+  468:             event.sendBuf = sendBuf;
+  469:             event.sendSize = sendSize;
+  470:             event.recvBuf = receiveBuffer;
+  471:             event.recvSize = receiveSize;
+  472:             event.endFunc = endFunction;
+  473:             event.endParam = endParameter;
+  474:             event.flags = kSifRpcDebugFlagMissingClient | ((mode & kSifRpcModeNowait) ? kSifRpcDebugFlagNowait : 0u);
+  475:             event.result = -1;
+  476:             pushSifRpcDebugEvent(event);
+  477:             setReturnS32(ctx, -1);
+  478:             return;
+  479:         }
+  480: 
+  481:         client->command = rpcNum;
+  482:         client->end_function = endFunction;
+  483:         client->end_param = endParameter;
+  484:         client->hdr.mode = mode;
+  485: 
+  486:         uint32_t sid = 0u;
+  487:         {
+  488:             std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  489:             auto &state = g_rpc_clients[clientPtr];
+  490:             state.busy = true;
+  491:             state.last_rpc = rpcNum;
+  492:             sid = state.sid;
+  493:             if (sid != 0u)
+  494:             {
+  495:                 const auto serverIt = g_rpc_servers.find(sid);
+  496:                 if (serverIt != g_rpc_servers.end() &&
+  497:                     serverIt->second.sd_ptr != 0u)
+  498:                 {
+  499:                     client->server = serverIt->second.sd_ptr;
+  500:                 }
+  501:             }
+  502:         }
+  503: 
+  504:         const uint32_t serverPtr = client->server;
+  505:         auto *server = serverPtr
+  506:                            ? reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr))
+  507:                            : nullptr;
+  508:         if (server)
+  509:         {
+  510:             server->client = clientPtr;
+  511:             server->pkt_addr = client->hdr.pkt_addr;
+  512:             server->rpc_number = rpcNum;
+  513:             server->size = static_cast<int>(sendSize);
+  514:             server->recvbuf = receiveBuffer;
+  515:             server->rsize = static_cast<int>(receiveSize);
+  516:             server->rmode = ((mode & kSifRpcModeNowait) && endFunction == 0u) ? 0 : 1;
+  517:             server->rid = 0;
+  518: 
+  519:             if (server->buf != 0u && sendBuf != 0u && sendSize != 0u)
+  520:             {
+  521:                 rpcCopyToRdram(rdram, server->buf, sendBuf, sendSize);
+  522:             }
+  523:         }
+  524: 
+  525:         ps2x::iop::RpcResult iopResult{};
+  526:         uint32_t completionSemaphore = static_cast<uint32_t>(client->hdr.sema_id);
+  527:         if (completionSemaphore == 0xFFFFFFFFu || completionSemaphore == 0u)
+  528:         {
+  529:             completionSemaphore = endParameter;
+  530:         }
+  531: 
+  532:         {
+  533:             ps2x::iop::RpcRequest request{};
+  534:             request.clientAddress = clientPtr;
+  535:             request.serverAddress = serverPtr;
+  536:             request.serverFunction = server ? server->func : 0u;
+  537:             request.serverBuffer = server ? server->buf : 0u;
+  538:             request.sid = sid;
+  539:             request.function = rpcNum;
+  540:             request.mode = mode;
+  541:             request.send = {sendBuf, sendSize};
+  542:             request.receive = {receiveBuffer, receiveSize};
+  543:             request.endFunction = endFunction;
+  544:             request.endParameter = endParameter;
+  545: 
+  546:             iopResult = PS2IopTransport::handleRpc(runtime, rdram, ctx, request);
+  547: 
+  548:             if (iopResult.signalNowaitCompletion &&
+  549:                 (mode & kSifRpcModeNowait) != 0u)
+  550:             {
+  551:                 (void)signalRpcCompletionSema(runtime, completionSemaphore);
+  552:             }
+  553:             if (iopResult.signalCompletion)
+  554:             {
+  555:                 (void)signalRpcCompletionSema(runtime, completionSemaphore);
+  556:             }
+  557:         }
+  558: 
+  559:         uint32_t guestFunction = iopResult.guestFunction;
+  560:         uint32_t guestA0 = iopResult.guestArguments[0];
+  561:         uint32_t guestA1 = iopResult.guestArguments[1];
+  562:         uint32_t guestA2 = iopResult.guestArguments[2];
+  563:         uint32_t guestA3 = iopResult.guestArguments[3];
+  564:         uint32_t guestDefaultResult = iopResult.guestDefaultResultAddress;
+  565:         if (guestFunction == 0u && server && server->func != 0u &&
+  566:             iopResult.serverDispatchPolicy != ps2x::iop::ServerDispatchPolicy::Suppress)
+  567:         {
+  568:             guestFunction = server->func;
+  569:             guestA0 = rpcNum;
+  570:             guestA1 = server->buf;
+  571:             guestA2 = sendSize;
+  572:             guestDefaultResult = server->buf != 0u ? server->buf : receiveBuffer;
+  573:         }
+  574:         const bool serverDispatched = guestFunction != 0u && runtime->hasFunction(guestFunction);
+  575: 
+
+=== RPC FINISHCALL / ASYNC COMPLETION BODY ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+  576:         auto finishCall = [=](const R5900Context *guestResult, R5900Context &parent)
+  577:         {
+  578:             bool handled = iopResult.handled;
+  579:             uint32_t resultPointer = iopResult.resultAddress;
+  580:             bool copiedFallback = false;
+  581:             bool zeroedFallback = false;
+  582:             if (guestResult)
+  583:             {
+  584:                 handled = true;
+  585:                 resultPointer = getRegU32(guestResult, 2);
+  586:                 if (resultPointer == 0u)
+  587:                 {
+  588:                     resultPointer = guestDefaultResult;
+  589:                 }
+  590:             }
+  591: 
+  592:             if (receiveBuffer != 0u && receiveSize != 0u)
+  593:             {
+  594:                 if (handled && resultPointer != 0u && resultPointer != receiveBuffer)
+  595:                 {
+  596:                     rpcCopyToRdram(rdram, receiveBuffer, resultPointer, receiveSize);
+  597:                 }
+  598:                 else if (!handled && sendBuf != 0u && sendSize != 0u && sendBuf != receiveBuffer)
+  599:                 {
+  600:                     rpcCopyToRdram(rdram, receiveBuffer, sendBuf, std::min(sendSize, receiveSize));
+  601:                     copiedFallback = true;
+  602:                 }
+  603:                 else if (!handled)
+  604:                 {
+  605:                     rpcZeroRdram(rdram, receiveBuffer, receiveSize);
+  606:                     zeroedFallback = true;
+  607:                 }
+  608:             }
+  609: 
+  610:             auto completeClient = [=](R5900Context &base, bool callbackCompleted)
+  611:             {
+  612:                 {
+  613:                     std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  614:                     g_rpc_clients[clientPtr].busy = false;
+  615:                 }
+  616:                 SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", &base, runtime);
+  617:                 event.clientPtr = clientPtr;
+  618:                 event.serverPtr = serverPtr;
+  619:                 event.sid = sid;
+  620:                 event.rpcNum = rpcNum;
+  621:                 event.mode = mode;
+  622:                 event.sendBuf = sendBuf;
+  623:                 event.sendSize = sendSize;
+  624:                 event.recvBuf = receiveBuffer;
+  625:                 event.recvSize = receiveSize;
+  626:                 event.resultPtr = resultPointer;
+  627:                 event.endFunc = endFunction;
+  628:                 event.endParam = endParameter;
+  629:                 event.semaId = completionSemaphore;
+  630:                 event.flags =
+  631:                     ((mode & kSifRpcModeNowait) ? kSifRpcDebugFlagNowait : 0u) |
+  632:                     (iopResult.handled ? kSifRpcDebugFlagHandledByHle : 0u) |
+  633:                     (callbackCompleted ? kSifRpcDebugFlagCallback : 0u) |
+  634:                     (serverDispatched ? kSifRpcDebugFlagServerDispatch : 0u) |
+  635:                     (!handled ? kSifRpcDebugFlagUnhandled : 0u) |
+  636:                     (copiedFallback ? kSifRpcDebugFlagFallbackCopy : 0u) |
+  637:                     (zeroedFallback ? kSifRpcDebugFlagFallbackZero : 0u);
+  638:                 fillRpcDebugPreview(rdram, sendBuf, sendSize, event.sendPreview, event.sendPreviewSize);
+  639:                 fillRpcDebugPreview(rdram, receiveBuffer, receiveSize, event.recvPreview, event.recvPreviewSize);
+  640:                 event.result = 0;
+  641: #if PS2X_ENABLE_IOP_RPC_TRACE
+  642:                 if ((event.flags & kSifRpcDebugFlagUnhandled) != 0u)
+  643:                 {
+  644:                     logUnhandledRpcTrace(event);
+  645:                 }
+  646: #endif
+  647:                 pushSifRpcDebugEvent(event);
+  648:             };
+  649: 
+  650:             setReturnS32(&parent, 0);
+  651:             if (endFunction == 0u || iopResult.callbackPolicy == ps2x::iop::CallbackPolicy::Suppress)
+  652:             {
+  653:                 completeClient(parent, endFunction != 0u);
+  654:                 return;
+  655:             }
+  656: 
+  657:             uint32_t callbackFunction = endFunction;
+  658:             if (!runtime->hasFunction(callbackFunction) && callbackFunction >= 0x10000u &&
+  659:                 runtime->hasFunction(callbackFunction - 0x10000u))
+  660:             {
+  661:                 callbackFunction -= 0x10000u;
+  662:             }
+  663:             if (!runtime->hasFunction(callbackFunction))
+  664:             {
+  665:                 (void)signalRpcCompletionSema(runtime, completionSemaphore);
+  666:                 completeClient(parent, false);
+  667:                 return;
+  668:             }
+  669: 
+  670:             GuestInvocation callback{};
+  671:             callback.kind = GuestInvocationKind::RpcCallback;
+  672:             callback.context = parent;
+  673:             callback.context.pc = callbackFunction;
+  674:             SET_GPR_U32(&callback.context, 4, endParameter);
+  675:             SET_GPR_U32(&callback.context, 29, runtime->eeScheduler().invocationStackTop());
+  676:             SET_GPR_U32(&callback.context, 31, 0u);
+  677:             callback.onComplete = [completeClient](const R5900Context &, R5900Context &base)
+  678:             {
+  679:                 completeClient(base, true);
+  680:             };
+  681:             runtime->eeScheduler().invokeCurrent(std::move(callback));
+  682:         };
+  683: 
+  684:         if (serverDispatched)
+  685:         {
+  686:             GuestInvocation invocation{};
+  687:             invocation.kind = GuestInvocationKind::RpcCallback;
+  688:             invocation.context = *ctx;
+  689:             invocation.context.pc = guestFunction;
+  690:             SET_GPR_U32(&invocation.context, 4, guestA0);
+  691:             SET_GPR_U32(&invocation.context, 5, guestA1);
+  692:             SET_GPR_U32(&invocation.context, 6, guestA2);
+  693:             SET_GPR_U32(&invocation.context, 7, guestA3);
+  694:             SET_GPR_U32(&invocation.context, 29, runtime->eeScheduler().invocationStackTop());
+  695:             SET_GPR_U32(&invocation.context, 31, 0u);
+  696:             invocation.onComplete = [finishCall](const R5900Context &completed, R5900Context &parent)
+  697:             {
+  698:                 finishCall(&completed, parent);
+  699:             };
+  700:             runtime->eeScheduler().invokeCurrent(std::move(invocation));
+  701:         }
+  702:         finishCall(nullptr, *ctx);
+  703:     }
+
+=== RUNTIME TRACE HELPER AND CONTEXT DECLARATION ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+   55:     EXCEPTION_RESERVED_INSTRUCTION = 0x0A,
+   56:     EXCEPTION_INTEGER_OVERFLOW = 0x0C, // From MIPS spec
+   57:     EXCEPTION_TRAP = 0x0D,             // Trap instruction condition met
+   58: };
+   59: 
+   60: // PS2 CPU context (R5900)
+   61: struct alignas(16) R5900Context
+   62: {
+   63:     // General Purpose Registers (128-bit)
+   64:     __m128i r[32]; // Main registers
+   65: 
+   66:     // Control registers
+   67:     uint32_t pc;         // Program counter
+   68:     uint64_t insn_count; // Instruction counter
+   69:     uint64_t hi, lo;     // HI/LO registers for mult/div results
+   70:     uint64_t hi1, lo1;   // Secondary HI/LO registers for MULT1/DIV1
+   71:     uint32_t sa;         // Shift amount register
+   72: 
+   73:     // VU0 registers (when used in macro mode)
+   74:     __m128 vu0_vf[32];        // VU0 vector float registers
+   75:     uint16_t vi[16];          // VU0 vector integer registers
+   76:     float vu0_q;              // VU0 Q register (quotient)
+   77:     float vu0_p;              // VU0 P register (EFU result)
+   78:     float vu0_i;              // VU0 I register (integer value)
+   79:     __m128 vu0_r;             // VU0 R register
+   80:     __m128 vu0_acc;           // VU0 ACC accumulator register
+   81:     uint16_t vu0_status;      // VU0 status register
+   82:     uint32_t vu0_mac_flags;   // VU0 MAC flags
+   83:     uint32_t vu0_clip_flags;  // VU0 clipping flags
+   84:     uint32_t vu0_clip_flags2; // VU0 clipping flags
+   85:     uint32_t vu0_cmsar0;      // VU0 microprogram start address
+   86:     uint32_t vu0_cmsar1;      // VU0 microprogram start address
+   87:     uint32_t vu0_cmsar2;      // VU0 microprogram start address
+   88:     uint32_t vu0_cmsar3;      // VU0 microprogram start address
+   89:     uint32_t vu0_vpu_stat;
+   90:     uint32_t vu0_vpu_stat2; // extra VPU status (used by CR_VPU_STAT2)
+
+=== RUNTIME TRACE HELPER IMPLEMENTATION ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+  215: inline void setReturnU64(R5900Context *ctx, uint64_t value)
+  216: {
+  217:     // Keep both conventions: full 64-bit value in $v0 and high 32-bit in $v1.
+  218:     ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
+  219:     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
+  220: }
+  221: 
+  222: inline constexpr uint32_t PS2_PATH_WATCH_ADDR = 0x01EFFFA0u;
+  223: inline constexpr uint32_t PS2_PATH_WATCH_BYTES = 0x200u;
+  224: 
+  225: inline uint32_t ps2PathWatchPhysAddr()
+  226: {
+  227:     return PS2_PATH_WATCH_ADDR & PS2_RAM_MASK;
+  228: }
+  229: 
+  230: inline uint8_t ps2PathWatchExtractByteFromWrite(uint32_t writeAddr, uint32_t watchAddr, uint64_t valueLo, uint64_t valueHi)
+  231: {
+  232:     const uint32_t byteIndex = watchAddr - writeAddr;
+  233:     if (byteIndex < 8u)
+  234:     {
+  235:         return static_cast<uint8_t>((valueLo >> (byteIndex * 8u)) & 0xFFu);
+  236:     }
+  237:     return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
+  238: }
+  239: 
+  240: inline void ps2TraceGuestWrite(uint8_t *rdram,
+  241:                                uint32_t guestAddr,
+  242:                                uint32_t size,
+  243:                                uint64_t valueLo,
+  244:                                uint64_t valueHi,
+  245:                                const char *op,
+  246:                                const R5900Context *ctx)
+  247: {
+  248:     (void)rdram;
+  249:     (void)guestAddr;
+  250:     (void)size;
+  251:     (void)valueLo;
+  252:     (void)valueHi;
+  253:     (void)op;
+  254:     (void)ctx;
+  255:     // TODO we dont need this anymore so on next release it will be deleted
+  256: }
+  257: 
+  258: inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+  259:                                     uint32_t guestAddr,
+  260:                                     uint32_t size,
+  261:                                     const char *op,
+  262:                                     const R5900Context *ctx)
+  263: {
+  264:     (void)rdram;
+  265:     (void)guestAddr;
+  266:     (void)size;
+  267:     (void)op;
+  268:     (void)ctx;
+  269:     // TODO we dont need this anymore so on next release it will be deleted
+  270: }
+  271: 
+  272: class PS2Runtime
+  273: {
+  274: public:
+  275:     struct IoPaths
+
+=== WRITE MACROS AND FAST-WRITE MACROS ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h
+  465:         __m128i value;
+  466:         std::memcpy(&value, wrapped, sizeof(value));
+  467:         return value;
+  468:     }
+  469: 
+  470:     __m128i value;
+  471:     std::memcpy(&value, rdram + offset, sizeof(value));
+  472:     return value;
+  473: }
+  474: 
+  475: static inline void Ps2FastWrite8(uint8_t *rdram, uint32_t addr, uint8_t value)
+  476: {
+  477:     rdram[addr & PS2_RAM_MASK] = value;
+  478: }
+  479: 
+  480: static inline void Ps2FastWrite16(uint8_t *rdram, uint32_t addr, uint16_t value)
+  481: {
+  482:     const uint32_t offset = addr & PS2_RAM_MASK;
+  483:     if (!Ps2FastRangeIsContiguous(offset, sizeof(uint16_t)))
+  484:     {
+  485:         uint8_t wrapped[sizeof(uint16_t)];
+  486:         std::memcpy(wrapped, &value, sizeof(value));
+  487:         for (uint32_t i = 0; i < sizeof(uint16_t); ++i)
+  488:         {
+  489:             rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
+  490:         }
+  491:         return;
+  492:     }
+  493:     std::memcpy(rdram + offset, &value, sizeof(value));
+  494: }
+  495: 
+  496: static inline void Ps2FastWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
+  497: {
+  498:     const uint32_t offset = addr & PS2_RAM_MASK;
+  499:     if (!Ps2FastRangeIsContiguous(offset, sizeof(uint32_t)))
+  500:     {
+  501:         uint8_t wrapped[sizeof(uint32_t)];
+  502:         std::memcpy(wrapped, &value, sizeof(value));
+  503:         for (uint32_t i = 0; i < sizeof(uint32_t); ++i)
+  504:         {
+  505:             rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
+  506:         }
+  507:         return;
+  508:     }
+  509:     std::memcpy(rdram + offset, &value, sizeof(value));
+  510: }
+  511: 
+  512: static inline void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
+  513: {
+  514:     const uint32_t offset = addr & PS2_RAM_MASK;
+  515:     if (!Ps2FastRangeIsContiguous(offset, sizeof(uint64_t)))
+  516:     {
+  517:         uint8_t wrapped[sizeof(uint64_t)];
+  518:         std::memcpy(wrapped, &value, sizeof(value));
+  519:         for (uint32_t i = 0; i < sizeof(uint64_t); ++i)
+  520:         {
+  521:             rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
+  522:         }
+  523:         return;
+  524:     }
+  525:     std::memcpy(rdram + offset, &value, sizeof(value));
+  526: }
+  527: 
+  528: static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
+  529: {
+  530:     const uint32_t offset = addr & PS2_RAM_MASK;
+  531:     if (!Ps2FastRangeIsContiguous(offset, sizeof(__m128i)))
+  532:     {
+  533:         alignas(16) uint8_t wrapped[sizeof(__m128i)];
+  534:         std::memcpy(wrapped, &value, sizeof(value));
+  535:         for (uint32_t i = 0; i < sizeof(__m128i); ++i)
+  536:         {
+  537:             rdram[(offset + i) & PS2_RAM_MASK] = wrapped[i];
+  538:         }
+  539:         return;
+  540:     }
+  541:     std::memcpy(rdram + offset, &value, sizeof(value));
+  542: }
+  543: 
+  544: #define FAST_READ8(addr) Ps2FastRead8(rdram, (uint32_t)(addr))
+  545: #define FAST_READ16(addr) Ps2FastRead16(rdram, (uint32_t)(addr))
+  546: #define FAST_READ32(addr) Ps2FastRead32(rdram, (uint32_t)(addr))
+  547: #define FAST_READ64(addr) Ps2FastRead64(rdram, (uint32_t)(addr))
+  548: #define FAST_READ128(addr) Ps2FastRead128(rdram, (uint32_t)(addr))
+  549: 
+  550: #define FAST_WRITE8(addr, val) Ps2FastWrite8(rdram, (uint32_t)(addr), (uint8_t)(val))
+  551: #define FAST_WRITE16(addr, val) Ps2FastWrite16(rdram, (uint32_t)(addr), (uint16_t)(val))
+  552: #define FAST_WRITE32(addr, val) Ps2FastWrite32(rdram, (uint32_t)(addr), (uint32_t)(val))
+  553: #define FAST_WRITE64(addr, val) Ps2FastWrite64(rdram, (uint32_t)(addr), (uint64_t)(val))
+  554: #define FAST_WRITE128(addr, val) Ps2FastWrite128(rdram, (uint32_t)(addr), (val))
+  555: 
+  556: #define READ8(addr) ([&]() -> uint8_t {                       \
+  557:     uint32_t _addr = (uint32_t)(addr);                        \
+  558:     return PS2Runtime::isSpecialAddress(_addr)                \
+  559:         ? runtime->Load8(rdram, ctx, _addr)                   \
+  560:         : FAST_READ8(_addr); }())
+  561: 
+  562: #define READ16(addr) ([&]() -> uint16_t {                     \
+  563:     uint32_t _addr = (uint32_t)(addr);                        \
+  564:     return PS2Runtime::isSpecialAddress(_addr)                \
+  565:         ? runtime->Load16(rdram, ctx, _addr)                  \
+  566:         : FAST_READ16(_addr); }())
+  567: 
+  568: #define READ32(addr) ([&]() -> uint32_t {                     \
+  569:     uint32_t _addr = (uint32_t)(addr);                        \
+  570:     return PS2Runtime::isSpecialAddress(_addr)                \
+  571:         ? runtime->Load32(rdram, ctx, _addr)                  \
+  572:         : FAST_READ32(_addr); }())
+  573: 
+  574: #define READ64(addr) ([&]() -> uint64_t {                     \
+  575:     uint32_t _addr = (uint32_t)(addr);                        \
+  576:     return PS2Runtime::isSpecialAddress(_addr)                \
+  577:         ? runtime->Load64(rdram, ctx, _addr)                  \
+  578:         : FAST_READ64(_addr); }())
+  579: 
+  580: #define READ128(addr) ([&]() -> __m128i {                     \
+  581:     uint32_t _addr = (uint32_t)(addr);                        \
+  582:     return PS2Runtime::isSpecialAddress(_addr)                \
+  583:         ? runtime->Load128(rdram, ctx, _addr)                 \
+  584:         : FAST_READ128(_addr); }())
+  585: 
+  586: #define WRITE8(addr, val)                                                            \
+  587:     do                                                                               \
+  588:     {                                                                                \
+  589:         uint32_t _addr = (addr);                                                     \
+  590:         if (PS2Runtime::isSpecialAddress(_addr))                                     \
+  591:             runtime->Store8(rdram, ctx, _addr, (val));                               \
+  592:         else                                                                         \
+  593:         {                                                                            \
+  594:             ps2TraceGuestWrite(rdram, _addr, 1u, (uint8_t)(val), 0u, "WRITE8", ctx); \
+  595:             FAST_WRITE8(_addr, (val));                                               \
+  596:         }                                                                            \
+  597:     } while (0)
+  598: 
+  599: #define WRITE16(addr, val)                                                             \
+  600:     do                                                                                 \
+  601:     {                                                                                  \
+  602:         uint32_t _addr = (addr);                                                       \
+  603:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+  604:             runtime->Store16(rdram, ctx, _addr, (val));                                \
+  605:         else                                                                           \
+  606:         {                                                                              \
+  607:             ps2TraceGuestWrite(rdram, _addr, 2u, (uint16_t)(val), 0u, "WRITE16", ctx); \
+  608:             FAST_WRITE16(_addr, (val));                                                \
+  609:         }                                                                              \
+  610:     } while (0)
+  611: 
+  612: #define WRITE32(addr, val)                                                             \
+  613:     do                                                                                 \
+  614:     {                                                                                  \
+  615:         uint32_t _addr = (addr);                                                       \
+  616:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+  617:             runtime->Store32(rdram, ctx, _addr, (val));                                \
+  618:         else                                                                           \
+  619:         {                                                                              \
+  620:             ps2TraceGuestWrite(rdram, _addr, 4u, (uint32_t)(val), 0u, "WRITE32", ctx); \
+  621:             FAST_WRITE32(_addr, (val));                                                \
+  622:         }                                                                              \
+  623:     } while (0)
+  624: 
+  625: #define WRITE64(addr, val)                                                             \
+  626:     do                                                                                 \
+  627:     {                                                                                  \
+  628:         uint32_t _addr = (addr);                                                       \
+  629:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+  630:             runtime->Store64(rdram, ctx, _addr, (val));                                \
+  631:         else                                                                           \
+  632:         {                                                                              \
+  633:             ps2TraceGuestWrite(rdram, _addr, 8u, (uint64_t)(val), 0u, "WRITE64", ctx); \
+  634:             FAST_WRITE64(_addr, (val));                                                \
+  635:         }                                                                              \
+  636:     } while (0)
+  637: 
+  638: #define WRITE128(addr, val)                                                          \
+  639:     do                                                                               \
+  640:     {                                                                                \
+  641:         uint32_t _addr = (addr);                                                     \
+  642:         __m128i _value = (val);                                                      \
+  643:         if (PS2Runtime::isSpecialAddress(_addr))                                     \
+  644:             runtime->Store128(rdram, ctx, _addr, _value);                            \
+  645:         else                                                                         \
+  646:         {                                                                            \
+  647:             const uint64_t _lo = static_cast<uint64_t>(PS2_EXTRACT_EPI64_0(_value)); \
+  648:             const uint64_t _hi = static_cast<uint64_t>(PS2_EXTRACT_EPI64_1(_value)); \
+  649:             ps2TraceGuestWrite(rdram, _addr, 16u, _lo, _hi, "WRITE128", ctx);        \
+  650:             FAST_WRITE128(_addr, _value);                                            \
+  651:         }                                                                            \
+  652:     } while (0)
+  653: 
+  654: // Packed Compare Greater Than (PCGT)
+  655: #define PS2_PCGTW(a, b) _mm_cmpgt_epi32((__m128i)(a), (__m128i)(b))
+
+=== TRACK 2: SOUND SYNCHRONIZATION / CD-I/O ===
+Target RPC function: 0x4D
+Target receive completion words: receiveBuffer + 0; receiveBuffer + 4 + selectedIndex*4
+Required completion value observed by snd_GotReturns: 0xFFFFFFFF at both locations
+No audio behavior change, sentinel synthesis, or protected-subsystem change is authorized.
+
+=== HASH: PS2AudioBackend ===
+Path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_audio.cpp
+Bytes: 9531
+SHA256: 00BAE38D5DEACCDFAA226400B32A116952327148C8885D86EB7DF3EC4C171CCE
+EXPECTED HASH: MATCH
+
+=== HASH: PS2IopHostAdapter ===
+Path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+Bytes: 16742
+SHA256: 85CB71DF799FCEE900F0D5FF1F06785D53686972B2EEC7A14B4BFECCF8AFB4B8
+EXPECTED HASH: MATCH
+
+=== HASH: LibSdService ===
+Path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\modules\libsd.cpp
+Bytes: 1879
+SHA256: 50AAB8745014292B9DD48EC99A3AA8B869154A9B655CC6D8B580BD5D6408A4F0
+EXPECTED HASH: MATCH
+
+=== LIBSD RPC RECEIVE-BUFFER HANDLING ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\modules\libsd.cpp
+Matching lines: 3
+--- context at line 39 ---
+   34: 
+   35:             void reset() override
+   36:             {
+   37:             }
+   38: 
+   39:             [[nodiscard]] RpcResult handleRpc(const RpcRequest &request) override
+   40:             {
+   41:                 if (request.sid != kLibSdSid)
+   42:                 {
+   43:                     return {};
+   44:                 }
+   45: 
+   46:                 m_host.audioCommand(request.sid,
+   47:                                     request.function,
+--- context at line 53 ---
+   48:                                     request.send,
+   49:                                     request.receive);
+   50: 
+   51:                 RpcResult result;
+   52:                 result.handled = true;
+   53:                 result.resultAddress = request.receive.address;
+   54:                 return result;
+   55:             }
+   56: 
+   57:         private:
+   58:             inline static constexpr std::array<uint32_t, 1> kSids{kLibSdSid};
+   59:             inline static constexpr std::array<std::string_view, 1> kModuleAliases{"libsd"};
+   60: 
+   61:             IopHost &m_host;
+Additional matching regions omitted: 1
+
+=== AUDIO BACKEND RECEIVE-BUFFER HANDLING ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_audio.cpp
+Matching lines: 2
+--- context at line 146 ---
+  141: namespace
+  142: {
+  143:     constexpr uint32_t LIBSD_CMD_SET_VOICE = 0x8010u;
+  144: }
+  145: 
+  146: void PS2AudioBackend::onSoundCommand(uint32_t sid, uint32_t rpcNum,
+  147:                                      const uint8_t *sendBuf, uint32_t sendSize,
+  148:                                      uint8_t *recvBuf, uint32_t recvSize)
+  149: {
+  150:     if (sid != 0x80000701u)
+  151:         return;
+  152: 
+  153:     if ((rpcNum == LIBSD_CMD_SET_VOICE || (rpcNum & 0xFF00u) == 0x8100u) &&
+  154:         sendBuf && sendSize >= 20)
+  155:     {
+  156:         uint32_t sampleAddr = 0;
+Additional matching regions omitted: 1
+
+=== HOST AUDIO COMMAND FORWARDING ===
+File: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_iop_host.cpp
+Matching lines: 12
+--- context at line 104 ---
+   99: PS2IopHostAdapter::CallScope PS2IopHostAdapter::enterCall(R5900Context *context, uint8_t *rdram)
+  100: {
+  101:     return CallScope(*this, context, rdram);
+  102: }
+  103: 
+  104: bool PS2IopHostAdapter::guestRange(uint32_t address, size_t size, uint8_t *&begin) const
+  105: {
+  106:     begin = nullptr;
+  107:     uint8_t *const rdram = m_activeRdram
+  108:                                ? m_activeRdram
+  109:                                : m_runtime.memory().getRDRAM();
+  110:     if (!rdram)
+  111:     {
+  112:         return false;
+--- context at line 140 ---
+  135:     if (!destination && size != 0)
+  136:     {
+  137:         return false;
+  138:     }
+  139:     uint8_t *source = nullptr;
+  140:     if (!guestRange(address, size, source))
+  141:     {
+  142:         return false;
+  143:     }
+  144:     if (size != 0)
+  145:     {
+  146:         std::memcpy(destination, source, size);
+  147:     }
+  148:     return true;
+--- context at line 158 ---
+  153:     if (!source && size != 0)
+  154:     {
+  155:         return false;
+  156:     }
+  157:     uint8_t *destination = nullptr;
+  158:     if (!guestRange(address, size, destination))
+  159:     {
+  160:         return false;
+  161:     }
+  162:     if (size != 0)
+  163:     {
+  164:         uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
+  165:         ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::writeGuest", nullptr);
+  166:         std::memcpy(destination, source, size);
+--- context at line 174 ---
+  169: }
+  170: 
+  171: bool PS2IopHostAdapter::zeroGuest(uint32_t address, size_t size)
+  172: {
+  173:     uint8_t *destination = nullptr;
+  174:     if (!guestRange(address, size, destination))
+  175:     {
+  176:         return false;
+  177:     }
+  178:     if (size != 0)
+  179:     {
+  180:         uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
+  181:         ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::zeroGuest", nullptr);
+  182:         std::memset(destination, 0, size);
+--- context at line 248 ---
+  243: void PS2IopHostAdapter::freeGuest(uint32_t address)
+  244: {
+  245:     m_runtime.guestFree(address);
+  246: }
+  247: 
+  248: void PS2IopHostAdapter::audioCommand(uint32_t sid,
+  249:                                      uint32_t function,
+  250:                                      ps2x::iop::GuestBuffer send,
+  251:                                      ps2x::iop::GuestBuffer receive)
+  252: {
+  253:     uint8_t *sendPointer = nullptr;
+  254:     uint8_t *receivePointer = nullptr;
+  255:     if (send.address && !guestRange(send.address, send.size, sendPointer))
+  256:     {
+--- context at line 267 ---
+  262:     }
+  263:     m_runtime.audioBackend().onSoundCommand(sid,
+  264:                                             function,
+  265:                                             sendPointer,
+  266:                                             send.size,
+  267:                                             receivePointer,
+  268:                                             receive.size);
+  269: }
+  270: 
+  271: void PS2IopHostAdapter::audioOutput(const int16_t *samples, size_t frames)
+  272: {
+  273:     m_audioOutput.submit(samples, frames);
+  274: }
+  275: 
+Additional matching regions omitted: 6
+
+=== GENERATED SOUND QUEUE FUNCTION EXTRACTS ===
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_GotReturns_0x35d110.cpp ---
+   52:     // 0x35d124: 0x8cc49480  lw          $a0, -0x6B80($a2)
+   53:     ctx->pc = 0x35d124u;
+   54:     SET_GPR_S32(ctx, 4, (int32_t)FAST_READ32(0x3E9480u));
+   55:     // 0x35d128: 0x1080000f  beqz        $a0, . + 4 + (0xF << 2)
+   56:     ctx->pc = 0x35D128u;
+...
+   99:     // 0x35d148: 0x8c439484  lw          $v1, -0x6B7C($v0)
+  100:     ctx->pc = 0x35d148u;
+  101:     SET_GPR_S32(ctx, 3, (int32_t)FAST_READ32(0x3E9484u));
+  102:     // 0x35d14c: 0x31880  sll         $v1, $v1, 2
+  103:     ctx->pc = 0x35d14cu;
+...
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_PrepareReturnBuffer_0x35d178.cpp ---
+   41:     // 0x35d190: 0xac649480  sw          $a0, -0x6B80($v1)
+   42:     ctx->pc = 0x35d190u;
+   43:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x3E9480u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9480u, _value); } while (0);
+   44:     // 0x35d194: 0x3e00008  jr          $ra
+   45:     ctx->pc = 0x35D194u;
+...
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_SendCurrentBatch_0x35b638.cpp ---
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_SendIOPCommandNoWait_0x35b368.cpp ---
+  114:     // 0x35b3bc: 0x8ca29480  lw          $v0, -0x6B80($a1)
+  115:     ctx->pc = 0x35b3bcu;
+  116:     SET_GPR_S32(ctx, 2, (int32_t)FAST_READ32(0x3E9480u));
+  117:     // 0x35b3c0: 0x1440001c  bnez        $v0, . + 4 + (0x1C << 2)
+  118:     ctx->pc = 0x35B3C0u;
+...
+  177:     // 0x35b3e8: 0xac449484  sw          $a0, -0x6B7C($v0)
+  178:     ctx->pc = 0x35b3e8u;
+  179:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x3E9484u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9484u, _value); } while (0);
+  180:     // 0x35b3ec: 0xac600008  sw          $zero, 0x8($v1)
+  181:     ctx->pc = 0x35b3ecu;
+...
+  180:     // 0x35b3ec: 0xac600008  sw          $zero, 0x8($v1)
+  181:     ctx->pc = 0x35b3ecu;
+  182:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9508u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9508u, _value); } while (0);
+  183:     // 0x35b3f0: 0xaca39480  sw          $v1, -0x6B80($a1)
+  184:     ctx->pc = 0x35b3f0u;
+...
+  186:     // 0x35b3f4: 0xae209500  sw          $zero, -0x6B00($s1)
+  187:     ctx->pc = 0x35b3f4u;
+  188:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9500u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9500u, _value); } while (0);
+  189:     // 0x35b3f8: 0x10000007  b           . + 4 + (0x7 << 2)
+  190:     ctx->pc = 0x35B3F8u;
+...
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_StreamSafeCdRead_0x35cb50.cpp ---
+  206:     // 0x35cbe4: 0xac519490  sw          $s1, -0x6B70($v0)
+  207:     ctx->pc = 0x35cbe4u;
+  208:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 17)); ps2TraceGuestWrite(rdram, 0x3E9490u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9490u, _value); } while (0);
+  209:     // 0x35cbe8: 0xac609494  sw          $zero, -0x6B6C($v1)
+  210:     ctx->pc = 0x35cbe8u;
+...
+  209:     // 0x35cbe8: 0xac609494  sw          $zero, -0x6B6C($v1)
+  210:     ctx->pc = 0x35cbe8u;
+  211:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9494u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9494u, _value); } while (0);
+  212:     // 0x35cbec: 0x24020001  addiu       $v0, $zero, 0x1
+  213:     ctx->pc = 0x35cbecu;
+...
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_StreamSafeCdBreak_0x35ccb8.cpp ---
+
+--- D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\snd_StreamSafeCdSync_0x35cc10.cpp ---
+
+=== FAST_WRITE CALL-SITE COVERAGE ===
+Generated CPP files inspected: 7226
+Generated FAST_WRITE call lines: 682
+Same-line trace + FAST_WRITE lines: 682
+FAST_WRITE lines without same-line trace: 0
+Untraced examples retained (maximum 500): 0
+
+=== NON-GENERATED RUNTIME FAST_WRITE CALL SITES ===
+Runtime FAST_WRITE call lines: 49
+Same-line trace + FAST_WRITE lines: 0
+FAST_WRITE lines without same-line trace: 49
+Untraced examples retained (maximum 300): 49
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:292: FAST_WRITE64(bufAddr + 0x00, 0x1000000000000005ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:293: FAST_WRITE64(bufAddr + 0x08, 0x0eull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:294: FAST_WRITE64(bufAddr + 0x10, scissor);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:295: FAST_WRITE64(bufAddr + 0x18, 0x40ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:296: FAST_WRITE64(bufAddr + 0x20, 0x20000ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:297: FAST_WRITE64(bufAddr + 0x28, 0x47ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:298: FAST_WRITE64(bufAddr + 0x30, 0x44ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:299: FAST_WRITE64(bufAddr + 0x38, 0x42ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:300: FAST_WRITE64(bufAddr + 0x40, 0x160ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:301: FAST_WRITE64(bufAddr + 0x48, 0x14ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:302: FAST_WRITE64(bufAddr + 0x50, 0x156ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:303: FAST_WRITE64(bufAddr + 0x58, 0ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:304: FAST_WRITE64(bufAddr + 0x60, 0x1000000000000001ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:305: FAST_WRITE64(bufAddr + 0x68, 0x0eull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:314: FAST_WRITE64(bufAddr + 0x70, tex0);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:315: FAST_WRITE64(bufAddr + 0x78, 6ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:316: FAST_WRITE64(bufAddr + 0x80, 0x1000000000000001ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:317: FAST_WRITE64(bufAddr + 0x88, 0x0eull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:318: FAST_WRITE64(bufAddr + 0x90, static_cast<uint64_t>(colour));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:319: FAST_WRITE64(bufAddr + 0x98, 1ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:381: FAST_WRITE16(s2 + 0x00, wU0);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:382: FAST_WRITE16(s2 + 0x02, wV0);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:389: FAST_WRITE16(s2 + 0x08, wX0);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:390: FAST_WRITE16(s2 + 0x0a, wY0);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:391: FAST_WRITE32(s2 + 0x0c, 1u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:397: FAST_WRITE16(s2 + 0x00, wU1);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:398: FAST_WRITE16(s2 + 0x02, wV1);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:405: FAST_WRITE16(s2 + 0x08, wX1);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:406: FAST_WRITE16(s2 + 0x0a, wY1);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:407: FAST_WRITE32(s2 + 0x0c, 1u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:448: FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(shift)));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:449: FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(shift)));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:469: FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(accum)));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:470: FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(accum)));
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:481: FAST_WRITE64(tagAddr + 0x00, static_cast<uint64_t>(static_cast<uint32_t>(iStack_dc)) | 0x4400000000000000ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:482: FAST_WRITE64(tagAddr + 0x08, 0x5353ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:485: FAST_WRITE64(endAddr + 0x00, 0x1000000000008001ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:486: FAST_WRITE64(endAddr + 0x08, 0x0eull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:490: FAST_WRITE64(endAddr2 + 0x00, 0x01ff0000027f0000ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:491: FAST_WRITE64(endAddr2 + 0x08, 0x40ull);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:535: FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:536: FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:537: FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:538: FAST_WRITE32(frame + 0x18u, 1u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:572: FAST_WRITE64(frame + 0x8f8u, param8);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:588: FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:589: FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:590: FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:591: FAST_WRITE32(frame + 0x18u, 1u);
+
+=== DIRECT Ps2FastWrite CALL-SITE SEARCH ===
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:475: static inline void Ps2FastWrite8(uint8_t *rdram, uint32_t addr, uint8_t value)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:480: static inline void Ps2FastWrite16(uint8_t *rdram, uint32_t addr, uint16_t value)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:496: static inline void Ps2FastWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:512: static inline void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:528: static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:550: #define FAST_WRITE8(addr, val) Ps2FastWrite8(rdram, (uint32_t)(addr), (uint8_t)(val))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:551: #define FAST_WRITE16(addr, val) Ps2FastWrite16(rdram, (uint32_t)(addr), (uint16_t)(val))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:552: #define FAST_WRITE32(addr, val) Ps2FastWrite32(rdram, (uint32_t)(addr), (uint32_t)(val))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:553: #define FAST_WRITE64(addr, val) Ps2FastWrite64(rdram, (uint32_t)(addr), (uint64_t)(val))
+D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h:554: #define FAST_WRITE128(addr, val) Ps2FastWrite128(rdram, (uint32_t)(addr), (val))
+Direct Ps2FastWrite references found: 10
+
+=== FULL-TABLE RELEASE BUILD CONFIGURATION (READ ONLY) ===
+MARK_OF_KRI_FULL_GENERATED_TABLE:BOOL=ON
+CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026
+CMAKE_GENERATOR_INSTANCE:INTERNAL=D:/Downloads/Microsoft Visual Studio
+CMAKE_GENERATOR_PLATFORM:INTERNAL=x64
+Runner path: D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_full_table_20261129_103036\ps2xRuntime\Release\ps2EntryRunner.exe
+Current runner bytes: 86672896
+Current runner modified: 2026-11-30 06:20:56
+Current runner SHA256: 50EE65E334E26ACA3C8B2D1D9BD43A2279823C225A930742B5288251F75A8617
+BUILD ACTION: NOT RUN
+RUNNER ACTION: NOT RUN
+
+Actual duration: 00:00:33.2070011
+Finished: 2026-12-01 19:08:40
+Report: D:\Downloads\MarkOfKri_Audits\V200_FINAL_RPC_PREFLIGHT_20261201_190806\V200_REPORT.txt
