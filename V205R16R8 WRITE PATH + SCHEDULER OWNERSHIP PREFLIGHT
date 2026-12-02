@@ -1,0 +1,3122 @@
+MARK OF KRI - V205R16R8 WRITE PATH + SCHEDULER OWNERSHIP PREFLIGHT
+Started: 2026-12-01 20:13:10
+READ ONLY: YES
+SOURCE EDITS: NO
+BUILD: NO
+RUNNER: NO
+PROCESS ACTIONS: NO
+Search scope: ps2xRuntime
+Estimated duration: 5-30 seconds
+
+==============================================================================
+1. SOURCE BASELINE
+==============================================================================
+PASS Header 49F09A65161452FB161D9BA726F4D2B556B0CDF992F514DD7668B56F83E5BC99
+PASS Runtime 16D60B01F0D84944DD21317406B30BA0214D4A4382F3FD2A9B2435CB8B565CCD
+PASS RPC 38AA2006A5240A8D29B087844DF2822284210F2F928C50A5F4D2B0AE3ED2A5B5
+PASS Font 37DB0F6CDC5AC80501235C00D90116D4BC3AB3BBA978BED93564662C4AF284A0
+PASS Log 623C44CB60790D520650B339262EB577A22255207E1272EC2D19CBF1AC165ABC
+PASS Macros B1041A4815D463B0ACF29E186CEFF956EEB8C4A33EF6AD2DEA864740B51E54C0
+
+==============================================================================
+2. TRACE HELPER EXACT IMPLEMENTATIONS
+==============================================================================
+
+--- Trace helper declarations and bodies : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h : 215-275 ---
+  215: inline void setReturnU64(R5900Context *ctx, uint64_t value)
+  216: {
+  217:     // Keep both conventions: full 64-bit value in $v0 and high 32-bit in $v1.
+  218:     ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
+  219:     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
+  220: }
+  221: 
+  222: inline constexpr uint32_t PS2_PATH_WATCH_ADDR = 0x01EFFFA0u;
+  223: inline constexpr uint32_t PS2_PATH_WATCH_BYTES = 0x200u;
+  224: 
+  225: inline uint32_t ps2PathWatchPhysAddr()
+  226: {
+  227:     return PS2_PATH_WATCH_ADDR & PS2_RAM_MASK;
+  228: }
+  229: 
+  230: inline uint8_t ps2PathWatchExtractByteFromWrite(uint32_t writeAddr, uint32_t watchAddr, uint64_t valueLo, uint64_t valueHi)
+  231: {
+  232:     const uint32_t byteIndex = watchAddr - writeAddr;
+  233:     if (byteIndex < 8u)
+  234:     {
+  235:         return static_cast<uint8_t>((valueLo >> (byteIndex * 8u)) & 0xFFu);
+  236:     }
+  237:     return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
+  238: }
+  239: 
+  240: inline void ps2TraceGuestWrite(uint8_t *rdram,
+  241:                                uint32_t guestAddr,
+  242:                                uint32_t size,
+  243:                                uint64_t valueLo,
+  244:                                uint64_t valueHi,
+  245:                                const char *op,
+  246:                                const R5900Context *ctx)
+  247: {
+  248:     (void)rdram;
+  249:     (void)guestAddr;
+  250:     (void)size;
+  251:     (void)valueLo;
+  252:     (void)valueHi;
+  253:     (void)op;
+  254:     (void)ctx;
+  255:     // TODO we dont need this anymore so on next release it will be deleted
+  256: }
+  257: 
+  258: inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+  259:                                     uint32_t guestAddr,
+  260:                                     uint32_t size,
+  261:                                     const char *op,
+  262:                                     const R5900Context *ctx)
+  263: {
+  264:     (void)rdram;
+  265:     (void)guestAddr;
+  266:     (void)size;
+  267:     (void)op;
+  268:     (void)ctx;
+  269:     // TODO we dont need this anymore so on next release it will be deleted
+  270: }
+  271: 
+  272: class PS2Runtime
+  273: {
+  274: public:
+  275:     struct IoPaths
+
+--- Trace helper call sites in runtime implementation : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp ---
+Context around line 2326
+ 2323:     }
+ 2324: }
+ 2325: 
+ 2326: void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
+ 2327: {
+ 2328:     ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
+ 2329:     try
+ 2330:     {
+ 2331:         m_memory.write8(vaddr, value);
+ 2332:     }
+ 2333:     catch (const std::exception &)
+ 2334:     {
+ 2335:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+Context around line 2328
+ 2336:     }
+ 2337: }
+Context around line 2339
+ 2338: 
+ 2339: void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
+ 2340: {
+ 2341:     ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
+ 2342:     try
+ 2343:     {
+ 2344:         m_memory.write16(vaddr, value);
+ 2345:     }
+ 2346:     catch (const std::exception &)
+ 2347:     {
+ 2348:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+Context around line 2341
+ 2349:     }
+ 2350: }
+Context around line 2352
+ 2351: 
+ 2352: void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value)
+ 2353: {
+ 2354:     ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
+ 2355:     try
+ 2356:     {
+ 2357:         m_memory.write32(vaddr, value);
+ 2358:         drainCompletedDmacHandlers(rdram);
+ 2359:     }
+ 2360:     catch (const std::exception &)
+ 2361:     {
+Context around line 2354
+ 2362:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2363:     }
+Context around line 2366
+ 2364: }
+ 2365: 
+ 2366: void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
+ 2367: {
+ 2368:     ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
+ 2369:     try
+ 2370:     {
+ 2371:         m_memory.write64(vaddr, value);
+ 2372:     }
+ 2373:     catch (const std::exception &)
+ 2374:     {
+ 2375:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+Context around line 2368
+ 2376:     }
+ 2377: }
+Context around line 2379
+ 2378: 
+ 2379: void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
+ 2380: {
+ 2381:     alignas(16) uint64_t _parts[2];
+ 2382:     _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
+ 2383:     ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
+ 2384:     try
+ 2385:     {
+ 2386:         m_memory.write128(vaddr, value);
+ 2387:     }
+ 2388:     catch (const std::exception &)
+Context around line 2383
+ 2389:     {
+ 2390:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2391:     }
+ 2392: }
+Context around line 2406
+ 2403:     constexpr uint32_t GIF_TADR = 0x1000A030u;
+ 2404:     constexpr uint32_t GIF_CHCR = 0x1000A000u;
+ 2405: 
+ 2406:     ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
+ 2407:     m_memory.writeIORegister(D_PCR, dPcrValue);
+ 2408:     ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+ 2409:     m_memory.writeIORegister(D_STAT, dStatValue);
+ 2410:     ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+ 2411:     m_memory.writeIORegister(GIF_TADR, tadr);
+ 2412:     ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
+ 2413:     if (m_memory.tryProcessNativeGifImageUploadChain(m_gs, tadr, chcr))
+ 2414:     {
+ 2415:         drainCompletedDmacHandlers(rdram);
+Context around line 2408
+ 2416:         return;
+ 2417:     }
+Context around line 2410
+ 2418:     if (m_memory.tryProcessNativeGifPackedChain(m_gs, tadr, chcr))
+ 2419:     {
+Context around line 2412
+ 2420:         drainCompletedDmacHandlers(rdram);
+ 2421:         return;
+
+--- Trace helper and FAST_WRITE macro definitions : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h ---
+Context around line 550
+  547: #define FAST_READ64(addr) Ps2FastRead64(rdram, (uint32_t)(addr))
+  548: #define FAST_READ128(addr) Ps2FastRead128(rdram, (uint32_t)(addr))
+  549: 
+  550: #define FAST_WRITE8(addr, val) Ps2FastWrite8(rdram, (uint32_t)(addr), (uint8_t)(val))
+  551: #define FAST_WRITE16(addr, val) Ps2FastWrite16(rdram, (uint32_t)(addr), (uint16_t)(val))
+  552: #define FAST_WRITE32(addr, val) Ps2FastWrite32(rdram, (uint32_t)(addr), (uint32_t)(val))
+  553: #define FAST_WRITE64(addr, val) Ps2FastWrite64(rdram, (uint32_t)(addr), (uint64_t)(val))
+  554: #define FAST_WRITE128(addr, val) Ps2FastWrite128(rdram, (uint32_t)(addr), (val))
+  555: 
+  556: #define READ8(addr) ([&]() -> uint8_t {                       \
+  557:     uint32_t _addr = (uint32_t)(addr);                        \
+  558:     return PS2Runtime::isSpecialAddress(_addr)                \
+Context around line 551
+  559:         ? runtime->Load8(rdram, ctx, _addr)                   \
+Context around line 552
+  560:         : FAST_READ8(_addr); }())
+Context around line 553
+  561: 
+Context around line 554
+  562: #define READ16(addr) ([&]() -> uint16_t {                     \
+Context around line 586
+  583:         ? runtime->Load128(rdram, ctx, _addr)                 \
+  584:         : FAST_READ128(_addr); }())
+  585: 
+  586: #define WRITE8(addr, val)                                                            \
+  587:     do                                                                               \
+  588:     {                                                                                \
+  589:         uint32_t _addr = (addr);                                                     \
+  590:         if (PS2Runtime::isSpecialAddress(_addr))                                     \
+  591:             runtime->Store8(rdram, ctx, _addr, (val));                               \
+  592:         else                                                                         \
+  593:         {                                                                            \
+  594:             ps2TraceGuestWrite(rdram, _addr, 1u, (uint8_t)(val), 0u, "WRITE8", ctx); \
+Context around line 594
+  595:             FAST_WRITE8(_addr, (val));                                               \
+  596:         }                                                                            \
+  597:     } while (0)
+  598: 
+  599: #define WRITE16(addr, val)                                                             \
+  600:     do                                                                                 \
+  601:     {                                                                                  \
+  602:         uint32_t _addr = (addr);                                                       \
+Context around line 599
+  603:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+  604:             runtime->Store16(rdram, ctx, _addr, (val));                                \
+  605:         else                                                                           \
+  606:         {                                                                              \
+  607:             ps2TraceGuestWrite(rdram, _addr, 2u, (uint16_t)(val), 0u, "WRITE16", ctx); \
+Context around line 607
+  608:             FAST_WRITE16(_addr, (val));                                                \
+  609:         }                                                                              \
+  610:     } while (0)
+  611: 
+  612: #define WRITE32(addr, val)                                                             \
+  613:     do                                                                                 \
+  614:     {                                                                                  \
+  615:         uint32_t _addr = (addr);                                                       \
+Context around line 612
+  616:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+  617:             runtime->Store32(rdram, ctx, _addr, (val));                                \
+  618:         else                                                                           \
+  619:         {                                                                              \
+  620:             ps2TraceGuestWrite(rdram, _addr, 4u, (uint32_t)(val), 0u, "WRITE32", ctx); \
+Context around line 620
+  621:             FAST_WRITE32(_addr, (val));                                                \
+  622:         }                                                                              \
+  623:     } while (0)
+  624: 
+  625: #define WRITE64(addr, val)                                                             \
+  626:     do                                                                                 \
+  627:     {                                                                                  \
+  628:         uint32_t _addr = (addr);                                                       \
+Context around line 625
+  629:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+  630:             runtime->Store64(rdram, ctx, _addr, (val));                                \
+  631:         else                                                                           \
+  632:         {                                                                              \
+  633:             ps2TraceGuestWrite(rdram, _addr, 8u, (uint64_t)(val), 0u, "WRITE64", ctx); \
+Context around line 633
+  634:             FAST_WRITE64(_addr, (val));                                                \
+  635:         }                                                                              \
+  636:     } while (0)
+  637: 
+  638: #define WRITE128(addr, val)                                                          \
+  639:     do                                                                               \
+  640:     {                                                                                \
+  641:         uint32_t _addr = (addr);                                                     \
+Context around line 638
+  642:         __m128i _value = (val);                                                      \
+  643:         if (PS2Runtime::isSpecialAddress(_addr))                                     \
+  644:             runtime->Store128(rdram, ctx, _addr, _value);                            \
+  645:         else                                                                         \
+  646:         {                                                                            \
+Context around line 649
+  647:             const uint64_t _lo = static_cast<uint64_t>(PS2_EXTRACT_EPI64_0(_value)); \
+  648:             const uint64_t _hi = static_cast<uint64_t>(PS2_EXTRACT_EPI64_1(_value)); \
+  649:             ps2TraceGuestWrite(rdram, _addr, 16u, _lo, _hi, "WRITE128", ctx);        \
+  650:             FAST_WRITE128(_addr, _value);                                            \
+  651:         }                                                                            \
+  652:     } while (0)
+  653: 
+  654: // Packed Compare Greater Than (PCGT)
+  655: #define PS2_PCGTW(a, b) _mm_cmpgt_epi32((__m128i)(a), (__m128i)(b))
+  656: #define PS2_PCGTH(a, b) _mm_cmpgt_epi16((__m128i)(a), (__m128i)(b))
+  657: #define PS2_PCGTB(a, b) _mm_cmpgt_epi8((__m128i)(a), (__m128i)(b))
+
+==============================================================================
+3. RPC COPY AND ZERO IMPLEMENTATIONS
+==============================================================================
+
+--- RPC copy and zero helper definitions/callers : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp ---
+Context around line 310
+  305:             if (serverPtr)
+  306:             {
+  307:                 t_SifRpcServerData *dummy = reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr));
+  308:                 if (dummy)
+  309:                 {
+  310:                     std::memset(dummy, 0, sizeof(*dummy));
+  311:                     dummy->sid = static_cast<int>(rpcId);
+  312:                 }
+  313:                 std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  314:                 g_rpc_servers[rpcId] = {rpcId, serverPtr};
+  315:             }
+  316:         }
+  317: 
+  318:         if (serverPtr)
+  319:         {
+  320:             t_SifRpcServerData *sd = reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr));
+  321:             client->server = serverPtr;
+  322:             client->buf = sd ? sd->buf : 0;
+  323:             client->cbuf = sd ? sd->cbuf : 0;
+  324:         }
+  325:         else
+  326:         {
+Context around line 521
+  516:             server->rmode = ((mode & kSifRpcModeNowait) && endFunction == 0u) ? 0 : 1;
+  517:             server->rid = 0;
+  518: 
+  519:             if (server->buf != 0u && sendBuf != 0u && sendSize != 0u)
+  520:             {
+  521:                 rpcCopyToRdram(rdram, server->buf, sendBuf, sendSize);
+  522:             }
+  523:         }
+  524: 
+  525:         ps2x::iop::RpcResult iopResult{};
+  526:         uint32_t completionSemaphore = static_cast<uint32_t>(client->hdr.sema_id);
+  527:         if (completionSemaphore == 0xFFFFFFFFu || completionSemaphore == 0u)
+  528:         {
+  529:             completionSemaphore = endParameter;
+  530:         }
+  531: 
+  532:         {
+  533:             ps2x::iop::RpcRequest request{};
+  534:             request.clientAddress = clientPtr;
+  535:             request.serverAddress = serverPtr;
+  536:             request.serverFunction = server ? server->func : 0u;
+  537:             request.serverBuffer = server ? server->buf : 0u;
+Context around line 596
+  591: 
+  592:             if (receiveBuffer != 0u && receiveSize != 0u)
+  593:             {
+  594:                 if (handled && resultPointer != 0u && resultPointer != receiveBuffer)
+  595:                 {
+  596:                     rpcCopyToRdram(rdram, receiveBuffer, resultPointer, receiveSize);
+  597:                 }
+  598:                 else if (!handled && sendBuf != 0u && sendSize != 0u && sendBuf != receiveBuffer)
+  599:                 {
+  600:                     rpcCopyToRdram(rdram, receiveBuffer, sendBuf, std::min(sendSize, receiveSize));
+  601:                     copiedFallback = true;
+  602:                 }
+  603:                 else if (!handled)
+  604:                 {
+  605:                     rpcZeroRdram(rdram, receiveBuffer, receiveSize);
+  606:                     zeroedFallback = true;
+  607:                 }
+  608:             }
+  609: 
+  610:             auto completeClient = [=](R5900Context &base, bool callbackCompleted)
+  611:             {
+  612:                 {
+Context around line 600
+  613:                     std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  614:                     g_rpc_clients[clientPtr].busy = false;
+  615:                 }
+  616:                 SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", &base, runtime);
+Context around line 605
+  617:                 event.clientPtr = clientPtr;
+  618:                 event.serverPtr = serverPtr;
+  619:                 event.sid = sid;
+  620:                 event.rpcNum = rpcNum;
+  621:                 event.mode = mode;
+Context around line 986
+  981:         readStackU32(rdram, sp, 0x10, destExtra);
+  982:         readStackU32(rdram, sp, 0x14, sizeExtra);
+  983: 
+  984:         if (sizeExtra > 0 && srcExtra && destExtra)
+  985:         {
+  986:             rpcCopyToRdram(rdram, destExtra, srcExtra, sizeExtra);
+  987:         }
+  988: 
+  989:         static int logCount = 0;
+  990:         if (logCount < 5)
+  991:         {
+  992:             RUNTIME_LOG("[sceSifSendCmd] cid=0x" << std::hex << cid
+  993:                                                  << " packet=0x" << packetAddr
+  994:                                                  << " psize=0x" << packetSize
+  995:                                                  << " extra=0x" << destExtra << std::dec << std::endl);
+  996:             ++logCount;
+  997:         }
+  998: 
+  999:         // Return non-zero on success.
+ 1000:         setReturnS32(ctx, 1);
+ 1001:     }
+ 1002: 
+
+--- RPC completion and dispatch boundaries : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp ---
+Context around line 342
+  338:         pushSifRpcDebugEvent(event);
+  339:         setReturnS32(ctx, 0);
+  340:     }
+  341: 
+  342:     void SifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  343:     {
+  344:         std::lock_guard<std::recursive_mutex> rpcCallLock(g_sif_call_rpc_mutex);
+  345: 
+  346:         const uint32_t clientPtr = getRegU32(ctx, 4);
+  347:         const uint32_t rpcNum = getRegU32(ctx, 5);
+  348:         const uint32_t mode = getRegU32(ctx, 6);
+  349:         const uint32_t sendBuf = getRegU32(ctx, 7);
+  350:         const uint32_t stackPointer = getRegU32(ctx, 29);
+  351: 
+  352:         const uint32_t sendSizeRegisters = getRegU32(ctx, 8);
+  353:         const uint32_t receiveBufferRegisters = getRegU32(ctx, 9);
+  354:         const uint32_t receiveSizeRegisters = getRegU32(ctx, 10);
+  355:         const uint32_t endFunctionRegisters = getRegU32(ctx, 11);
+Context around line 576
+  572:             guestDefaultResult = server->buf != 0u ? server->buf : receiveBuffer;
+  573:         }
+  574:         const bool serverDispatched = guestFunction != 0u && runtime->hasFunction(guestFunction);
+  575: 
+  576:         auto finishCall = [=](const R5900Context *guestResult, R5900Context &parent)
+  577:         {
+  578:             bool handled = iopResult.handled;
+  579:             uint32_t resultPointer = iopResult.resultAddress;
+  580:             bool copiedFallback = false;
+  581:             bool zeroedFallback = false;
+  582:             if (guestResult)
+  583:             {
+  584:                 handled = true;
+  585:                 resultPointer = getRegU32(guestResult, 2);
+  586:                 if (resultPointer == 0u)
+  587:                 {
+  588:                     resultPointer = guestDefaultResult;
+  589:                 }
+Context around line 610
+  606:                     zeroedFallback = true;
+  607:                 }
+  608:             }
+  609: 
+  610:             auto completeClient = [=](R5900Context &base, bool callbackCompleted)
+  611:             {
+  612:                 {
+  613:                     std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  614:                     g_rpc_clients[clientPtr].busy = false;
+  615:                 }
+  616:                 SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", &base, runtime);
+  617:                 event.clientPtr = clientPtr;
+  618:                 event.serverPtr = serverPtr;
+  619:                 event.sid = sid;
+  620:                 event.rpcNum = rpcNum;
+  621:                 event.mode = mode;
+  622:                 event.sendBuf = sendBuf;
+  623:                 event.sendSize = sendSize;
+Context around line 677
+  673:             callback.context.pc = callbackFunction;
+  674:             SET_GPR_U32(&callback.context, 4, endParameter);
+  675:             SET_GPR_U32(&callback.context, 29, runtime->eeScheduler().invocationStackTop());
+  676:             SET_GPR_U32(&callback.context, 31, 0u);
+  677:             callback.onComplete = [completeClient](const R5900Context &, R5900Context &base)
+  678:             {
+  679:                 completeClient(base, true);
+  680:             };
+  681:             runtime->eeScheduler().invokeCurrent(std::move(callback));
+  682:         };
+  683: 
+  684:         if (serverDispatched)
+  685:         {
+  686:             GuestInvocation invocation{};
+  687:             invocation.kind = GuestInvocationKind::RpcCallback;
+  688:             invocation.context = *ctx;
+  689:             invocation.context.pc = guestFunction;
+  690:             SET_GPR_U32(&invocation.context, 4, guestA0);
+Context around line 681
+  691:             SET_GPR_U32(&invocation.context, 5, guestA1);
+  692:             SET_GPR_U32(&invocation.context, 6, guestA2);
+  693:             SET_GPR_U32(&invocation.context, 7, guestA3);
+  694:             SET_GPR_U32(&invocation.context, 29, runtime->eeScheduler().invocationStackTop());
+Context around line 696
+  695:             SET_GPR_U32(&invocation.context, 31, 0u);
+  696:             invocation.onComplete = [finishCall](const R5900Context &completed, R5900Context &parent)
+  697:             {
+  698:                 finishCall(&completed, parent);
+  699:             };
+  700:             runtime->eeScheduler().invokeCurrent(std::move(invocation));
+  701:         }
+  702:         finishCall(nullptr, *ctx);
+  703:     }
+  704: 
+  705:     void SifRegisterRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  706:     {
+  707:         uint32_t sdPtr = getRegU32(ctx, 4);
+  708:         uint32_t sid = getRegU32(ctx, 5);
+  709:         uint32_t func = getRegU32(ctx, 6);
+Context around line 700
+  710:         uint32_t buf = getRegU32(ctx, 7);
+  711:         // stack args: cfunc, cbuf, qd...
+  712:         uint32_t sp = getRegU32(ctx, 29);
+  713:         uint32_t cfunc = 0;
+
+==============================================================================
+4. RUNTIME CONSTRUCTION AND MEMORY IDENTITY
+==============================================================================
+
+--- PS2Runtime construction/destruction and memory ownership : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp ---
+Context around line 559
+  553:     UpdateTexture(tex, s_uploadBuffer.data());
+  554:     outWidth = width;
+  555:     outHeight = height;
+  556:     s_hasUploadedFrame = true;
+  557: }
+  558: 
+  559: PS2Runtime::PS2Runtime()
+  560: {
+  561:     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+  562:     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+  563: 
+  564:     m_eeScheduler = std::make_unique<EeScheduler>(*this);
+  565: 
+  566:     // Assign rather than memset: R5900Context's constructor zeroes itself and
+  567:     // then applies the COP0 reset values, which a memset here would discard.
+  568:     m_cpuContext = R5900Context{};
+  569: 
+  570:     // R0 is always zero in MIPS
+  571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+  572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+  573:     m_cpuContext.vu0_q = 1.0f;
+  574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+  575: 
+  576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+  577: 
+Context around line 564
+  578:     m_loadedModules.clear();
+  579:     m_guestHeapBlocks.clear();
+  580:     m_guestHeapBase = kGuestHeapDefaultBase;
+  581:     m_guestHeapEnd = kGuestHeapDefaultBase;
+  582:     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+Context around line 607
+  601:     m_debugUiInitCallback = initCallback;
+  602:     m_debugUiDrawCallback = drawCallback;
+  603:     m_debugUiShutdownCallback = shutdownCallback;
+  604:     m_debugUiUserData = userData;
+  605: }
+  606: 
+  607: PS2Runtime::~PS2Runtime()
+  608: {
+  609:     try
+  610:     {
+  611:         requestStop();
+  612:         m_iopSubsystem.reset();
+  613:         m_iopHost.reset();
+  614: #if defined(PLATFORM_VITA)
+  615:         m_audioBackend.stopAll();
+  616:         m_audioBackend.setAudioReady(false);
+  617: #else
+  618:         if (IsAudioDeviceReady())
+  619:         {
+  620:             CloseAudioDevice();
+  621:             m_audioBackend.setAudioReady(false);
+  622:         }
+  623: #endif
+  624:         if (m_debugUiInitialized && m_debugUiShutdownCallback)
+  625:         {
+Context around line 649
+  643:         std::cerr << "[~PS2Runtime] cleanup exception: unknown" << std::endl;
+  644:     }
+  645: }
+  646: 
+  647: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+  648: {
+  649:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+  650:     return m_iopSubsystem->loadModule(path, arguments, argumentSize);
+  651: }
+  652: 
+  653: ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+  654: {
+  655:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+  656:     return m_iopSubsystem->loadModuleBuffer(guestAddress, arguments, argumentSize);
+  657: }
+  658: 
+  659: bool PS2Runtime::stopIopModule(int32_t moduleId, int32_t *result)
+  660: {
+  661:     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+  662:     return m_iopSubsystem->stopModule(moduleId, result);
+  663: }
+  664: 
+  665: ps2x::iop::RpcAbi PS2Runtime::selectIopRpcAbi(const ps2x::iop::RpcAbiRequest &request) const
+  666: {
+  667:     return m_iopSubsystem->selectRpcAbi(request);
+Context around line 655
+  668: }
+  669: 
+  670: int32_t PS2Runtime::findIopModuleByAddress(uint32_t iopAddress) const noexcept
+  671: {
+  672:     return m_iopSubsystem->findModuleByAddress(iopAddress);
+  673: }
+Context around line 659
+  674: 
+  675: bool PS2Runtime::canBindIopRpc(uint32_t sid) const noexcept
+  676: {
+  677:     return m_iopSubsystem->canBindRpc(sid);
+Context around line 661
+  678: }
+  679: 
+Context around line 740
+  734: {
+  735:     return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
+  736: }
+  737: 
+  738: bool PS2Runtime::syncCoreSubsystems()
+  739: {
+  740:     uint8_t *const rdram = m_memory.getRDRAM();
+  741:     uint8_t *const gsVram = m_memory.getGSVRAM();
+  742:     if (!rdram || !gsVram)
+  743:     {
+  744:         return false;
+  745:     }
+  746: 
+  747:     if (m_boundRdram == rdram && m_boundGSVram == gsVram)
+  748:     {
+  749:         return true;
+  750:     }
+  751: 
+  752:     m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
+  753:     m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
+  754:                                     { m_gs.processGIFPacket(data, size); });
+  755:     m_memory.setGifArbiter(&m_gifArbiter);
+  756:     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
+  757:                                  {
+  758:                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+Context around line 741
+  759:                                      if (!cpuContext)
+Context around line 752
+  760:                                      {
+  761:                                          cpuContext = &m_cpuContext;
+  762:                                      }
+  763:                                      m_vu1.state().dBitEnabled =
+  764:                                          (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
+  765:                                      m_vu1.state().tBitEnabled =
+  766:                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+  767:                                      m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+  768:                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+  769:                                                    m_gs, &m_memory, startPC, top, itop, 65536);
+  770:                                      cpuContext->vu0_vpu_stat =
+Context around line 755
+  771:                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
+  772:                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
+  773:                                          (m_vu1.state().stoppedByT ? 0x0400u : 0u); });
+Context around line 756
+  774:     m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
+Context around line 758
+  775:                                  {
+  776:                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+Context around line 767
+  777:                                      if (!cpuContext)
+  778:                                      {
+  779:                                          cpuContext = &m_cpuContext;
+  780:                                      }
+  781:                                      m_vu1.state().dBitEnabled =
+  782:                                          (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
+  783:                                      m_vu1.state().tBitEnabled =
+  784:                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+  785:                                      m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+Context around line 768
+  786:                                                   m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+Context around line 769
+  787:                                                   m_gs, &m_memory, top, itop, 65536);
+Context around line 774
+  788:                                      cpuContext->vu0_vpu_stat =
+  789:                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
+  790:                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
+  791:                                          (m_vu1.state().stoppedByT ? 0x0400u : 0u); });
+  792:     resetIop();
+Context around line 776
+  793:     m_vu0.reset();
+  794:     m_vu1.reset();
+Context around line 785
+  795: 
+  796:     m_boundRdram = rdram;
+  797:     m_boundGSVram = gsVram;
+  798:     return true;
+  799: }
+  800: 
+  801: bool PS2Runtime::initialize(const char *title)
+  802: {
+  803:     try
+Context around line 786
+  804:     {
+Context around line 787
+  805:         if (!m_memory.initialize())
+Context around line 805
+  806:         {
+  807:             std::cerr << "Failed to initialize PS2 memory" << std::endl;
+  808:             return false;
+  809:         }
+  810: 
+  811:         if (!syncCoreSubsystems())
+  812:         {
+  813:             std::cerr << "Failed to bind runtime core subsystems" << std::endl;
+  814:             return false;
+  815:         }
+  816: #if defined(PLATFORM_VITA)
+  817:         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
+  818: #else
+  819:         SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+  820:         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
+  821:         InitAudioDevice();
+  822:         m_audioBackend.setAudioReady(IsAudioDeviceReady());
+  823: #endif
+Context around line 957
+  951:             ph.vaddr >= PS2_SCRATCHPAD_BASE &&
+  952:             ph.vaddr < (PS2_SCRATCHPAD_BASE + PS2_SCRATCHPAD_SIZE);
+  953: 
+  954:         uint32_t physAddr = 0u;
+  955:         try
+  956:         {
+  957:             physAddr = m_memory.translateAddress(ph.vaddr);
+  958:         }
+  959:         catch (const std::exception &e)
+  960:         {
+  961:             std::cerr << "Failed to translate ELF segment " << i
+  962:                       << " virtual address 0x" << std::hex << ph.vaddr
+  963:                       << std::dec << ": " << e.what() << std::endl;
+  964:             return false;
+  965:         }
+  966:         const uint64_t regionSize = scratch ? static_cast<uint64_t>(PS2_SCRATCHPAD_SIZE)
+  967:                                             : static_cast<uint64_t>(PS2_RAM_SIZE);
+  968:         const uint64_t segmentMemEnd = static_cast<uint64_t>(physAddr) + static_cast<uint64_t>(ph.memsz);
+  969:         if (segmentMemEnd > regionSize)
+  970:         {
+  971:             std::cerr << "ELF segment " << i << " exceeds "
+  972:                       << (scratch ? "scratchpad" : "RDRAM")
+  973:                       << " bounds (vaddr=0x" << std::hex << ph.vaddr
+  974:                       << " memsz=0x" << ph.memsz << std::dec << ")." << std::endl;
+  975:             return false;
+Context around line 978
+  976:         }
+  977: 
+  978:         uint8_t *destBase = scratch ? m_memory.getScratchpad() : m_memory.getRDRAM();
+  979:         if (!destBase)
+  980:         {
+  981:             std::cerr << "ELF segment " << i << " has no destination memory backing." << std::endl;
+  982:             return false;
+  983:         }
+  984: 
+  985:         uint8_t *dest = destBase + physAddr;
+  986:         if (ph.filesz > 0u)
+  987:         {
+  988:             file.seekg(static_cast<std::streamoff>(ph.offset), std::ios::beg);
+  989:             if (!file.read(reinterpret_cast<char *>(dest), ph.filesz))
+  990:             {
+  991:                 std::cerr << "Failed to read ELF segment " << i << " payload." << std::endl;
+  992:                 return false;
+  993:             }
+  994:         }
+  995: 
+  996:         if (ph.memsz > ph.filesz)
+Context around line 1017
+ 1011: 
+ 1012:         if (ph.flags & 0x1u) // PF_X
+ 1013:         {
+ 1014:             const uint64_t execEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.filesz);
+ 1015:             if (execEnd <= std::numeric_limits<uint32_t>::max())
+ 1016:             {
+ 1017:                 m_memory.registerCodeRegion(ph.vaddr, static_cast<uint32_t>(execEnd));
+ 1018:             }
+ 1019:         }
+ 1020: 
+ 1021:         loadedAnySegment = true;
+ 1022:         moduleBase = std::min(moduleBase, ph.vaddr);
+ 1023:         const uint64_t segmentVirtualEnd = static_cast<uint64_t>(ph.vaddr) + static_cast<uint64_t>(ph.memsz);
+ 1024:         const uint32_t clampedVirtualEnd =
+ 1025:             (segmentVirtualEnd > std::numeric_limits<uint32_t>::max())
+ 1026:                 ? std::numeric_limits<uint32_t>::max()
+ 1027:                 : static_cast<uint32_t>(segmentVirtualEnd);
+ 1028:         moduleEnd = std::max(moduleEnd, clampedVirtualEnd);
+ 1029:     }
+ 1030: 
+ 1031:     if (!loadedAnySegment)
+ 1032:     {
+ 1033:         std::cerr << "ELF contains no loadable PT_LOAD segments." << std::endl;
+ 1034:         return false;
+ 1035:     }
+Context around line 1240
+ 1234:         }
+ 1235:     }
+ 1236: 
+ 1237:     std::cerr << "Error: No exact recompiled function for guest PC 0x" << std::hex << address
+ 1238:               << " tableBase=0x" << g_ps2RecompiledFunctionTableBase
+ 1239:               << " tableEnd=0x" << g_ps2RecompiledFunctionTableEnd
+ 1240:               << " codeRegion=" << (m_memory.isCodeAddress(address) ? "yes" : "no")
+ 1241:               << " trace=" << formatDispatchHistory()
+ 1242:               << std::dec << std::endl;
+ 1243: 
+ 1244:     static RecompiledFunction missingFunction = [](uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+ 1245:     {
+ 1246:         const uint32_t badPc = ctx->pc;
+ 1247:         runtime->reportMissingFunction(rdram,
+ 1248:                                        ctx,
+ 1249:                                        badPc,
+ 1250:                                        0u,
+ 1251:                                        PS2Runtime::GuestBranchKind::IndirectJump,
+ 1252:                                        "dispatch");
+ 1253:     };
+ 1254: 
+ 1255:     return missingFunction;
+ 1256: }
+ 1257: 
+ 1258: void PS2Runtime::setMissingFunctionPolicy(MissingFunctionPolicy policy)
+Context around line 1406
+ 1400:             << " record[c]=0x" << recordWordC
+ 1401:             << " vtableReadable=" << (vtableReadable ? "yes" : "no")
+ 1402:             << " vtbl[0]=0x" << vtableSlot0
+ 1403:             << " vtbl[4]=0x" << vtableSlot4
+ 1404:             << " vtbl[8]=0x" << vtableSlot8
+ 1405:             << " vtbl[c]=0x" << vtableSlotC
+ 1406:             << " codeRegion=" << (m_memory.isCodeAddress(targetPc) ? "yes" : "no")
+ 1407:             << " policy=" << static_cast<uint32_t>(policy)
+ 1408:             << " trace=" << formatDispatchHistory()
+ 1409:             << std::dec;
+ 1410: 
+ 1411:         static std::mutex s_missingFunctionLogMutex;
+ 1412:         {
+ 1413:             std::lock_guard<std::mutex> lock(s_missingFunctionLogMutex);
+ 1414:             std::cerr << oss.str() << std::endl;
+ 1415:         }
+ 1416:     }
+ 1417: 
+ 1418:     if (breakOnce && policy == MissingFunctionPolicy::BreakOnce)
+ 1419:     {
+ 1420: #if defined(_MSC_VER)
+ 1421:         __debugbreak();
+ 1422: #endif // TODO others breakpoints
+ 1423:     }
+ 1424: 
+Context around line 1467
+ 1461:     }
+ 1462:     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+ 1463: 
+ 1464:     // Every inter-function transfer is also a deterministic EE safe point.
+ 1465:     // Backward edges inside generated functions use eeCheckpointDue(), while
+ 1466:     // this charge bounds straight-line call chains that have no local loop.
+ 1467:     if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
+ 1468:     {
+ 1469:         return false;
+ 1470:     }
+ 1471: 
+ 1472:     if (!isCall)
+ 1473:     {
+ 1474:         if (!hasFunction(targetPc))
+ 1475:         {
+ 1476:             reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
+ 1477:         }
+ 1478: 
+ 1479:         ctx->pc = targetPc;
+ 1480:         return false;
+ 1481:     }
+ 1482: 
+ 1483:     if (!hasFunction(targetPc))
+ 1484:     {
+ 1485:         reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
+Context around line 1538
+ 1532: }
+ 1533: 
+ 1534: void PS2Runtime::executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address)
+ 1535: {
+ 1536:     (void)rdram;
+ 1537: 
+ 1538:     uint8_t *const vu0Code = m_memory.getVU0Code();
+ 1539:     uint8_t *const vu0Data = m_memory.getVU0Data();
+ 1540:     const uint32_t startPC = address & ~0x7u;
+ 1541: 
+ 1542:     if (!vu0Code || !vu0Data || startPC + 8u > PS2_VU0_CODE_SIZE)
+ 1543:     {
+ 1544:         seedVu0IdleSuccess(ctx);
+ 1545:         return;
+ 1546:     }
+ 1547: 
+ 1548:     m_vu0.reset();
+ 1549:     copyVu0ContextToState(ctx, m_vu0.state());
+ 1550:     m_vu0.execute(vu0Code, PS2_VU0_CODE_SIZE,
+ 1551:                   vu0Data, PS2_VU0_DATA_SIZE,
+ 1552:                   m_gs, &m_memory,
+ 1553:                   startPC, 0u, ctx->vu0_itop, 4096);
+ 1554:     copyVu0StateToContext(m_vu0.state(), ctx);
+ 1555: }
+ 1556: 
+Context around line 1539
+ 1557: void PS2Runtime::vu0StartMicroProgram(uint8_t *rdram, R5900Context *ctx, uint32_t address)
+Context around line 1552
+ 1558: {
+ 1559:     // VCALLMS and VCALLMSR both route here.
+ 1560:     executeVU0Microprogram(rdram, ctx, address);
+ 1561: }
+ 1562: 
+ 1563: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
+ 1564: {
+ 1565:     handleSyscall(rdram, ctx, 0);
+ 1566: }
+ 1567: 
+ 1568: void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
+ 1569: {
+ 1570:     if (ctx->in_delay_slot)
+Context around line 1596
+ 1590: {
+ 1591:     raiseCop0Exception(ctx, EXCEPTION_BREAKPOINT);
+ 1592: }
+ 1593: 
+ 1594: void PS2Runtime::drainCompletedDmacHandlers(uint8_t *rdram)
+ 1595: {
+ 1596:     for (uint32_t cause : m_memory.consumeCompletedDmacCauses())
+ 1597:     {
+ 1598:         ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
+ 1599:     }
+ 1600: }
+ 1601: 
+ 1602: void PS2Runtime::handleTrap(uint8_t *rdram, R5900Context *ctx)
+ 1603: {
+ 1604:     raiseCop0Exception(ctx, EXCEPTION_TRAP);
+ 1605: }
+ 1606: 
+ 1607: void PS2Runtime::handleTLBR(uint8_t *rdram, R5900Context *ctx)
+ 1608: {
+ 1609:     uint32_t vpn = 0;
+ 1610:     uint32_t pfn = 0;
+ 1611:     uint32_t mask = 0;
+ 1612:     bool valid = false;
+ 1613: 
+ 1614:     const uint32_t index = ctx->cop0_index & 0x3Fu;
+Context around line 1615
+ 1615:     if (!m_memory.tlbRead(index, vpn, pfn, mask, valid))
+ 1616:     {
+ 1617:         raiseCop0Exception(ctx, EXCEPTION_RESERVED_INSTRUCTION);
+ 1618:         return;
+ 1619:     }
+ 1620: 
+ 1621:     // Preserve low ASID bits in EntryHi.
+ 1622:     ctx->cop0_entryhi = (ctx->cop0_entryhi & 0x00000FFFu) | (vpn & 0xFFFFF000u);
+ 1623:     ctx->cop0_entrylo0 = (ctx->cop0_entrylo0 & ~0x03FFFFC2u) |
+ 1624:                          ((pfn & 0x000FFFFFu) << 6) |
+ 1625:                          (valid ? 0x2u : 0u);
+ 1626:     ctx->cop0_pagemask = mask & 0x01FFE000u;
+ 1627: }
+ 1628: 
+ 1629: void PS2Runtime::handleTLBWI(uint8_t *rdram, R5900Context *ctx)
+ 1630: {
+ 1631:     const uint32_t index = ctx->cop0_index & 0x3Fu;
+ 1632:     const uint32_t vpn = ctx->cop0_entryhi & 0xFFFFF000u;
+ 1633:     const uint32_t pfn = (ctx->cop0_entrylo0 >> 6) & 0x000FFFFFu;
+Context around line 1637
+ 1634:     const uint32_t mask = ctx->cop0_pagemask & 0x01FFE000u;
+ 1635:     const bool valid = (ctx->cop0_entrylo0 & 0x2u) != 0u;
+ 1636: 
+ 1637:     if (!m_memory.tlbWrite(index, vpn, pfn, mask, valid))
+ 1638:     {
+ 1639:         raiseCop0Exception(ctx, EXCEPTION_RESERVED_INSTRUCTION);
+ 1640:     }
+ 1641: }
+ 1642: 
+ 1643: void PS2Runtime::handleTLBWR(uint8_t *rdram, R5900Context *ctx)
+ 1644: {
+ 1645:     const uint32_t entryCount = static_cast<uint32_t>(m_memory.tlbEntryCount());
+ 1646:     if (entryCount == 0)
+ 1647:     {
+ 1648:         raiseCop0Exception(ctx, EXCEPTION_RESERVED_INSTRUCTION);
+ 1649:         return;
+ 1650:     }
+ 1651: 
+ 1652:     const uint32_t wired = std::min(ctx->cop0_wired, entryCount - 1);
+ 1653:     uint32_t random = ctx->cop0_random % entryCount;
+ 1654:     if (random < wired)
+ 1655:     {
+Context around line 1645
+ 1656:         random = wired;
+ 1657:     }
+ 1658: 
+ 1659:     const uint32_t vpn = ctx->cop0_entryhi & 0xFFFFF000u;
+ 1660:     const uint32_t pfn = (ctx->cop0_entrylo0 >> 6) & 0x000FFFFFu;
+ 1661:     const uint32_t mask = ctx->cop0_pagemask & 0x01FFE000u;
+ 1662:     const bool valid = (ctx->cop0_entrylo0 & 0x2u) != 0u;
+ 1663: 
+Context around line 1664
+ 1664:     if (!m_memory.tlbWrite(random, vpn, pfn, mask, valid))
+ 1665:     {
+ 1666:         raiseCop0Exception(ctx, EXCEPTION_RESERVED_INSTRUCTION);
+ 1667:         return;
+ 1668:     }
+ 1669: 
+ 1670:     // Keep COP0 bookkeeping in sync with the selected slot.
+ 1671:     ctx->cop0_index = (ctx->cop0_index & ~0x3Fu) | (random & 0x3Fu);
+ 1672:     ctx->cop0_random = (random <= wired) ? (entryCount - 1) : (random - 1);
+ 1673: }
+ 1674: 
+ 1675: void PS2Runtime::handleTLBP(uint8_t *rdram, R5900Context *ctx)
+ 1676: {
+ 1677:     const int32_t index = m_memory.tlbProbe(ctx->cop0_entryhi & 0xFFFFF000u);
+ 1678:     if (index >= 0)
+ 1679:     {
+ 1680:         ctx->cop0_index = (ctx->cop0_index & ~0x8000003Fu) |
+ 1681:                           (static_cast<uint32_t>(index) & 0x3Fu);
+ 1682:     }
+Context around line 1677
+ 1683:     else
+ 1684:     {
+ 1685:         // MIPS sets probe failure bit (P) in Index[31].
+ 1686:         ctx->cop0_index |= 0x80000000u;
+ 1687:     }
+ 1688: }
+ 1689: 
+ 1690: void PS2Runtime::clearLLBit(R5900Context *ctx)
+ 1691: {
+ 1692:     // LL/SC reservation is tracked separately from COP0 Status.
+ 1693:     ctx->llbit = 0;
+ 1694:     ctx->lladdr = 0;
+ 1695: }
+Context around line 1994
+ 1988:     }
+ 1989: 
+ 1990:     const uint32_t totalSize = count * size;
+ 1991:     const uint32_t guestAddr = guestMalloc(totalSize, alignment);
+ 1992:     if (guestAddr != 0u)
+ 1993:     {
+ 1994:         uint8_t *rdram = m_memory.getRDRAM();
+ 1995:         if (rdram)
+ 1996:         {
+ 1997:             uint32_t physAddr = guestAddr & PS2_RAM_MASK;
+ 1998:             if (physAddr + totalSize <= PS2_RAM_SIZE)
+ 1999:                 std::memset(rdram + physAddr, 0, totalSize);
+ 2000:         }
+ 2001:     }
+ 2002: 
+ 2003:     return guestAddr;
+ 2004: }
+ 2005: 
+ 2006: uint32_t PS2Runtime::guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment)
+ 2007: {
+ 2008:     if (guestAddr == 0u)
+ 2009:     {
+ 2010:         return guestMalloc(newSize, alignment);
+ 2011:     }
+ 2012:     if (newSize == 0u)
+Context around line 2087
+ 2081:     const uint32_t newAddr = allocateGuestBlockLocked(newSize, normalizedAlignment);
+ 2082:     if (newAddr == 0u)
+ 2083:     {
+ 2084:         return 0u;
+ 2085:     }
+ 2086: 
+ 2087:     uint8_t *rdram = m_memory.getRDRAM();
+ 2088:     if (rdram)
+ 2089:     {
+ 2090:         const uint32_t copyBytes = std::min(oldSize, newSize);
+ 2091:         uint32_t dstPhys = newAddr & PS2_RAM_MASK;
+ 2092:         uint32_t srcPhys = oldAddr & PS2_RAM_MASK;
+ 2093:         if (dstPhys + copyBytes <= PS2_RAM_SIZE && srcPhys + copyBytes <= PS2_RAM_SIZE)
+ 2094:             std::memmove(rdram + dstPhys, rdram + srcPhys, copyBytes);
+ 2095:     }
+ 2096: 
+ 2097:     freeGuestBlockLocked(oldAddr);
+ 2098:     return newAddr;
+ 2099: }
+ 2100: 
+ 2101: void PS2Runtime::guestFree(uint32_t guestAddr)
+ 2102: {
+ 2103:     if (guestAddr == 0u)
+ 2104:     {
+ 2105:         return;
+Context around line 2265
+ 2259: }
+ 2260: 
+ 2261: uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ 2262: {
+ 2263:     try
+ 2264:     {
+ 2265:         return m_memory.read8(vaddr);
+ 2266:     }
+ 2267:     catch (const std::exception &)
+ 2268:     {
+ 2269:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_LOAD);
+ 2270:         return 0;
+ 2271:     }
+ 2272: }
+ 2273: 
+ 2274: uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ 2275: {
+ 2276:     try
+ 2277:     {
+ 2278:         return m_memory.read16(vaddr);
+ 2279:     }
+ 2280:     catch (const std::exception &)
+ 2281:     {
+ 2282:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_LOAD);
+ 2283:         return 0;
+Context around line 2278
+ 2284:     }
+ 2285: }
+ 2286: 
+ 2287: uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ 2288: {
+ 2289:     try
+ 2290:     {
+ 2291:         return m_memory.read32(vaddr);
+ 2292:     }
+ 2293:     catch (const std::exception &)
+ 2294:     {
+ 2295:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_LOAD);
+ 2296:         return 0;
+Context around line 2291
+ 2297:     }
+ 2298: }
+ 2299: 
+ 2300: uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ 2301: {
+ 2302:     try
+ 2303:     {
+ 2304:         return m_memory.read64(vaddr);
+ 2305:     }
+ 2306:     catch (const std::exception &)
+ 2307:     {
+ 2308:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_LOAD);
+ 2309:         return 0;
+Context around line 2304
+ 2310:     }
+ 2311: }
+ 2312: 
+ 2313: __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+ 2314: {
+ 2315:     try
+ 2316:     {
+ 2317:         return m_memory.read128(vaddr);
+ 2318:     }
+ 2319:     catch (const std::exception &)
+ 2320:     {
+ 2321:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_LOAD);
+ 2322:         return _mm_setzero_si128();
+Context around line 2317
+ 2323:     }
+ 2324: }
+ 2325: 
+ 2326: void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
+ 2327: {
+ 2328:     ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
+ 2329:     try
+ 2330:     {
+ 2331:         m_memory.write8(vaddr, value);
+ 2332:     }
+ 2333:     catch (const std::exception &)
+ 2334:     {
+ 2335:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+Context around line 2331
+ 2336:     }
+ 2337: }
+ 2338: 
+ 2339: void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
+ 2340: {
+ 2341:     ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
+ 2342:     try
+ 2343:     {
+ 2344:         m_memory.write16(vaddr, value);
+ 2345:     }
+ 2346:     catch (const std::exception &)
+ 2347:     {
+ 2348:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2349:     }
+Context around line 2344
+ 2350: }
+ 2351: 
+ 2352: void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value)
+ 2353: {
+ 2354:     ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
+ 2355:     try
+ 2356:     {
+ 2357:         m_memory.write32(vaddr, value);
+ 2358:         drainCompletedDmacHandlers(rdram);
+ 2359:     }
+ 2360:     catch (const std::exception &)
+ 2361:     {
+ 2362:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+Context around line 2357
+ 2363:     }
+ 2364: }
+ 2365: 
+ 2366: void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
+ 2367: {
+ 2368:     ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
+ 2369:     try
+ 2370:     {
+ 2371:         m_memory.write64(vaddr, value);
+ 2372:     }
+ 2373:     catch (const std::exception &)
+ 2374:     {
+ 2375:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+Context around line 2371
+ 2376:     }
+ 2377: }
+ 2378: 
+ 2379: void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
+ 2380: {
+ 2381:     alignas(16) uint64_t _parts[2];
+ 2382:     _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
+ 2383:     ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
+ 2384:     try
+ 2385:     {
+ 2386:         m_memory.write128(vaddr, value);
+ 2387:     }
+ 2388:     catch (const std::exception &)
+ 2389:     {
+Context around line 2386
+ 2390:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2391:     }
+ 2392: }
+ 2393: 
+ 2394: void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+ 2395:                                          R5900Context *ctx,
+ 2396:                                          uint32_t dPcrValue,
+ 2397:                                          uint32_t dStatValue,
+ 2398:                                          uint32_t tadr,
+ 2399:                                          uint32_t chcr)
+ 2400: {
+ 2401:     constexpr uint32_t D_PCR = 0x1000E020u;
+ 2402:     constexpr uint32_t D_STAT = 0x1000E010u;
+ 2403:     constexpr uint32_t GIF_TADR = 0x1000A030u;
+ 2404:     constexpr uint32_t GIF_CHCR = 0x1000A000u;
+Context around line 2407
+ 2405: 
+ 2406:     ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
+ 2407:     m_memory.writeIORegister(D_PCR, dPcrValue);
+ 2408:     ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+ 2409:     m_memory.writeIORegister(D_STAT, dStatValue);
+ 2410:     ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+ 2411:     m_memory.writeIORegister(GIF_TADR, tadr);
+ 2412:     ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
+ 2413:     if (m_memory.tryProcessNativeGifImageUploadChain(m_gs, tadr, chcr))
+ 2414:     {
+ 2415:         drainCompletedDmacHandlers(rdram);
+ 2416:         return;
+ 2417:     }
+ 2418:     if (m_memory.tryProcessNativeGifPackedChain(m_gs, tadr, chcr))
+ 2419:     {
+ 2420:         drainCompletedDmacHandlers(rdram);
+ 2421:         return;
+ 2422:     }
+ 2423:     m_memory.writeIORegister(GIF_CHCR, chcr);
+ 2424:     m_memory.processPendingTransfers();
+ 2425:     drainCompletedDmacHandlers(rdram);
+Context around line 2409
+ 2426: }
+ 2427: 
+Context around line 2411
+ 2428: void PS2Runtime::requestStop()
+ 2429: {
+Context around line 2413
+ 2430:     m_stopRequested.store(true, std::memory_order_relaxed);
+ 2431:     if (m_eeScheduler)
+Context around line 2418
+ 2432:     {
+ 2433:         m_eeScheduler->requestStop();
+ 2434:     }
+ 2435: }
+ 2436: 
+Context around line 2423
+ 2437: bool PS2Runtime::isStopRequested() const
+ 2438: {
+ 2439:     return m_stopRequested.load(std::memory_order_relaxed);
+ 2440: }
+ 2441: 
+Context around line 2424
+ 2442: EeScheduler &PS2Runtime::eeScheduler()
+Context around line 2431
+ 2443: {
+ 2444:     return *m_eeScheduler;
+ 2445: }
+ 2446: 
+ 2447: const EeScheduler &PS2Runtime::eeScheduler() const
+ 2448: {
+ 2449:     return *m_eeScheduler;
+Context around line 2433
+ 2450: }
+ 2451: 
+Context around line 2444
+ 2452: void PS2Runtime::postEeEvent(EeEvent event)
+ 2453: {
+ 2454:     m_eeScheduler->postEvent(event);
+ 2455: }
+ 2456: 
+ 2457: bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+ 2458: {
+ 2459:     return m_eeScheduler->checkpointDue(cycles);
+ 2460: }
+ 2461: 
+ 2462: [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
+Context around line 2449
+ 2463: {
+ 2464:     const uint64_t currentTick = m_eeScheduler->currentVSyncTick();
+ 2465:     const uint64_t waitTicks = std::max<uint64_t>(1u, ticks);
+ 2466:     m_eeScheduler->waitVSync(currentTick + waitTicks - 1u,
+ 2467:                              0,
+Context around line 2454
+ 2468:                              [resumePc](R5900Context &context)
+ 2469:                              {
+ 2470:                                  context.pc = resumePc;
+ 2471:                              });
+ 2472: }
+Context around line 2459
+ 2473: 
+ 2474: void PS2Runtime::addEeExitHandler(int threadId, uint32_t function, uint32_t argument)
+ 2475: {
+ 2476:     std::lock_guard lock(m_eeKernelStateMutex);
+ 2477:     m_eeExitHandlers[threadId].push_back({function, argument});
+Context around line 2464
+ 2478: }
+ 2479: 
+ 2480: std::vector<PS2Runtime::EeExitHandlerRegistration> PS2Runtime::takeEeExitHandlers(int threadId)
+ 2481: {
+ 2482:     std::lock_guard lock(m_eeKernelStateMutex);
+Context around line 2466
+ 2483:     auto it = m_eeExitHandlers.find(threadId);
+ 2484:     if (it == m_eeExitHandlers.end())
+Context around line 2587
+ 2581: 
+ 2582: void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+ 2583: {
+ 2584:     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
+ 2585: }
+ 2586: 
+ 2587: void PS2Runtime::run()
+ 2588: {
+ 2589:     m_stopRequested.store(false, std::memory_order_relaxed);
+ 2590:     ps2_stubs::resetSifState();
+ 2591:     resetIop();
+ 2592:     ps2_stubs::resetAudioStubState();
+ 2593:     ps2_stubs::resetMpegStubState();
+ 2594:     initializeEeKernelState(m_memory.getRDRAM());
+ 2595:     m_cpuContext.r[4] = _mm_setzero_si128();
+ 2596:     m_cpuContext.r[5] = _mm_setzero_si128();
+ 2597:     m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
+ 2598:     m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
+ 2599:     m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
+ 2600:     m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
+ 2601:     m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
+ 2602: 
+ 2603:     RUNTIME_LOG("Starting execution at address 0x" << std::hex << m_cpuContext.pc << std::dec);
+ 2604: 
+ 2605:     // A blank image to use as a framebuffer
+Context around line 2594
+ 2606:     Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, BLANK);
+ 2607:     Texture2D frameTex = LoadTextureFromImage(blank);
+ 2608:     UnloadImage(blank);
+ 2609: 
+ 2610:     std::atomic<bool> gameThreadFinished{false};
+ 2611: 
+ 2612:     // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
+Context around line 2620
+ 2614:     {
+ 2615:         const char *asyncSetting = std::getenv("PS2X_GS_ASYNC");
+ 2616:         if (!asyncSetting || asyncSetting[0] != '0')
+ 2617:         {
+ 2618:             auto backend = std::make_unique<GSCpuBackend>();
+ 2619:             backend->SetAsync(true);
+ 2620:             backend->SetDisplayRegisters(&m_memory.gs());
+ 2621:             m_gs.setRasterBackend(std::move(backend));
+ 2622:         }
+ 2623:     }
+ 2624: 
+ 2625:     std::thread gameThread([&]()
+ 2626:                            {
+ 2627:         ThreadNaming::SetCurrentThreadName("GameThread");
+ 2628:         try
+ 2629:         {
+ 2630:             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
+ 2631:             m_eeScheduler->run();
+ 2632:             uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
+ 2633:             RUNTIME_LOG("Game thread returned. PC=0x" << std::hex << pc
+ 2634:                       << " RA=0x" << static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)) << std::dec << std::endl);
+ 2635:         }
+ 2636:         catch (const std::exception &e)
+ 2637:         {
+ 2638:             std::cerr << "Error during program execution: " << e.what() << std::endl;
+Context around line 2630
+ 2639:         }
+ 2640:         catch (...)
+ 2641:         {
+ 2642:             std::cerr << "Error during program execution: unknown exception" << std::endl;
+ 2643:         }
+ 2644:         gameThreadFinished.store(true, std::memory_order_release); });
+ 2645: 
+ 2646:     uint64_t tick = 0;
+ 2647:     while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
+ 2648:     {
+Context around line 2631
+ 2649:         PS2_IF_AGRESSIVE_LOGS({
+Context around line 2653
+ 2650:             tick++;
+ 2651:             if ((tick % 120) == 0)
+ 2652:             {
+ 2653:                 uint64_t curDma = m_memory.dmaStartCount();
+ 2654:                 uint64_t curGif = m_memory.gifCopyCount();
+ 2655:                 uint64_t curGs = m_memory.gsWriteCount();
+ 2656:                 uint64_t curVif = m_memory.vifWriteCount();
+ 2657:                 const GSRegisters &gs = m_memory.gs();
+ 2658:                 const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
+ 2659:                 const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
+ 2660:                 const uint32_t dbgSp = m_debugSp.load(std::memory_order_relaxed);
+ 2661:                 const uint32_t dbgGp = m_debugGp.load(std::memory_order_relaxed);
+ 2662:                 const auto eeSnapshot = m_eeScheduler->snapshot();
+ 2663: 
+ 2664:                 RUNTIME_LOG("[run:tick] tick=" << tick
+ 2665:                                                << " pc=0x" << std::hex << dbgPc
+ 2666:                                                << " ra=0x" << dbgRa
+ 2667:                                                << " sp=0x" << dbgSp
+ 2668:                                                << " gp=0x" << dbgGp
+ 2669:                                                << " dispfb1=0x" << gs.dispfb1
+ 2670:                                                << " display1=0x" << gs.display1
+ 2671:                                                << std::dec
+Context around line 2654
+ 2672:                                                << " activeThreads=" << eeSnapshot.threads.size()
+Context around line 2655
+ 2673:                                                << " dma=" << curDma
+Context around line 2656
+ 2674:                                                << " gif=" << curGif
+Context around line 2657
+ 2675:                                                << " gsw=" << curGs
+Context around line 2662
+ 2676:                                                << " vif=" << curVif
+ 2677:                                                << std::endl);
+ 2678: 
+ 2679:             }
+ 2680:         });
+
+--- Runtime public/private accessors and fields : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h ---
+Context around line 272
+  268:     (void)ctx;
+  269:     // TODO we dont need this anymore so on next release it will be deleted
+  270: }
+  271: 
+  272: class PS2Runtime
+  273: {
+  274: public:
+  275:     struct IoPaths
+  276:     {
+  277:         std::filesystem::path elfPath;
+  278:         std::filesystem::path elfDirectory;
+  279:         std::filesystem::path hostRoot;
+  280:         std::filesystem::path cdRoot;
+  281:         std::filesystem::path mcRoot;
+  282:         std::filesystem::path cdImage;
+  283:     };
+  284: 
+Context around line 274
+  285:     PS2Runtime();
+  286:     ~PS2Runtime();
+Context around line 285
+  287: 
+  288:     bool initialize(const char *title = "PS2 Game");
+  289:     bool syncCoreSubsystems();
+  290:     bool loadELF(const std::string &elfPath);
+  291:     void run();
+  292: 
+  293:     [[nodiscard]] ps2x::iop::ModuleLoadResult loadIopModule(std::string_view path, const void *arguments = nullptr, uint32_t argumentSize = 0);
+  294:     [[nodiscard]] ps2x::iop::ModuleLoadResult loadIopModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);
+  295:     [[nodiscard]] bool stopIopModule(int32_t moduleId, int32_t *result = nullptr);
+  296:     [[nodiscard]] int32_t findIopModuleByAddress(uint32_t iopAddress) const noexcept;
+  297:     [[nodiscard]] ps2x::iop::DebugSnapshot iopDebugSnapshot() const;
+Context around line 286
+  298:     uint32_t allocateIopMemory(uint32_t size, uint32_t alignment = 16u);
+Context around line 368
+  364: 
+  365:     void executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address);
+  366:     void vu0StartMicroProgram(uint8_t *rdram, R5900Context *ctx, uint32_t address);
+  367: 
+  368: public:
+  369:     void handleSyscall(uint8_t *rdram, R5900Context *ctx);
+  370:     void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId);
+  371:     void handleBreak(uint8_t *rdram, R5900Context *ctx);
+  372: 
+  373:     void handleTrap(uint8_t *rdram, R5900Context *ctx);
+  374:     void handleTLBR(uint8_t *rdram, R5900Context *ctx);
+  375:     void handleTLBWI(uint8_t *rdram, R5900Context *ctx);
+  376:     void handleTLBWR(uint8_t *rdram, R5900Context *ctx);
+  377:     void handleTLBP(uint8_t *rdram, R5900Context *ctx);
+  378:     void clearLLBit(R5900Context *ctx);
+  379:     void configureGuestHeap(uint32_t guestBase, uint32_t guestLimit = PS2_RAM_SIZE);
+  380:     uint32_t guestMalloc(uint32_t size, uint32_t alignment = 16u);
+Context around line 397
+  393: 
+  394:     void requestStop();
+  395:     bool isStopRequested() const;
+  396: 
+  397:     EeScheduler &eeScheduler();
+  398:     const EeScheduler &eeScheduler() const;
+  399:     void postEeEvent(EeEvent event);
+  400:     bool eeCheckpointDue(uint32_t cycles = 32u) noexcept;
+  401:     [[noreturn]] void eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc);
+  402: 
+  403:     struct EeExitHandlerRegistration
+  404:     {
+  405:         uint32_t function = 0;
+  406:         uint32_t argument = 0;
+  407:     };
+  408:     void addEeExitHandler(int threadId, uint32_t function, uint32_t argument);
+  409:     std::vector<EeExitHandlerRegistration> takeEeExitHandlers(int threadId);
+Context around line 398
+  410:     void removeEeExitHandlers(int threadId);
+Context around line 438
+  434:     {
+  435:         return Ps2IsSpecialAddress(addr);
+  436:     }
+  437: 
+  438: public:
+  439:     inline R5900Context &cpu() { return m_cpuContext; }
+  440:     inline const R5900Context &cpu() const { return m_cpuContext; }
+  441: 
+  442:     inline PS2Memory &memory() { return m_memory; }
+  443:     inline const PS2Memory &memory() const { return m_memory; }
+  444: 
+  445:     inline GS &gs() { return m_gs; }
+  446:     inline const GS &gs() const { return m_gs; }
+  447:     inline GifArbiter &gifArbiter() { return m_gifArbiter; }
+  448:     inline const GifArbiter &gifArbiter() const { return m_gifArbiter; }
+  449:     inline VU1Interpreter &vu0() { return m_vu0; }
+  450:     inline const VU1Interpreter &vu0() const { return m_vu0; }
+Context around line 463
+  459:     inline const PS2RomDevice &romDevice() const { return m_romDevice; }
+  460:     inline PS2Vfs &vfs() { return m_vfs; }
+  461:     inline const PS2Vfs &vfs() const { return m_vfs; }
+  462: 
+  463: private:
+  464:     struct GuestHeapBlock
+  465:     {
+  466:         uint32_t addr = 0;
+  467:         uint32_t size = 0;
+  468:         bool free = true;
+  469:     };
+  470: 
+  471:     static uint32_t alignGuestHeapValue(uint32_t value, uint32_t alignment);
+  472:     static bool isGuestHeapAlignmentValid(uint32_t alignment);
+  473:     static uint32_t normalizeGuestHeapAlignment(uint32_t alignment);
+  474:     uint32_t clampGuestHeapBase(uint32_t guestBase) const;
+  475:     uint32_t clampGuestHeapLimit(uint32_t guestLimit) const;
+Context around line 494
+  490: 
+  491:     friend class PS2IopTransport;
+  492:     friend class EeScheduler;
+  493: 
+  494: private:
+  495:     PS2Memory m_memory;
+  496:     GifArbiter m_gifArbiter;
+  497:     GS m_gs;
+  498:     std::unique_ptr<PS2IopHostAdapter> m_iopHost;
+  499:     std::unique_ptr<ps2x::iop::IopSubsystem> m_iopSubsystem;
+  500:     PS2AudioBackend m_audioBackend;
+  501:     PSPadBackend m_padBackend;
+  502:     PS2RomDevice m_romDevice;
+  503:     PS2Vfs m_vfs;
+  504:     VU1Interpreter m_vu0{VU1Interpreter::Unit::VU0};
+  505:     VU1Interpreter m_vu1{VU1Interpreter::Unit::VU1};
+  506:     R5900Context m_cpuContext;
+Context around line 507
+  507:     std::unique_ptr<EeScheduler> m_eeScheduler;
+  508:     mutable std::mutex m_eeKernelStateMutex;
+  509:     std::unordered_map<int, std::vector<EeExitHandlerRegistration>> m_eeExitHandlers;
+  510:     std::unordered_map<uint32_t, uint32_t> m_eeSyscallOverrides;
+  511:     std::unordered_set<uint32_t> m_eeSyscallMirrorAddresses;
+  512:     mutable std::mutex m_guestHeapMutex;
+  513:     mutable std::mutex m_asyncCallbackStackMutex;
+  514:     std::vector<GuestHeapBlock> m_guestHeapBlocks;
+  515:     uint32_t m_guestHeapBase = 0x00100000u;
+  516:     uint32_t m_guestHeapEnd = 0x00100000u;
+  517:     uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
+  518:     uint32_t m_guestHeapSuggestedBase = 0x00100000u;
+  519:     bool m_guestHeapConfigured = false;
+Context around line 526
+  522:     uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  523: 
+  524:     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+  525:     std::atomic<uint32_t> m_missingFunctionReports{0};
+  526:     std::atomic<bool> m_stopRequested{false};
+  527:     DebugUiCallback m_debugUiInitCallback = nullptr;
+  528:     DebugUiCallback m_debugUiDrawCallback = nullptr;
+  529:     DebugUiCallback m_debugUiShutdownCallback = nullptr;
+  530:     void *m_debugUiUserData = nullptr;
+  531:     bool m_debugUiInitialized = false;
+  532: 
+  533: public:
+  534:     std::atomic<uint32_t> m_debugPc{0};
+  535:     std::atomic<uint32_t> m_debugRa{0};
+  536:     std::atomic<uint32_t> m_debugSp{0};
+  537:     std::atomic<uint32_t> m_debugGp{0};
+  538: 
+Context around line 533
+  539: private:
+  540:     struct LoadedModule
+  541:     {
+  542:         std::string name;
+  543:         uint32_t baseAddress;
+  544:         size_t size;
+  545:         bool active;
+Context around line 539
+  546:     };
+  547: 
+  548:     std::vector<LoadedModule> m_loadedModules;
+  549:     uint8_t *m_boundRdram = nullptr;
+  550:     uint8_t *m_boundGSVram = nullptr;
+  551: };
+
+==============================================================================
+5. SCHEDULER SOURCE DISCOVERY
+==============================================================================
+SCHEDULER FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h
+SIZE: 14879
+
+--- Scheduler invocation/completion implementation : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\ee_scheduler.h ---
+Context around line 19
+   14: #include <thread>
+   15: #include <unordered_map>
+   16: #include <variant>
+   17: #include <vector>
+   18: 
+   19: // This exception is the EE equivalent of a longjmp to the dispatcher.  It is
+   20: // not an error and must only be caught at EeScheduler::run().
+   21: struct EeDispatcherTransfer final
+   22: {
+   23: };
+   24: 
+   25: enum class EeThreadStatus : uint8_t
+   26: {
+   27:     Running,
+   28:     Ready,
+   29:     Waiting,
+   30:     WaitingSuspended,
+   31:     Suspended,
+   32:     Dormant,
+   33: };
+   34: 
+   35: enum class EeWaitReason : uint8_t
+   36: {
+   37:     None,
+Context around line 21
+   38:     Sleep,
+   39:     Semaphore,
+Context around line 84
+   79:     EeWaitReason reason = EeWaitReason::None;
+   80:     EeWaitPayload payload{};
+   81:     std::function<void(R5900Context &)> completion;
+   82: };
+   83: 
+   84: enum class GuestInvocationKind : uint8_t
+   85: {
+   86:     Interrupt,
+   87:     Alarm,
+   88:     GsCallback,
+   89:     RpcCallback,
+   90:     SyscallOverride,
+   91:     ExitHandler,
+   92:     HleCall,
+   93:     SifCommand,
+   94: };
+   95: 
+   96: struct GuestInvocation
+   97: {
+   98:     GuestInvocationKind kind = GuestInvocationKind::Interrupt;
+   99:     uint64_t sequence = 0;
+  100:     uint64_t tag = 0;
+  101:     R5900Context context{};
+  102:     std::function<void(const R5900Context &, R5900Context &)> onComplete;
+Context around line 96
+  103: };
+  104: 
+  105: struct GuestThread
+  106: {
+  107:     int id = 0;
+  108:     R5900Context context{};
+  109:     uint32_t entry = 0;
+  110:     uint32_t stack = 0;
+  111:     uint32_t stackSize = 0;
+  112:     uint32_t gp = 0;
+  113:     uint32_t attr = 0;
+  114:     uint32_t option = 0;
+Context around line 98
+  115:     uint32_t arg = 0;
+  116:     int initialPriority = 0;
+Context around line 102
+  117:     int currentPriority = 0;
+  118:     EeThreadStatus status = EeThreadStatus::Dormant;
+  119:     int suspendCount = 0;
+  120:     uint32_t wakeupCount = 0;
+Context around line 125
+  121:     bool ownsStack = false;
+  122:     uint32_t tlsBase = 0;
+  123:     EeWaitState wait{};
+  124:     std::function<void(R5900Context &)> resumeCompletion;
+  125:     std::vector<GuestInvocation> invocations;
+  126: 
+  127:     [[nodiscard]] R5900Context &activeContext()
+  128:     {
+  129:         return invocations.empty() ? context : invocations.back().context;
+  130:     }
+  131: 
+  132:     [[nodiscard]] const R5900Context &activeContext() const
+  133:     {
+  134:         return invocations.empty() ? context : invocations.back().context;
+  135:     }
+  136: };
+  137: 
+  138: struct EeSemaphore
+  139: {
+  140:     int id = 0;
+  141:     int count = 0;
+  142:     int maxCount = 0;
+  143:     int initCount = 0;
+Context around line 268
+  263:     static constexpr int kFirstThreadId = 2;
+  264:     static constexpr int kLastThreadId = 255;
+  265:     static constexpr int kPriorityCount = 128;
+  266:     static constexpr uint64_t kEeClockHz = 294912000ull;
+  267:     static constexpr uint32_t kGeneratedCheckpointCycles = 32u;
+  268:     static constexpr uint32_t kGuestDispatchCycles = 8u;
+  269:     static constexpr uint64_t kDefaultTimeSliceCycles = 65536ull;
+  270:     // Guest checkpoints arrive every few dozen cycles; running the IOP that often spent more time
+  271:     // in its scheduler than in IRX code. One IOP time slice (256 IOP cycles) per batch keeps the
+  272:     // processors within a few microseconds of each other.
+  273:     static constexpr uint64_t kIopBatchEeCycles = 2048ull;
+  274: 
+  275:     explicit EeScheduler(PS2Runtime &runtime);
+  276:     ~EeScheduler();
+  277: 
+  278:     EeScheduler(const EeScheduler &) = delete;
+  279:     EeScheduler &operator=(const EeScheduler &) = delete;
+  280: 
+  281:     void reset(uint8_t *rdram, const R5900Context &mainContext);
+  282:     void run();
+  283:     void requestStop();
+  284:     void postEvent(EeEvent event);
+  285:     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
+  286:     // Advances EE time and runs the IOP up to it immediately.
+Context around line 296
+  291:     // EE executor and therefore need no host synchronization.
+  292:     void setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_t gp);
+  293:     int createThread(const EeThreadCreateParams &params);
+  294:     int deleteThread(int id, uint32_t &ownedStack);
+  295:     int startThread(int id, uint32_t arg, const R5900Context &caller, bool interruptSafe);
+  296:     [[noreturn]] void exitCurrent(bool deleteThread);
+  297:     int terminateThread(int id, uint32_t &ownedStack, bool interruptSafe);
+  298:     int suspendThread(int id, bool interruptSafe);
+  299:     int resumeThread(int id, bool interruptSafe);
+  300:     void sleepCurrent();
+  301:     int wakeupThread(int id, bool interruptSafe);
+  302:     int cancelWakeup(int id);
+  303:     int changePriority(int id, int priority, bool interruptSafe, int &oldPriority);
+  304:     int rotateReadyQueue(int priority, bool interruptSafe);
+  305:     int releaseWait(int id, bool interruptSafe);
+  306:     void transferIfRequested(bool interruptSafe);
+  307: 
+  308:     int createSemaphore(int initCount, int maxCount, uint32_t attr, uint32_t option);
+  309:     int deleteSemaphore(int id, bool interruptSafe);
+  310:     int signalSemaphore(int id, bool interruptSafe);
+  311:     int pollSemaphore(int id);
+  312:     void waitSemaphore(int id);
+  313: 
+  314:     int createEventFlag(uint32_t initialBits, uint32_t attr, uint32_t option);
+Context around line 323
+  318:     int pollEventFlag(int id, uint32_t bits, uint32_t mode, uint32_t &observedBits);
+  319:     void waitEventFlag(int id, uint32_t bits, uint32_t mode, uint32_t resultAddress);
+  320: 
+  321:     int setAlarm(uint16_t ticks, uint32_t handler, uint32_t argument, uint32_t gp, uint32_t sp);
+  322:     int cancelAlarm(int id);
+  323:     void queueInvocation(GuestInvocation invocation);
+  324:     [[noreturn]] void invokeCurrent(GuestInvocation invocation);
+  325:     [[noreturn]] void invokeCurrentSequence(std::vector<GuestInvocation> invocations);
+  326:     [[nodiscard]] bool hasInvocation(GuestInvocationKind kind, uint64_t tag) const;
+  327:     [[nodiscard]] uint32_t invocationStackTop();
+  328: 
+  329:     int addIrqHandler(bool dmac,
+  330:                       uint32_t cause,
+  331:                       uint32_t handler,
+  332:                       bool append,
+  333:                       uint32_t argument,
+  334:                       uint32_t gp,
+  335:                       uint32_t sp);
+  336:     int removeIrqHandler(bool dmac, uint32_t cause, int id);
+  337:     int setIrqHandlerEnabled(bool dmac, int id, bool enabled);
+  338:     int setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled);
+  339:     void dispatchIrq(bool dmac, uint32_t cause);
+  340:     void setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress);
+  341:     [[nodiscard]] uint64_t currentVSyncTick() const noexcept;
+Context around line 324
+  342:     uint32_t setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_t sp);
+Context around line 325
+  343: 
+Context around line 326
+  344:     [[noreturn]] void waitVSync(uint64_t afterTick, int fixedResult = -1, std::function<void(R5900Context &)> completion = {});
+Context around line 339
+  345:     void completeVSync(uint64_t tick);
+  346:     void completeExternalWait(uint32_t type, uint64_t token, int result);
+  347:     [[noreturn]] void waitExternal(EeWaitReason reason, uint32_t type, uint64_t token, std::function<void(R5900Context &)> completion = {});
+  348: 
+  349:     [[nodiscard]] GuestThread *thread(int id);
+  350:     [[nodiscard]] const GuestThread *thread(int id) const;
+  351:     [[nodiscard]] EeSemaphore *semaphore(int id);
+  352:     [[nodiscard]] const EeSemaphore *semaphore(int id) const;
+  353:     [[nodiscard]] EeEventFlag *eventFlag(int id);
+  354:     [[nodiscard]] const EeEventFlag *eventFlag(int id) const;
+  355:     [[nodiscard]] GuestThread *currentThread();
+  356:     [[nodiscard]] const GuestThread *currentThread() const;
+  357:     [[nodiscard]] int currentThreadId() const noexcept;
+Context around line 344
+  358:     [[nodiscard]] R5900Context *currentContext();
+  359:     [[nodiscard]] uint8_t *rdram() const noexcept;
+  360: 
+  361:     // Direct syscall tests use the same main-thread record without starting a
+  362:     // second executor. Production execution calls reset() before run().
+Context around line 347
+  363:     void bindMainContextForSyscall(R5900Context &ctx, uint8_t *rdram);
+  364: 
+  365:     [[nodiscard]] EeKernelSnapshot snapshot() const;
+Context around line 388
+  383:     void removeReady(GuestThread &thread);
+  384:     [[nodiscard]] GuestThread *selectReady();
+  385:     void makeRunning(GuestThread &thread);
+  386:     void makeDormant(GuestThread &thread);
+  387:     void removeFromWaitObject(GuestThread &thread);
+  388:     [[noreturn]] void blockCurrent(EeWaitState wait);
+  389:     void makeReady(GuestThread &thread, int result, bool interruptSafe);
+  390:     void requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe);
+  391:     void applyPendingPreemption();
+  392:     void processPendingEvents();
+  393:     void processDueDeadlines();
+  394:     void processEvent(const EeEvent &event);
+  395:     void finishEventWaiters(EeEventFlag &flag, bool interruptSafe);
+  396:     [[nodiscard]] static bool eventCondition(uint32_t current, uint32_t requested, uint32_t mode);
+  397:     static int waitObjectId(const EeWaitState &wait);
+  398:     void writeGuestU32(uint32_t address, uint32_t value);
+  399:     void waitForEvent();
+  400:     void scheduleEvent(uint64_t deadlineCycle, std::chrono::steady_clock::time_point hostDeadline, EeEvent event);
+  401:     void updateNextDeadline();
+  402:     [[nodiscard]] bool hasReadyAtOrAbovePriority(int priority) const;
+  403:     void renewTimeSlice();
+  404:     void copyMainContextToRuntime();
+  405:     void publishDebugContext(const R5900Context &context);
+  406:     void publishIdleDebugContext();
+Context around line 449
+  444: 
+  445:     mutable std::mutex m_eventMutex;
+  446:     std::condition_variable m_eventCv;
+  447:     std::deque<EeEvent> m_events;
+  448:     std::vector<ScheduledEvent> m_deadlines;
+  449:     std::deque<GuestInvocation> m_pendingInvocations;
+  450:     uint64_t m_eventSequence = 0;
+  451:     uint64_t m_invocationSequence = 0;
+  452:     uint64_t m_vsyncTick = 0;
+  453:     uint32_t m_vsyncFlagAddress = 0;
+  454:     uint32_t m_vsyncTickAddress = 0;
+  455:     uint32_t m_gsVSyncCallback = 0;
+  456:     uint32_t m_gsVSyncCallbackGp = 0;
+  457:     uint32_t m_gsVSyncCallbackSp = 0;
+  458:     std::unordered_map<uint64_t, uint32_t> m_invocationStackTops;
+  459:     std::atomic<uint64_t> m_nextDeadlineCycle{0};
+  460: 
+  461:     mutable std::mutex m_snapshotMutex;
+  462:     EeKernelSnapshot m_snapshot;
+  463:     uint64_t m_snapshotSequence = 0;
+  464: };
+SCHEDULER FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp
+SIZE: 68376
+
+--- Scheduler invocation/completion implementation : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp ---
+Context around line 38
+   33:     constexpr uint32_t WEF_CLEAR = 0x10u;
+   34:     constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
+   35:     constexpr auto kVBlankPeriod = std::chrono::microseconds(16667);
+   36:     constexpr auto kVBlankDuration = std::chrono::microseconds(500);
+   37:     constexpr uint64_t kAlarmTickMicroseconds = 64u;
+   38:     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
+   39: 
+   40:     constexpr uint64_t microsecondsToEeCycles(uint64_t microseconds)
+   41:     {
+   42:         return (microseconds * EeScheduler::kEeClockHz + 999999ull) / 1000000ull;
+   43:     }
+   44: 
+   45:     std::chrono::nanoseconds eeCyclesToHostDuration(uint64_t cycles)
+   46:     {
+   47:         constexpr uint64_t kNanosecondsPerSecond = 1000000000ull;
+   48:         const uint64_t wholeSeconds = cycles / EeScheduler::kEeClockHz;
+   49:         const uint64_t remainingCycles = cycles % EeScheduler::kEeClockHz;
+   50:         const uint64_t remainingNanoseconds = (remainingCycles * kNanosecondsPerSecond + EeScheduler::kEeClockHz - 1u) / EeScheduler::kEeClockHz;
+   51:         return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
+   52:     }
+   53: 
+   54:     constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
+   55:     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+   56:     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
+Context around line 188
+  183:                 makeRunning(*next);
+  184:             }
+  185:             else
+  186:             {
+  187:                 GuestThread *owner = &acquireInvocationThread();
+  188:                 GuestInvocation invocation = std::move(m_pendingInvocations.front());
+  189:                 m_pendingInvocations.pop_front();
+  190:                 owner->status = EeThreadStatus::Running;
+  191:                 m_currentThreadId = owner->id;
+  192:                 renewTimeSlice();
+  193:                 if (getRegU32(&invocation.context, 29) == 0u)
+  194:                 {
+  195:                     SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+  196:                 }
+  197:                 owner->invocations.push_back(std::move(invocation));
+  198:             }
+  199:         }
+  200: 
+  201:         GuestThread *running = currentThread();
+  202:         assert(running != nullptr);
+  203:         if (running->resumeCompletion)
+  204:         {
+  205:             auto completion = std::move(running->resumeCompletion);
+  206:             running->resumeCompletion = {};
+Context around line 211
+  207:             try
+  208:             {
+  209:                 completion(running->activeContext());
+  210:             }
+  211:             catch (const EeDispatcherTransfer &)
+  212:             {
+  213:             }
+  214:             if (m_currentThreadId == 0)
+  215:             {
+  216:                 continue;
+  217:             }
+  218:         }
+  219:         R5900Context &context = running->activeContext();
+  220:         if (m_debugPublishCountdown == 0u)
+  221:         {
+  222:             copyMainContextToRuntime();
+  223:             publishSnapshot();
+  224:             m_debugPublishCountdown = kDebugPublishDispatchInterval - 1u;
+  225:         }
+  226:         else
+  227:         {
+  228:             --m_debugPublishCountdown;
+  229:         }
+Context around line 224
+  230: 
+  231:         publishDebugContext(context);
+  232: 
+  233:         if (context.pc == 0u)
+  234:         {
+  235:             if (!running->invocations.empty())
+  236:             {
+  237:                 GuestInvocation completed = std::move(running->invocations.back());
+  238:                 running->invocations.pop_back();
+  239:                 if (completed.onComplete)
+  240:                 {
+  241:                     try
+  242:                     {
+Context around line 237
+  243:                         completed.onComplete(completed.context, running->activeContext());
+  244:                     }
+  245:                     catch (const EeDispatcherTransfer &)
+  246:                     {
+  247:                     }
+  248:                 }
+  249:                 continue;
+  250:             }
+  251:             // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
+  252:             if (running->id > 0)
+  253:                 std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
+  254:                       << context.branch_pc << " ra=0x" << getRegU32(&context, 31) << std::dec
+  255:                       << "; treating as thread exit" << std::endl;
+Context around line 239
+  256:             makeDormant(*running);
+  257:             m_currentThreadId = 0;
+Context around line 243
+  258:             copyMainContextToRuntime();
+  259:             publishIdleDebugContext();
+  260:             publishSnapshot();
+  261:             continue;
+Context around line 245
+  262:         }
+  263: 
+Context around line 266
+  264:         if (!m_pendingInvocations.empty() && running->invocations.empty())
+  265:         {
+  266:             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+  267:             m_pendingInvocations.pop_front();
+  268:             if (getRegU32(&invocation.context, 29) == 0u)
+  269:             {
+  270:                 SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+  271:             }
+  272:             running->invocations.push_back(std::move(invocation));
+  273:             continue;
+  274:         }
+  275: 
+  276:         if (!m_runtime.hasFunction(context.pc))
+  277:         {
+  278:             if (!running->invocations.empty())
+  279:             {
+  280:                 context.pc = 0u;
+  281:             }
+  282:             else
+  283:             {
+  284:                 m_runtime.reportMissingFunction(m_rdram,
+Context around line 297
+  292:             }
+  293:             continue;
+  294:         }
+  295:         PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
+  296: 
+  297:         if (checkpointDue(kGuestDispatchCycles))
+  298:         {
+  299:             continue;
+  300:         }
+  301: 
+  302:         try
+  303:         {
+  304:             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+  305:             m_guestExecuting.store(true, std::memory_order_release);
+  306:             function(m_rdram, &context, &m_runtime);
+  307:             m_guestExecuting.store(false, std::memory_order_release);
+  308:             m_insideInterrupt = false;
+  309:         }
+  310:         catch (const EeDispatcherTransfer &)
+  311:         {
+  312:             m_guestExecuting.store(false, std::memory_order_release);
+  313:             m_insideInterrupt = false;
+  314:         }
+  315:         catch (...)
+Context around line 304
+  316:         {
+  317:             m_guestExecuting.store(false, std::memory_order_release);
+  318:             m_running.store(false, std::memory_order_release);
+  319:             publishSnapshot();
+  320:             throw;
+  321:         }
+  322: 
+Context around line 310
+  323:         processPendingEvents();
+  324:         if (m_rescheduleRequested && m_currentThreadId != 0)
+  325:         {
+  326:             GuestThread *preempted = currentThread();
+  327:             assert(preempted != nullptr);
+  328:             enqueueReady(*preempted, !m_timeSliceExpired);
+Context around line 539
+  534:     requestPreemptionIfHigher(*target, interruptSafe);
+  535:     publishSnapshot();
+  536:     return KE_OK;
+  537: }
+  538: 
+  539: [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
+  540: {
+  541:     assertExecutor();
+  542:     GuestThread *exiting = currentThread();
+  543:     assert(exiting != nullptr);
+  544:     const int id = exiting->id;
+  545:     const uint32_t ownedStack = deleteThreadRecord && exiting->ownsStack ? exiting->stack : 0u;
+  546:     makeDormant(*exiting);
+  547:     m_currentThreadId = 0;
+  548:     if (deleteThreadRecord && id != kMainThreadId)
+  549:     {
+  550:         m_threads.erase(id);
+  551:     }
+  552:     if (ownedStack != 0u)
+  553:     {
+  554:         m_runtime.guestFree(ownedStack);
+  555:     }
+  556:     publishSnapshot();
+  557:     throw EeDispatcherTransfer{};
+Context around line 557
+  558: }
+  559: 
+  560: int EeScheduler::terminateThread(int id, uint32_t &ownedStack, bool interruptSafe)
+  561: {
+  562:     assertExecutor();
+  563:     ownedStack = 0;
+  564:     if (id == 0 || id == m_currentThreadId)
+  565:     {
+  566:         return KE_ILLEGAL_THID;
+  567:     }
+  568:     GuestThread *target = thread(id);
+  569:     if (!target)
+  570:     {
+  571:         return KE_UNKNOWN_THID;
+  572:     }
+  573:     if (target->status == EeThreadStatus::Dormant)
+  574:     {
+  575:         return KE_DORMANT;
+Context around line 846
+  841:         m_currentThreadId = 0;
+  842:     }
+  843:     m_rescheduleRequested = false;
+  844:     m_timeSliceExpired = false;
+  845:     publishSnapshot();
+  846:     throw EeDispatcherTransfer{};
+  847: }
+  848: 
+  849: int EeScheduler::createSemaphore(int initCount, int maxCount, uint32_t attr, uint32_t option)
+  850: {
+  851:     assertExecutor();
+  852:     if (maxCount <= 0 || initCount < 0 || initCount > maxCount)
+  853:     {
+  854:         return KE_ERROR;
+  855:     }
+  856:     const int id = allocatePositiveId(m_nextSemaphoreId, m_semaphores);
+  857:     if (id == 0)
+  858:     {
+  859:         return KE_ERROR;
+  860:     }
+  861:     EeSemaphore semaphore{};
+  862:     semaphore.id = id;
+  863:     semaphore.count = initCount;
+  864:     semaphore.maxCount = maxCount;
+Context around line 1129
+ 1124:         updateNextDeadline();
+ 1125:     }
+ 1126:     return KE_OK;
+ 1127: }
+ 1128: 
+ 1129: void EeScheduler::queueInvocation(GuestInvocation invocation)
+ 1130: {
+ 1131:     assertExecutor();
+ 1132:     invocation.sequence = ++m_invocationSequence;
+ 1133:     m_pendingInvocations.push_back(std::move(invocation));
+ 1134:     m_checkpointPending.store(true, std::memory_order_release);
+ 1135: }
+ 1136: 
+ 1137: [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
+ 1138: {
+ 1139:     assertExecutor();
+ 1140:     GuestThread *owner = currentThread();
+ 1141:     assert(owner != nullptr);
+ 1142:     if (getRegU32(&invocation.context, 29) == 0u)
+ 1143:     {
+ 1144:         SET_GPR_U32(&invocation.context, 29, invocationStackTop());
+ 1145:     }
+ 1146:     invocation.sequence = ++m_invocationSequence;
+ 1147:     owner->invocations.push_back(std::move(invocation));
+Context around line 1137
+ 1148:     publishSnapshot();
+ 1149:     throw EeDispatcherTransfer{};
+ 1150: }
+ 1151: 
+ 1152: [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+ 1153: {
+ 1154:     assertExecutor();
+ 1155:     GuestThread *owner = currentThread();
+Context around line 1149
+ 1156:     assert(owner != nullptr);
+ 1157:     assert(!invocations.empty());
+ 1158:     for (auto it = invocations.rbegin(); it != invocations.rend(); ++it)
+ 1159:     {
+ 1160:         if (getRegU32(&it->context, 29) == 0u)
+ 1161:         {
+ 1162:             SET_GPR_U32(&it->context, 29, invocationStackTop());
+ 1163:         }
+ 1164:         it->sequence = ++m_invocationSequence;
+ 1165:         owner->invocations.push_back(std::move(*it));
+ 1166:     }
+ 1167:     publishSnapshot();
+Context around line 1152
+ 1168:     throw EeDispatcherTransfer{};
+ 1169: }
+ 1170: 
+Context around line 1168
+ 1171: bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+ 1172: {
+ 1173:     const GuestThread *owner = currentThread();
+ 1174:     if (!owner)
+ 1175:     {
+ 1176:         return false;
+ 1177:     }
+ 1178:     return std::any_of(owner->invocations.begin(), owner->invocations.end(),
+ 1179:                        [kind, tag](const GuestInvocation &invocation)
+ 1180:                        {
+ 1181:                            return invocation.kind == kind && invocation.tag == tag;
+ 1182:                        });
+ 1183: }
+ 1184: 
+ 1185: uint32_t EeScheduler::invocationStackTop()
+ 1186: {
+Context around line 1171
+ 1187:     assertExecutor();
+ 1188:     const GuestThread *owner = currentThread();
+ 1189:     if (!owner)
+Context around line 1179
+ 1190:     {
+ 1191:         throw std::logic_error("EE invocation stack requested without a current guest context");
+ 1192:     }
+ 1193:     const size_t depth = owner ? owner->invocations.size() : 0u;
+ 1194:     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(owner->id)) << 32u) |
+ 1195:                          static_cast<uint32_t>(depth);
+ 1196:     const auto existing = m_invocationStackTops.find(key);
+ 1197:     if (existing != m_invocationStackTops.end())
+Context around line 1296
+ 1291:         }
+ 1292:     }
+ 1293:     return KE_OK;
+ 1294: }
+ 1295: 
+ 1296: void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+ 1297: {
+ 1298:     assertExecutor();
+ 1299:     const uint32_t mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
+ 1300:     if (cause < 32u && (mask & (1u << cause)) == 0u)
+ 1301:     {
+ 1302:         return;
+ 1303:     }
+ 1304:     const auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
+ 1305:     std::vector<EeIrqHandler> matching;
+ 1306:     for (const auto &[id, handler] : handlers)
+ 1307:     {
+ 1308:         (void)id;
+ 1309:         if (handler.enabled && handler.cause == cause && handler.handler != 0u &&
+ 1310:             m_runtime.hasFunction(handler.handler))
+ 1311:         {
+ 1312:             matching.push_back(handler);
+ 1313:         }
+ 1314:     }
+Context around line 1319
+ 1315:     std::sort(matching.begin(), matching.end(), [](const EeIrqHandler &left, const EeIrqHandler &right)
+ 1316:               { return left.order < right.order; });
+ 1317:     for (const EeIrqHandler &handler : matching)
+ 1318:     {
+ 1319:         GuestInvocation invocation{};
+ 1320:         invocation.kind = GuestInvocationKind::Interrupt;
+ 1321:         invocation.context.pc = handler.handler;
+ 1322:         SET_GPR_U32(&invocation.context, 4, cause);
+ 1323:         SET_GPR_U32(&invocation.context, 5, handler.argument);
+ 1324:         SET_GPR_U32(&invocation.context, 28, handler.gp);
+ 1325:         SET_GPR_U32(&invocation.context, 29, 0u);
+ 1326:         SET_GPR_U32(&invocation.context, 31, 0u);
+ 1327:         queueInvocation(std::move(invocation));
+ 1328:     }
+ 1329: }
+ 1330: 
+ 1331: void EeScheduler::setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress)
+ 1332: {
+ 1333:     assertExecutor();
+ 1334:     m_vsyncFlagAddress = flagAddress;
+ 1335:     m_vsyncTickAddress = tickAddress;
+ 1336:     writeGuestU32(flagAddress, 0u);
+ 1337:     if (tickAddress != 0u)
+Context around line 1320
+ 1338:     {
+Context around line 1364
+ 1359:     m_gsVSyncCallbackGp = gp;
+ 1360:     m_gsVSyncCallbackSp = 0u;
+ 1361:     return previous;
+ 1362: }
+ 1363: 
+ 1364: [[noreturn]] void EeScheduler::waitVSync(uint64_t afterTick, int fixedResult, std::function<void(R5900Context &)> completion)
+ 1365: {
+ 1366:     blockCurrent(EeWaitState{
+ 1367:         EeWaitReason::VSync,
+ 1368:         EeVSyncWait{afterTick, fixedResult},
+ 1369:         std::move(completion)});
+ 1370: }
+ 1371: 
+ 1372: void EeScheduler::completeVSync(uint64_t tick)
+ 1373: {
+ 1374:     assertExecutor();
+ 1375:     std::vector<int> completed;
+ 1376:     for (const auto &[id, candidate] : m_threads)
+ 1377:     {
+ 1378:         if ((candidate.status == EeThreadStatus::Waiting || candidate.status == EeThreadStatus::WaitingSuspended) &&
+ 1379:             candidate.wait.reason == EeWaitReason::VSync &&
+ 1380:             std::get<EeVSyncWait>(candidate.wait.payload).afterTick < tick)
+ 1381:         {
+ 1382:             completed.push_back(id);
+Context around line 1427
+ 1422:         makeReady(*waiter, result, false);
+ 1423:     }
+ 1424:     publishSnapshot();
+ 1425: }
+ 1426: 
+ 1427: [[noreturn]] void EeScheduler::waitExternal(EeWaitReason reason,
+ 1428:                                             uint32_t type,
+ 1429:                                             uint64_t token,
+ 1430:                                             std::function<void(R5900Context &)> completion)
+ 1431: {
+ 1432:     EeWaitState wait{reason, EeExternalWait{type, token}, std::move(completion)};
+ 1433:     blockCurrent(std::move(wait));
+ 1434: }
+ 1435: 
+ 1436: GuestThread *EeScheduler::thread(int id)
+ 1437: {
+ 1438:     auto it = m_threads.find(id);
+ 1439:     return it == m_threads.end() ? nullptr : &it->second;
+ 1440: }
+ 1441: 
+ 1442: const GuestThread *EeScheduler::thread(int id) const
+ 1443: {
+ 1444:     auto it = m_threads.find(id);
+ 1445:     return it == m_threads.end() ? nullptr : &it->second;
+Context around line 1620
+ 1615:         {
+ 1616:             return candidate;
+ 1617:         }
+ 1618:     }
+ 1619: 
+ 1620:     GuestThread dispatcher{};
+ 1621:     dispatcher.id = m_nextInvocationThreadId--;
+ 1622:     dispatcher.initialPriority = 0;
+ 1623:     dispatcher.currentPriority = 0;
+ 1624:     dispatcher.status = EeThreadStatus::Dormant;
+ 1625:     return m_threads.emplace(dispatcher.id, std::move(dispatcher)).first->second;
+ 1626: }
+ 1627: 
+ 1628: void EeScheduler::enqueueReady(GuestThread &item, bool front)
+ 1629: {
+ 1630:     assert(item.currentPriority >= 0 && item.currentPriority < kPriorityCount);
+ 1631:     item.status = EeThreadStatus::Ready;
+ 1632:     auto &queue = m_readyQueues[item.currentPriority];
+ 1633:     if (front)
+ 1634:     {
+ 1635:         queue.push_front(item.id);
+ 1636:     }
+ 1637:     else
+ 1638:     {
+Context around line 1621
+ 1639:         queue.push_back(item.id);
+Context around line 1622
+ 1640:     }
+Context around line 1623
+ 1641: }
+Context around line 1624
+ 1642: 
+Context around line 1625
+ 1643: void EeScheduler::removeReady(GuestThread &item)
+Context around line 1732
+ 1727:     assert(self != nullptr);
+ 1728:     self->wait = std::move(wait);
+ 1729:     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
+ 1730:     m_currentThreadId = 0;
+ 1731:     publishSnapshot();
+ 1732:     throw EeDispatcherTransfer{};
+ 1733: }
+ 1734: 
+ 1735: void EeScheduler::makeReady(GuestThread &item, int result, bool interruptSafe)
+ 1736: {
+ 1737:     auto completion = std::move(item.wait.completion);
+ 1738:     item.wait = {};
+ 1739:     setReturnS32(&item.activeContext(), result);
+ 1740:     item.resumeCompletion = std::move(completion);
+ 1741:     if (item.suspendCount != 0)
+ 1742:     {
+ 1743:         item.status = EeThreadStatus::Suspended;
+ 1744:         return;
+ 1745:     }
+ 1746:     enqueueReady(item);
+ 1747:     requestPreemptionIfHigher(item, interruptSafe);
+ 1748: }
+ 1749: 
+ 1750: void EeScheduler::requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe)
+Context around line 1794
+ 1789:     m_pendingEeTimerInterrupts = 0u;
+ 1790:     for (uint32_t timer = 0u; timer < 4u; ++timer)
+ 1791:     {
+ 1792:         if ((timerInterrupts & (1u << timer)) != 0u)
+ 1793:         {
+ 1794:             dispatchIrq(false, 9u + timer);
+ 1795:         }
+ 1796:     }
+ 1797:     std::deque<EeEvent> pending;
+ 1798:     {
+ 1799:         std::lock_guard lock(m_eventMutex);
+ 1800:         pending.swap(m_events);
+ 1801:     }
+ 1802:     for (const EeEvent &event : pending)
+ 1803:     {
+ 1804:         processEvent(event);
+ 1805:     }
+ 1806: 
+ 1807:     {
+ 1808:         std::lock_guard lock(m_eventMutex);
+ 1809:         const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+ 1810:         const bool cycleEventDue = nextEventCycle != 0u && m_eeCycle >= nextEventCycle;
+ 1811:         const bool pendingWork = !m_events.empty() || cycleEventDue || m_stopRequested.load(std::memory_order_acquire);
+ 1812:         m_checkpointPending.store(pendingWork, std::memory_order_release);
+Context around line 1941
+ 1936:         m_vsyncFlagAddress = 0u;
+ 1937:         m_vsyncTickAddress = 0u;
+ 1938:         completeVSync(m_vsyncTick);
+ 1939:         if (m_gsVSyncCallback != 0u && m_runtime.hasFunction(m_gsVSyncCallback))
+ 1940:         {
+ 1941:             GuestInvocation invocation{};
+ 1942:             invocation.kind = GuestInvocationKind::GsCallback;
+ 1943:             invocation.context.pc = m_gsVSyncCallback;
+ 1944:             SET_GPR_U32(&invocation.context, 4, static_cast<uint32_t>(m_vsyncTick));
+ 1945:             SET_GPR_U32(&invocation.context, 28, m_gsVSyncCallbackGp);
+ 1946:             SET_GPR_U32(&invocation.context, 29, m_gsVSyncCallbackSp);
+ 1947:             SET_GPR_U32(&invocation.context, 31, 0u);
+ 1948:             queueInvocation(std::move(invocation));
+ 1949:         }
+ 1950:         dispatchIrq(false, 2u);
+ 1951:         break;
+ 1952:     case EeEventType::ExternalWake:
+ 1953:         completeExternalWait(event.id, event.value, KE_OK);
+ 1954:         break;
+ 1955:     case EeEventType::VBlankEnd:
+ 1956:         dispatchIrq(false, 3u);
+ 1957:         break;
+ 1958:     case EeEventType::Dmac:
+ 1959:         break;
+Context around line 1942
+ 1960:     case EeEventType::Alarm:
+Context around line 1950
+ 1961:     {
+ 1962:         auto it = m_alarms.find(static_cast<int>(event.id));
+ 1963:         if (it == m_alarms.end())
+ 1964:         {
+ 1965:             break;
+ 1966:         }
+ 1967:         const EeAlarm alarm = it->second;
+ 1968:         m_alarms.erase(it);
+Context around line 1956
+ 1969:         GuestInvocation invocation{};
+ 1970:         invocation.kind = GuestInvocationKind::Alarm;
+ 1971:         invocation.context.pc = alarm.handler;
+ 1972:         SET_GPR_U32(&invocation.context, 4, static_cast<uint32_t>(alarm.id));
+ 1973:         SET_GPR_U32(&invocation.context, 5, static_cast<uint32_t>(alarm.ticks));
+ 1974:         SET_GPR_U32(&invocation.context, 6, alarm.argument);
+Context around line 1969
+ 1975:         SET_GPR_U32(&invocation.context, 28, alarm.gp);
+ 1976:         SET_GPR_U32(&invocation.context, 29, 0u);
+ 1977:         SET_GPR_U32(&invocation.context, 31, 0u);
+ 1978:         queueInvocation(std::move(invocation));
+ 1979:         break;
+ 1980:     }
+ 1981:     }
+ 1982: }
+ 1983: 
+ 1984: void EeScheduler::finishEventWaiters(EeEventFlag &flag, bool interruptSafe)
+ 1985: {
+ 1986:     for (auto it = flag.waiters.begin(); it != flag.waiters.end();)
+ 1987:     {
+Context around line 1970
+ 1988:         GuestThread *waiter = thread(*it);
+Context around line 2175
+ 2170: 
+ 2171: void EeScheduler::publishIdleDebugContext()
+ 2172: {
+ 2173:     // Temporary IRQ/RPC/alarm invocations deliberately return to PC=0. Once
+ 2174:     // the scheduler is idle, show a real EE thread context instead of leaving
+ 2175:     // the debugger pinned to that completed dispatcher frame.
+ 2176:     const GuestThread *selected = thread(kMainThreadId);
+ 2177:     if (!selected)
+ 2178:     {
+ 2179:         for (const auto &[id, candidate] : m_threads)
+ 2180:         {
+ 2181:             if (id > 0 && candidate.status != EeThreadStatus::Dormant)
+ 2182:             {
+ 2183:                 selected = &candidate;
+ 2184:                 break;
+ 2185:             }
+ 2186:         }
+ 2187:     }
+ 2188: 
+ 2189:     if (selected)
+ 2190:     {
+ 2191:         publishDebugContext(selected->activeContext());
+ 2192:     }
+ 2193: }
+
+==============================================================================
+6. GLOBAL STATE AND THREADING MODEL
+==============================================================================
+
+--- RPC mutex declarations and RPC lock scope : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp ---
+Context around line 344
+  339:         setReturnS32(ctx, 0);
+  340:     }
+  341: 
+  342:     void SifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  343:     {
+  344:         std::lock_guard<std::recursive_mutex> rpcCallLock(g_sif_call_rpc_mutex);
+  345: 
+  346:         const uint32_t clientPtr = getRegU32(ctx, 4);
+  347:         const uint32_t rpcNum = getRegU32(ctx, 5);
+  348:         const uint32_t mode = getRegU32(ctx, 6);
+  349:         const uint32_t sendBuf = getRegU32(ctx, 7);
+  350:         const uint32_t stackPointer = getRegU32(ctx, 29);
+  351: 
+  352:         const uint32_t sendSizeRegisters = getRegU32(ctx, 8);
+  353:         const uint32_t receiveBufferRegisters = getRegU32(ctx, 9);
+  354:         const uint32_t receiveSizeRegisters = getRegU32(ctx, 10);
+  355:         const uint32_t endFunctionRegisters = getRegU32(ctx, 11);
+  356:         uint32_t endParameterRegisters = 0u;
+
+--- Runtime thread and scheduler ownership : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp ---
+Context around line 564
+  560: {
+  561:     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+  562:     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+  563: 
+  564:     m_eeScheduler = std::make_unique<EeScheduler>(*this);
+  565: 
+  566:     // Assign rather than memset: R5900Context's constructor zeroes itself and
+  567:     // then applies the COP0 reset values, which a memset here would discard.
+  568:     m_cpuContext = R5900Context{};
+  569: 
+  570:     // R0 is always zero in MIPS
+  571:     m_cpuContext.r[0] = _mm_set1_epi32(0);
+  572:     m_cpuContext.vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+  573:     m_cpuContext.vu0_q = 1.0f;
+  574:     m_cpuContext.vu0_r = _mm_castsi128_ps(_mm_set1_epi32(0x3F800000));
+  575: 
+  576:     // Stack pointer (SP) and global pointer (GP) will be set by the loaded ELF
+Context around line 758
+  754:                                     { m_gs.processGIFPacket(data, size); });
+  755:     m_memory.setGifArbiter(&m_gifArbiter);
+  756:     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
+  757:                                  {
+  758:                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+  759:                                      if (!cpuContext)
+  760:                                      {
+  761:                                          cpuContext = &m_cpuContext;
+  762:                                      }
+  763:                                      m_vu1.state().dBitEnabled =
+  764:                                          (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
+  765:                                      m_vu1.state().tBitEnabled =
+  766:                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+  767:                                      m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+  768:                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+  769:                                                    m_gs, &m_memory, startPC, top, itop, 65536);
+  770:                                      cpuContext->vu0_vpu_stat =
+Context around line 776
+  772:                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
+  773:                                          (m_vu1.state().stoppedByT ? 0x0400u : 0u); });
+  774:     m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
+  775:                                  {
+  776:                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+  777:                                      if (!cpuContext)
+  778:                                      {
+  779:                                          cpuContext = &m_cpuContext;
+  780:                                      }
+  781:                                      m_vu1.state().dBitEnabled =
+  782:                                          (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
+  783:                                      m_vu1.state().tBitEnabled =
+  784:                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+  785:                                      m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+  786:                                                   m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+  787:                                                   m_gs, &m_memory, top, itop, 65536);
+  788:                                      cpuContext->vu0_vpu_stat =
+Context around line 1047
+ 1043:                                    ? PS2_RAM_SIZE
+ 1044:                                    : (maxLoadedRdramEnd + kGuestHeapSafetyPad);
+ 1045:     const uint32_t suggestedHeapBase = alignGuestHeapValue(paddedEnd, kGuestHeapDefaultAlignment);
+ 1046:     {
+ 1047:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 1048:         m_markOfKriHeapMode = false;
+ 1049:         if (!m_guestHeapConfigured)
+ 1050:         {
+ 1051:             const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+ 1052:             m_guestHeapSuggestedBase = std::min(suggestedHeapBase, hardLimit);
+ 1053:             m_guestHeapBase = m_guestHeapSuggestedBase;
+ 1054:             m_guestHeapEnd = m_guestHeapSuggestedBase;
+ 1055:             m_guestHeapLimit = hardLimit;
+ 1056:         }
+ 1057:     }
+ 1058:     {
+ 1059:         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+Context around line 1059
+ 1060:         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+ 1061:         m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+ 1062:         m_asyncCallbackStackTop = PS2_RAM_SIZE;
+ 1063:     }
+ 1064: 
+ 1065:     LoadedModule module;
+ 1066:     module.name = elfPath.substr(elfPath.find_last_of("/\\") + 1);
+ 1067:     module.baseAddress = (moduleBase == std::numeric_limits<uint32_t>::max()) ? 0x00100000u : moduleBase;
+ 1068:     module.size = (moduleEnd > module.baseAddress) ? static_cast<size_t>(moduleEnd - module.baseAddress) : 0u;
+ 1069:     module.active = true;
+ 1070: 
+ 1071:     m_loadedModules.push_back(module);
+Context around line 1411
+ 1407:             << " policy=" << static_cast<uint32_t>(policy)
+ 1408:             << " trace=" << formatDispatchHistory()
+ 1409:             << std::dec;
+ 1410: 
+ 1411:         static std::mutex s_missingFunctionLogMutex;
+ 1412:         {
+ 1413:             std::lock_guard<std::mutex> lock(s_missingFunctionLogMutex);
+ 1414:             std::cerr << oss.str() << std::endl;
+ 1415:         }
+ 1416:     }
+ 1417: 
+ 1418:     if (breakOnce && policy == MissingFunctionPolicy::BreakOnce)
+ 1419:     {
+ 1420: #if defined(_MSC_VER)
+ 1421:         __debugbreak();
+ 1422: #endif // TODO others breakpoints
+ 1423:     }
+Context around line 1413
+ 1424: 
+ 1425:     if (ctx)
+Context around line 1467
+ 1463: 
+ 1464:     // Every inter-function transfer is also a deterministic EE safe point.
+ 1465:     // Backward edges inside generated functions use eeCheckpointDue(), while
+ 1466:     // this charge bounds straight-line call chains that have no local loop.
+ 1467:     if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
+ 1468:     {
+ 1469:         return false;
+ 1470:     }
+ 1471: 
+ 1472:     if (!isCall)
+ 1473:     {
+ 1474:         if (!hasFunction(targetPc))
+ 1475:         {
+ 1476:             reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
+ 1477:         }
+ 1478: 
+ 1479:         ctx->pc = targetPc;
+Context around line 1952
+ 1948: void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
+ 1949: {
+ 1950:     bool markOfKri = false;
+ 1951:     {
+ 1952:         std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 1953:         uint32_t normalizedBase = alignGuestHeapValue(clampGuestHeapBase(guestBase), kGuestHeapDefaultAlignment);
+ 1954:         if (normalizedBase == 0u)
+ 1955:         {
+ 1956:             normalizedBase = (m_guestHeapSuggestedBase != 0u) ? m_guestHeapSuggestedBase : kGuestHeapDefaultBase;
+ 1957:         }
+ 1958: 
+ 1959:         markOfKri = (normalizedBase == 0x01E5D150u);
+ 1960:         m_markOfKriHeapMode = markOfKri;
+ 1961:         m_guestHeapSuggestedBase = normalizedBase;
+ 1962:         resetGuestHeapLocked(normalizedBase, guestLimit);
+ 1963:     }
+ 1964: 
+Context around line 1967
+ 1965:     if (markOfKri)
+ 1966:     {
+ 1967:         std::lock_guard<std::mutex> stackLock(m_asyncCallbackStackMutex);
+ 1968:         m_asyncCallbackStackFloor = 0x01F62000u;
+ 1969:     }
+ 1970: }
+ 1971: 
+ 1972: uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+ 1973: {
+ 1974:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 1975:     ensureGuestHeapInitializedLocked();
+ 1976:     return allocateGuestBlockLocked(size, alignment);
+ 1977: }
+ 1978: 
+ 1979: uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+Context around line 1974
+ 1980: {
+ 1981:     if (count == 0u || size == 0u)
+ 1982:     {
+ 1983:         return 0u;
+ 1984:     }
+ 1985:     if (count > (std::numeric_limits<uint32_t>::max() / size))
+ 1986:     {
+Context around line 2026
+ 2022: 
+ 2023:     const uint32_t normalizedAlignment = normalizeGuestHeapAlignment(alignment);
+ 2024:     const uint32_t requestedSize = alignGuestHeapValue(newSize, kGuestHeapDefaultAlignment);
+ 2025: 
+ 2026:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 2027:     ensureGuestHeapInitializedLocked();
+ 2028: 
+ 2029:     const int32_t index = findGuestHeapBlockIndexLocked(guestAddr);
+ 2030:     if (index < 0)
+ 2031:     {
+ 2032:         return 0u;
+ 2033:     }
+ 2034: 
+ 2035:     const size_t blockIndex = static_cast<size_t>(index);
+ 2036:     const uint32_t oldAddr = m_guestHeapBlocks[blockIndex].addr;
+ 2037:     const uint32_t oldSize = m_guestHeapBlocks[blockIndex].size;
+ 2038: 
+Context around line 2108
+ 2104:     {
+ 2105:         return;
+ 2106:     }
+ 2107: 
+ 2108:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 2109:     ensureGuestHeapInitializedLocked();
+ 2110:     freeGuestBlockLocked(guestAddr);
+ 2111: }
+ 2112: 
+ 2113: uint32_t PS2Runtime::guestHeapBase() const
+ 2114: {
+ 2115:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 2116:     return m_guestHeapConfigured ? m_guestHeapBase : m_guestHeapSuggestedBase;
+ 2117: }
+ 2118: 
+ 2119: uint32_t PS2Runtime::guestHeapEnd() const
+ 2120: {
+Context around line 2115
+ 2121:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+ 2122:     return m_guestHeapConfigured ? m_guestHeapEnd : m_guestHeapSuggestedBase;
+ 2123: }
+ 2124: 
+ 2125: uint32_t PS2Runtime::guestHeapLimit() const
+ 2126: {
+ 2127:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+Context around line 2121
+ 2128:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+ 2129: }
+ 2130: 
+ 2131: uint32_t PS2Runtime::guestHeapReportedLimit() const
+ 2132: {
+ 2133:     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+Context around line 2127
+ 2134:     if (m_markOfKriHeapMode)
+ 2135:     {
+ 2136:         return 0x01F00000u;
+ 2137:     }
+ 2138:     return m_guestHeapConfigured ? m_guestHeapLimit : m_guestHeapSuggestedBase;
+ 2139: }
+Context around line 2133
+ 2140: 
+ 2141: uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment)
+ 2142: {
+ 2143:     if (size == 0u)
+ 2144:     {
+ 2145:         std::cerr << "[async-stack-reserve] event=failure reason=zero_size"
+Context around line 2160
+ 2156:                   << std::endl;
+ 2157:         return 0u;
+ 2158:     }
+ 2159: 
+ 2160:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+ 2161:     uint32_t top = m_asyncCallbackStackTop;
+ 2162:     if (top > PS2_RAM_SIZE)
+ 2163:     {
+ 2164:         top = PS2_RAM_SIZE;
+ 2165:     }
+ 2166:     top &= ~(kGuestHeapDefaultAlignment - 1u);
+ 2167: 
+ 2168:     const uint32_t floor = m_asyncCallbackStackFloor;
+ 2169:     const uint32_t remainingBefore = top > floor ? top - floor : 0u;
+ 2170: 
+ 2171:     if (top <= allocSize)
+ 2172:     {
+Context around line 2218
+ 2214: }
+ 2215: 
+ 2216: void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+ 2217: {
+ 2218:     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+ 2219:     const uint32_t oldTop = m_asyncCallbackStackTop;
+ 2220:     const uint32_t floor = m_asyncCallbackStackFloor;
+ 2221: 
+ 2222:     if (end <= floor || base >= m_asyncCallbackStackTop)
+ 2223:     {
+ 2224:         std::cerr << "[async-stack-exclude] event=no_overlap"
+ 2225:                   << " range_base=0x" << std::hex << base
+ 2226:                   << " range_end=0x" << end
+ 2227:                   << " floor=0x" << floor
+ 2228:                   << " old_top=0x" << oldTop
+ 2229:                   << " new_top=0x" << m_asyncCallbackStackTop << std::dec
+ 2230:                   << std::endl;
+Context around line 2431
+ 2427: 
+ 2428: void PS2Runtime::requestStop()
+ 2429: {
+ 2430:     m_stopRequested.store(true, std::memory_order_relaxed);
+ 2431:     if (m_eeScheduler)
+ 2432:     {
+ 2433:         m_eeScheduler->requestStop();
+ 2434:     }
+ 2435: }
+ 2436: 
+ 2437: bool PS2Runtime::isStopRequested() const
+ 2438: {
+ 2439:     return m_stopRequested.load(std::memory_order_relaxed);
+ 2440: }
+ 2441: 
+ 2442: EeScheduler &PS2Runtime::eeScheduler()
+ 2443: {
+Context around line 2433
+ 2444:     return *m_eeScheduler;
+ 2445: }
+Context around line 2444
+ 2446: 
+ 2447: const EeScheduler &PS2Runtime::eeScheduler() const
+ 2448: {
+ 2449:     return *m_eeScheduler;
+ 2450: }
+ 2451: 
+ 2452: void PS2Runtime::postEeEvent(EeEvent event)
+ 2453: {
+ 2454:     m_eeScheduler->postEvent(event);
+ 2455: }
+ 2456: 
+Context around line 2449
+ 2457: bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+ 2458: {
+ 2459:     return m_eeScheduler->checkpointDue(cycles);
+ 2460: }
+ 2461: 
+Context around line 2454
+ 2462: [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
+ 2463: {
+ 2464:     const uint64_t currentTick = m_eeScheduler->currentVSyncTick();
+ 2465:     const uint64_t waitTicks = std::max<uint64_t>(1u, ticks);
+ 2466:     m_eeScheduler->waitVSync(currentTick + waitTicks - 1u,
+Context around line 2459
+ 2467:                              0,
+ 2468:                              [resumePc](R5900Context &context)
+ 2469:                              {
+ 2470:                                  context.pc = resumePc;
+ 2471:                              });
+Context around line 2464
+ 2472: }
+ 2473: 
+ 2474: void PS2Runtime::addEeExitHandler(int threadId, uint32_t function, uint32_t argument)
+ 2475: {
+ 2476:     std::lock_guard lock(m_eeKernelStateMutex);
+Context around line 2466
+ 2477:     m_eeExitHandlers[threadId].push_back({function, argument});
+ 2478: }
+Context around line 2625
+ 2621:             m_gs.setRasterBackend(std::move(backend));
+ 2622:         }
+ 2623:     }
+ 2624: 
+ 2625:     std::thread gameThread([&]()
+ 2626:                            {
+ 2627:         ThreadNaming::SetCurrentThreadName("GameThread");
+ 2628:         try
+ 2629:         {
+ 2630:             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
+ 2631:             m_eeScheduler->run();
+ 2632:             uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
+ 2633:             RUNTIME_LOG("Game thread returned. PC=0x" << std::hex << pc
+ 2634:                       << " RA=0x" << static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)) << std::dec << std::endl);
+ 2635:         }
+ 2636:         catch (const std::exception &e)
+ 2637:         {
+Context around line 2630
+ 2638:             std::cerr << "Error during program execution: " << e.what() << std::endl;
+ 2639:         }
+ 2640:         catch (...)
+ 2641:         {
+ 2642:             std::cerr << "Error during program execution: unknown exception" << std::endl;
+Context around line 2631
+ 2643:         }
+Context around line 2662
+ 2658:                 const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
+ 2659:                 const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
+ 2660:                 const uint32_t dbgSp = m_debugSp.load(std::memory_order_relaxed);
+ 2661:                 const uint32_t dbgGp = m_debugGp.load(std::memory_order_relaxed);
+ 2662:                 const auto eeSnapshot = m_eeScheduler->snapshot();
+ 2663: 
+ 2664:                 RUNTIME_LOG("[run:tick] tick=" << tick
+ 2665:                                                << " pc=0x" << std::hex << dbgPc
+ 2666:                                                << " ra=0x" << dbgRa
+ 2667:                                                << " sp=0x" << dbgSp
+ 2668:                                                << " gp=0x" << dbgGp
+ 2669:                                                << " dispfb1=0x" << gs.dispfb1
+ 2670:                                                << " display1=0x" << gs.display1
+ 2671:                                                << std::dec
+ 2672:                                                << " activeThreads=" << eeSnapshot.threads.size()
+ 2673:                                                << " dma=" << curDma
+ 2674:                                                << " gif=" << curGif
+
+==============================================================================
+7. FONT DIRECT WRITE CONTEXT
+==============================================================================
+
+--- Font direct FAST_WRITE call sites and function signatures : D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp ---
+Context around line 228
+  226:     static constexpr uint32_t kFontEntrySz = 0x24u;
+  227: 
+  228:     void sceeFontGenerateString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  229:     {
+  230:         const float sclx = ctx->f[12];
+  231:         const float scly = ctx->f[13];
+  232:         const uint32_t bufAddr = getRegU32(ctx, 4);
+  233:         const uint64_t paramX = GPR_U64(ctx, 5);
+Context around line 292
+  290:             uint64_t scissor = clipX0 | (static_cast<uint64_t>(static_cast<uint32_t>(clipX1)) << 16) | (static_cast<uint64_t>(static_cast<uint32_t>(clipY0)) << 32) | (static_cast<uint64_t>(static_cast<uint32_t>(clipY1)) << 48);
+  291: 
+  292:             FAST_WRITE64(bufAddr + 0x00, 0x1000000000000005ull);
+  293:             FAST_WRITE64(bufAddr + 0x08, 0x0eull);
+  294:             FAST_WRITE64(bufAddr + 0x10, scissor);
+  295:             FAST_WRITE64(bufAddr + 0x18, 0x40ull);
+  296:             FAST_WRITE64(bufAddr + 0x20, 0x20000ull);
+  297:             FAST_WRITE64(bufAddr + 0x28, 0x47ull);
+Context around line 293
+  298:             FAST_WRITE64(bufAddr + 0x30, 0x44ull);
+Context around line 294
+  299:             FAST_WRITE64(bufAddr + 0x38, 0x42ull);
+Context around line 295
+  300:             FAST_WRITE64(bufAddr + 0x40, 0x160ull);
+Context around line 296
+  301:             FAST_WRITE64(bufAddr + 0x48, 0x14ull);
+Context around line 297
+  302:             FAST_WRITE64(bufAddr + 0x50, 0x156ull);
+Context around line 298
+  303:             FAST_WRITE64(bufAddr + 0x58, 0ull);
+Context around line 299
+  304:             FAST_WRITE64(bufAddr + 0x60, 0x1000000000000001ull);
+Context around line 300
+  305:             FAST_WRITE64(bufAddr + 0x68, 0x0eull);
+Context around line 301
+  306: 
+Context around line 302
+  307:             uint64_t iVar5 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x08u));
+Context around line 303
+  308:             uint64_t iVar22 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x0cu));
+Context around line 304
+  309:             uint64_t iVar3 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x10u));
+Context around line 305
+  310:             uint64_t iVar4 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x14u));
+Context around line 314
+  312:             uint64_t tex0 = iVar5 | 0x2000000000000000ull | (iVar22 << 14) | 0x400000000ull | (iVar3 << 26) | 0x1400000ull | (iVar4 << 30) | (static_cast<uint64_t>(fontClut) << 37);
+  313: 
+  314:             FAST_WRITE64(bufAddr + 0x70, tex0);
+  315:             FAST_WRITE64(bufAddr + 0x78, 6ull);
+  316:             FAST_WRITE64(bufAddr + 0x80, 0x1000000000000001ull);
+  317:             FAST_WRITE64(bufAddr + 0x88, 0x0eull);
+  318:             FAST_WRITE64(bufAddr + 0x90, static_cast<uint64_t>(colour));
+  319:             FAST_WRITE64(bufAddr + 0x98, 1ull);
+Context around line 315
+  320: 
+Context around line 316
+  321:             iVar21 = 10;
+Context around line 317
+  322:         }
+Context around line 318
+  323: 
+Context around line 319
+  324:         int iVar22_qw = iVar21 + 1;
+Context around line 381
+  379:                     uint16_t wU0 = FAST_READ16(fontPtr + iVar19_off + 0);
+  380:                     uint16_t wV0 = FAST_READ16(fontPtr + iVar19_off + 2);
+  381:                     FAST_WRITE16(s2 + 0x00, wU0);
+  382:                     FAST_WRITE16(s2 + 0x02, wV0);
+  383: 
+  384:                     int16_t dx0 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 8));
+  385:                     int16_t dy0 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 10));
+  386:                     uint16_t wX0 = static_cast<uint16_t>(sVar7 + static_cast<int16_t>(static_cast<int>(static_cast<float>(static_cast<int>(dx0)) * sclx)));
+Context around line 382
+  387:                     int yVal0 = static_cast<int>(static_cast<float>(static_cast<int>(dy0)) * scly) >> static_cast<int>(shiftAmt);
+Context around line 389
+  388:                     uint16_t wY0 = static_cast<uint16_t>(sVar8 + static_cast<int16_t>(yVal0));
+  389:                     FAST_WRITE16(s2 + 0x08, wX0);
+  390:                     FAST_WRITE16(s2 + 0x0a, wY0);
+  391:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  392: 
+  393:                     s2 += 0x10u;
+  394: 
+Context around line 390
+  395:                     uint16_t wU1 = FAST_READ16(fontPtr + iVar19_off + 4);
+Context around line 391
+  396:                     uint16_t wV1 = FAST_READ16(fontPtr + iVar19_off + 6);
+Context around line 397
+  397:                     FAST_WRITE16(s2 + 0x00, wU1);
+  398:                     FAST_WRITE16(s2 + 0x02, wV1);
+  399: 
+  400:                     int16_t dx1 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 12));
+  401:                     int16_t dy1 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 14));
+  402:                     uint16_t wX1 = static_cast<uint16_t>(sVar7 + static_cast<int16_t>(static_cast<int>(static_cast<float>(static_cast<int>(dx1)) * sclx)));
+Context around line 398
+  403:                     int yVal1 = static_cast<int>(static_cast<float>(static_cast<int>(dy1)) * scly) >> static_cast<int>(shiftAmt);
+Context around line 405
+  404:                     uint16_t wY1 = static_cast<uint16_t>(sVar8 + static_cast<int16_t>(yVal1));
+  405:                     FAST_WRITE16(s2 + 0x08, wX1);
+  406:                     FAST_WRITE16(s2 + 0x0a, wY1);
+  407:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  408: 
+  409:                     s2 += 0x10u;
+  410:                 }
+Context around line 406
+  411: 
+Context around line 407
+  412:                 {
+Context around line 448
+  446:                             int16_t oldX0 = static_cast<int16_t>(FAST_READ16(adj - 8u));
+  447:                             int16_t oldX1 = static_cast<int16_t>(FAST_READ16(adj + 8u));
+  448:                             FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(shift)));
+  449:                             FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(shift)));
+  450:                             adj += 0x20u;
+  451:                         }
+  452:                     }
+  453:                 }
+Context around line 449
+  454:                 else if (alignCh == 'J' && sLen > 1)
+Context around line 469
+  467:                             int16_t oldX0 = static_cast<int16_t>(FAST_READ16(adj - 8u));
+  468:                             int16_t oldX1 = static_cast<int16_t>(FAST_READ16(adj + 8u));
+  469:                             FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(accum)));
+  470:                             FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(accum)));
+  471:                             adj += 0x20u;
+  472:                         }
+  473:                         accum += spacePer;
+  474:                     }
+Context around line 470
+  475:                 }
+Context around line 481
+  479:             {
+  480:                 uint32_t tagAddr = bufAddr + static_cast<uint32_t>(iVar21 * 16);
+  481:                 FAST_WRITE64(tagAddr + 0x00, static_cast<uint64_t>(static_cast<uint32_t>(iStack_dc)) | 0x4400000000000000ull);
+  482:                 FAST_WRITE64(tagAddr + 0x08, 0x5353ull);
+  483: 
+  484:                 uint32_t endAddr = bufAddr + static_cast<uint32_t>(iVar22_qw * 16);
+  485:                 FAST_WRITE64(endAddr + 0x00, 0x1000000000008001ull);
+  486:                 FAST_WRITE64(endAddr + 0x08, 0x0eull);
+Context around line 482
+  487: 
+Context around line 485
+  488:                 int iVar19_end = iVar22_qw + 1;
+  489:                 uint32_t endAddr2 = bufAddr + static_cast<uint32_t>(iVar19_end * 16);
+  490:                 FAST_WRITE64(endAddr2 + 0x00, 0x01ff0000027f0000ull);
+Context around line 486
+  491:                 FAST_WRITE64(endAddr2 + 0x08, 0x40ull);
+Context around line 490
+  492: 
+  493:                 iVar22_qw += 2;
+  494:             }
+  495:         }
+Context around line 491
+  496: 
+Context around line 504
+  502:     }
+  503: 
+  504:     void sceeFontPrintfAt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  505:     {
+  506:         const uint32_t oldSp = getRegU32(ctx, 29);
+  507:         const uint32_t frame = oldSp - 0x900u;
+  508: 
+  509:         const uint32_t bufAddr = getRegU32(ctx, 4);
+Context around line 535
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+  540:         SET_GPR_U32(ctx, 29, frame);
+Context around line 536
+  541:         SET_GPR_U32(ctx, 4, bufAddr);
+Context around line 537
+  542:         SET_GPR_U32(ctx, 5, paramX);
+Context around line 538
+  543:         SET_GPR_U32(ctx, 6, paramY);
+Context around line 550
+  548:         SET_GPR_U32(ctx, 11, defaultFontId);
+  549: 
+  550:         sceeFontGenerateString(rdram, ctx, runtime);
+  551: 
+  552:         SET_GPR_U32(ctx, 29, oldSp);
+  553:         ctx->pc = getRegU32(ctx, 31);
+  554:     }
+  555: 
+Context around line 556
+  556:     void sceeFontPrintfAt2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  557:     {
+  558:         const uint32_t oldSp = getRegU32(ctx, 29);
+  559:         const uint32_t frame = oldSp - 0x900u;
+  560: 
+  561:         const uint32_t bufAddr = getRegU32(ctx, 4);
+Context around line 572
+  570:         int8_t alignChar = static_cast<int8_t>(alignRaw & 0xffu);
+  571: 
+  572:         FAST_WRITE64(frame + 0x8f8u, param8);
+  573: 
+  574:         SET_GPR_U32(ctx, 4, frame + 0x20u);
+  575:         SET_GPR_U32(ctx, 5, fmtAddr);
+  576:         SET_GPR_U32(ctx, 6, frame + 0x8f8u);
+  577:         vsprintf(rdram, ctx, runtime);
+Context around line 588
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+  593:         SET_GPR_U32(ctx, 29, frame);
+Context around line 589
+  594:         SET_GPR_U32(ctx, 4, bufAddr);
+Context around line 590
+  595:         SET_GPR_U32(ctx, 5, paramX);
+Context around line 591
+  596:         SET_GPR_U32(ctx, 6, paramY);
+Context around line 603
+  601:         SET_GPR_U32(ctx, 11, defaultFontId);
+  602: 
+  603:         sceeFontGenerateString(rdram, ctx, runtime);
+  604: 
+  605:         SET_GPR_U32(ctx, 29, oldSp);
+  606:         ctx->pc = getRegU32(ctx, 31);
+  607:     }
+  608: 
+
+==============================================================================
+8. SAFETY
+==============================================================================
+PASS: source files opened read-only
+PASS: no source modifications
+PASS: no backup or temporary source files
+PASS: no build invocation
+PASS: no runner launch
+PASS: no process actions
+
+==============================================================================
+9. FINAL REPORT
+==============================================================================
+Finished: 2026-12-01 20:13:11
+Actual duration: 0.35 seconds
+STATUS: V205R16R8 INSPECTION COMPLETE
+Report written: D:\Downloads\MarkOfKri_Audits\V205R16R8_WRITE_PATH_SCHEDULER_20261201_201311.txt
