@@ -1,0 +1,586 @@
+MARK OF KRI — V189 TRACE GATES / GENERATED FAST-STORE AUDIT
+Started: 2026-12-01 18:49:37
+READ ONLY: YES
+NO SOURCE EDITS, NO BUILD, NO RUNNER LAUNCH, NO PROCESS ACTIONS
+ISO BASELINE: PASS — 523 files, zero failures, 2048-byte sectors; not rehashed.
+Estimated duration: 3–15 seconds
+
+======================================================================
+A. GUEST WRITE TRACE HELPER IMPLEMENTATIONS
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+   215: inline void setReturnU64(R5900Context *ctx, uint64_t value)
+   216: {
+   217:     // Keep both conventions: full 64-bit value in $v0 and high 32-bit in $v1.
+   218:     ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
+   219:     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
+   220: }
+   221: 
+   222: inline constexpr uint32_t PS2_PATH_WATCH_ADDR = 0x01EFFFA0u;
+   223: inline constexpr uint32_t PS2_PATH_WATCH_BYTES = 0x200u;
+   224: 
+   225: inline uint32_t ps2PathWatchPhysAddr()
+   226: {
+   227:     return PS2_PATH_WATCH_ADDR & PS2_RAM_MASK;
+   228: }
+   229: 
+   230: inline uint8_t ps2PathWatchExtractByteFromWrite(uint32_t writeAddr, uint32_t watchAddr, uint64_t valueLo, uint64_t valueHi)
+   231: {
+   232:     const uint32_t byteIndex = watchAddr - writeAddr;
+   233:     if (byteIndex < 8u)
+   234:     {
+   235:         return static_cast<uint8_t>((valueLo >> (byteIndex * 8u)) & 0xFFu);
+   236:     }
+   237:     return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
+   238: }
+   239: 
+   240: inline void ps2TraceGuestWrite(uint8_t *rdram,
+   241:                                uint32_t guestAddr,
+   242:                                uint32_t size,
+   243:                                uint64_t valueLo,
+   244:                                uint64_t valueHi,
+   245:                                const char *op,
+   246:                                const R5900Context *ctx)
+   247: {
+   248:     (void)rdram;
+   249:     (void)guestAddr;
+   250:     (void)size;
+   251:     (void)valueLo;
+   252:     (void)valueHi;
+   253:     (void)op;
+   254:     (void)ctx;
+   255:     // TODO we dont need this anymore so on next release it will be deleted
+   256: }
+   257: 
+   258: inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+   259:                                     uint32_t guestAddr,
+   260:                                     uint32_t size,
+   261:                                     const char *op,
+   262:                                     const R5900Context *ctx)
+   263: {
+   264:     (void)rdram;
+   265:     (void)guestAddr;
+   266:     (void)size;
+   267:     (void)op;
+   268:     (void)ctx;
+   269:     // TODO we dont need this anymore so on next release it will be deleted
+   270: }
+   271: 
+   272: class PS2Runtime
+   273: {
+   274: public:
+   275:     struct IoPaths
+   276:     {
+   277:         std::filesystem::path elfPath;
+   278:         std::filesystem::path elfDirectory;
+   279:         std::filesystem::path hostRoot;
+   280:         std::filesystem::path cdRoot;
+   281:         std::filesystem::path mcRoot;
+   282:         std::filesystem::path cdImage;
+   283:     };
+   284: 
+   285:     PS2Runtime();
+   286:     ~PS2Runtime();
+   287: 
+   288:     bool initialize(const char *title = "PS2 Game");
+   289:     bool syncCoreSubsystems();
+   290:     bool loadELF(const std::string &elfPath);
+
+======================================================================
+B. GENERATED FAST-STORE MACRO IMPLEMENTATIONS
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h
+   560:         : FAST_READ8(_addr); }())
+   561: 
+   562: #define READ16(addr) ([&]() -> uint16_t {                     \
+   563:     uint32_t _addr = (uint32_t)(addr);                        \
+   564:     return PS2Runtime::isSpecialAddress(_addr)                \
+   565:         ? runtime->Load16(rdram, ctx, _addr)                  \
+   566:         : FAST_READ16(_addr); }())
+   567: 
+   568: #define READ32(addr) ([&]() -> uint32_t {                     \
+   569:     uint32_t _addr = (uint32_t)(addr);                        \
+   570:     return PS2Runtime::isSpecialAddress(_addr)                \
+   571:         ? runtime->Load32(rdram, ctx, _addr)                  \
+   572:         : FAST_READ32(_addr); }())
+   573: 
+   574: #define READ64(addr) ([&]() -> uint64_t {                     \
+   575:     uint32_t _addr = (uint32_t)(addr);                        \
+   576:     return PS2Runtime::isSpecialAddress(_addr)                \
+   577:         ? runtime->Load64(rdram, ctx, _addr)                  \
+   578:         : FAST_READ64(_addr); }())
+   579: 
+   580: #define READ128(addr) ([&]() -> __m128i {                     \
+   581:     uint32_t _addr = (uint32_t)(addr);                        \
+   582:     return PS2Runtime::isSpecialAddress(_addr)                \
+   583:         ? runtime->Load128(rdram, ctx, _addr)                 \
+   584:         : FAST_READ128(_addr); }())
+   585: 
+   586: #define WRITE8(addr, val)                                                            \
+   587:     do                                                                               \
+   588:     {                                                                                \
+   589:         uint32_t _addr = (addr);                                                     \
+   590:         if (PS2Runtime::isSpecialAddress(_addr))                                     \
+   591:             runtime->Store8(rdram, ctx, _addr, (val));                               \
+   592:         else                                                                         \
+   593:         {                                                                            \
+   594:             ps2TraceGuestWrite(rdram, _addr, 1u, (uint8_t)(val), 0u, "WRITE8", ctx); \
+   595:             FAST_WRITE8(_addr, (val));                                               \
+   596:         }                                                                            \
+   597:     } while (0)
+   598: 
+   599: #define WRITE16(addr, val)                                                             \
+   600:     do                                                                                 \
+   601:     {                                                                                  \
+   602:         uint32_t _addr = (addr);                                                       \
+   603:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+   604:             runtime->Store16(rdram, ctx, _addr, (val));                                \
+   605:         else                                                                           \
+   606:         {                                                                              \
+   607:             ps2TraceGuestWrite(rdram, _addr, 2u, (uint16_t)(val), 0u, "WRITE16", ctx); \
+   608:             FAST_WRITE16(_addr, (val));                                                \
+   609:         }                                                                              \
+   610:     } while (0)
+   611: 
+   612: #define WRITE32(addr, val)                                                             \
+   613:     do                                                                                 \
+   614:     {                                                                                  \
+   615:         uint32_t _addr = (addr);                                                       \
+   616:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+   617:             runtime->Store32(rdram, ctx, _addr, (val));                                \
+   618:         else                                                                           \
+   619:         {                                                                              \
+   620:             ps2TraceGuestWrite(rdram, _addr, 4u, (uint32_t)(val), 0u, "WRITE32", ctx); \
+   621:             FAST_WRITE32(_addr, (val));                                                \
+   622:         }                                                                              \
+   623:     } while (0)
+   624: 
+   625: #define WRITE64(addr, val)                                                             \
+   626:     do                                                                                 \
+   627:     {                                                                                  \
+   628:         uint32_t _addr = (addr);                                                       \
+   629:         if (PS2Runtime::isSpecialAddress(_addr))                                       \
+   630:             runtime->Store64(rdram, ctx, _addr, (val));                                \
+   631:         else                                                                           \
+   632:         {                                                                              \
+   633:             ps2TraceGuestWrite(rdram, _addr, 8u, (uint64_t)(val), 0u, "WRITE64", ctx); \
+   634:             FAST_WRITE64(_addr, (val));                                                \
+   635:         }                                                                              \
+   636:     } while (0)
+   637: 
+   638: #define WRITE128(addr, val)                                                          \
+   639:     do                                                                               \
+   640:     {                                                                                \
+   641:         uint32_t _addr = (addr);                                                     \
+   642:         __m128i _value = (val);                                                      \
+   643:         if (PS2Runtime::isSpecialAddress(_addr))                                     \
+   644:             runtime->Store128(rdram, ctx, _addr, _value);                            \
+   645:         else                                                                         \
+   646:         {                                                                            \
+   647:             const uint64_t _lo = static_cast<uint64_t>(PS2_EXTRACT_EPI64_0(_value)); \
+   648:             const uint64_t _hi = static_cast<uint64_t>(PS2_EXTRACT_EPI64_1(_value)); \
+   649:             ps2TraceGuestWrite(rdram, _addr, 16u, _lo, _hi, "WRITE128", ctx);        \
+   650:             FAST_WRITE128(_addr, _value);                                            \
+   651:         }                                                                            \
+   652:     } while (0)
+   653: 
+   654: // Packed Compare Greater Than (PCGT)
+   655: #define PS2_PCGTW(a, b) _mm_cmpgt_epi32((__m128i)(a), (__m128i)(b))
+   656: #define PS2_PCGTH(a, b) _mm_cmpgt_epi16((__m128i)(a), (__m128i)(b))
+   657: #define PS2_PCGTB(a, b) _mm_cmpgt_epi8((__m128i)(a), (__m128i)(b))
+   658: 
+   659: // Packed Add with Signed Saturation Word (PADDSW)
+   660: inline __m128i ps2_paddsw(__m128i a, __m128i b)
+   661: {
+   662: 
+   663:     __m128i sum = _mm_add_epi32(a, b);
+   664:     // Check for over/underflow. Clamp to either INT32_MIN/INT32_MAX.
+   665:     __m128i overflow = _mm_and_si128(_mm_xor_si128(a, sum),
+   666:                                      _mm_xor_si128(b, sum));
+   667:     // Extract input sign.
+   668:     overflow = _mm_srai_epi32(overflow, 31);
+   669:     __m128i input_sign = _mm_srai_epi32(a, 31);
+   670:     // Select saturation value based on overflow sign.
+
+======================================================================
+C. ALL FAST-STORE DEFINITIONS AND TRACE REFERENCES
+
+SEARCH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime_macros.h
+550: #define FAST_WRITE8(addr, val) Ps2FastWrite8(rdram, (uint32_t)(addr), (uint8_t)(val))
+551: #define FAST_WRITE16(addr, val) Ps2FastWrite16(rdram, (uint32_t)(addr), (uint16_t)(val))
+552: #define FAST_WRITE32(addr, val) Ps2FastWrite32(rdram, (uint32_t)(addr), (uint32_t)(val))
+553: #define FAST_WRITE64(addr, val) Ps2FastWrite64(rdram, (uint32_t)(addr), (uint64_t)(val))
+554: #define FAST_WRITE128(addr, val) Ps2FastWrite128(rdram, (uint32_t)(addr), (val))
+594: ps2TraceGuestWrite(rdram, _addr, 1u, (uint8_t)(val), 0u, "WRITE8", ctx); \
+607: ps2TraceGuestWrite(rdram, _addr, 2u, (uint16_t)(val), 0u, "WRITE16", ctx); \
+612: #define WRITE32(addr, val)                                                             \
+620: ps2TraceGuestWrite(rdram, _addr, 4u, (uint32_t)(val), 0u, "WRITE32", ctx); \
+633: ps2TraceGuestWrite(rdram, _addr, 8u, (uint64_t)(val), 0u, "WRITE64", ctx); \
+649: ps2TraceGuestWrite(rdram, _addr, 16u, _lo, _hi, "WRITE128", ctx);        \
+890: _mm_store_si128(reinterpret_cast<__m128i *>(words), value);
+MATCH COUNT: 12
+
+======================================================================
+D. ACTIVE CMAKE CACHE — FULL-TABLE BUILD
+55: CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release;MinSizeRel;RelWithDebInfo
+58: CMAKE_CXX_FLAGS:STRING=/DWIN32 /D_WINDOWS /EHsc
+61: CMAKE_CXX_FLAGS_DEBUG:STRING=/Zi /Ob0 /Od /RTC1
+64: CMAKE_CXX_FLAGS_MINSIZEREL:STRING=/O1 /Ob1 /DNDEBUG
+67: CMAKE_CXX_FLAGS_RELEASE:STRING=/O2 /Ob2 /DNDEBUG
+70: CMAKE_CXX_FLAGS_RELWITHDEBINFO:STRING=/Zi /O2 /Ob1 /DNDEBUG
+565: MARK_OF_KRI_FULL_GENERATED_TABLE:BOOL=ON
+656: PS2X_ENABLE_AGRESSIVE_LOGS:BOOL=ON
+659: PS2X_ENABLE_DEBUG_UI:BOOL=ON
+665: PS2X_ENABLE_IOP_RPC_TRACE:BOOL=ON
+677: PS2X_ENABLE_RUNTIME_LOGS:BOOL=ON
+695: PS2X_STRICT_RETURN_DIAGNOSTICS:BOOL=OFF
+1130: //ADVANCED property for variable: CMAKE_CXX_FLAGS
+1131: CMAKE_CXX_FLAGS-ADVANCED:INTERNAL=1
+1132: //ADVANCED property for variable: CMAKE_CXX_FLAGS_DEBUG
+1133: CMAKE_CXX_FLAGS_DEBUG-ADVANCED:INTERNAL=1
+1134: //ADVANCED property for variable: CMAKE_CXX_FLAGS_MINSIZEREL
+1135: CMAKE_CXX_FLAGS_MINSIZEREL-ADVANCED:INTERNAL=1
+1136: //ADVANCED property for variable: CMAKE_CXX_FLAGS_RELEASE
+1137: CMAKE_CXX_FLAGS_RELEASE-ADVANCED:INTERNAL=1
+1138: //ADVANCED property for variable: CMAKE_CXX_FLAGS_RELWITHDEBINFO
+1139: CMAKE_CXX_FLAGS_RELWITHDEBINFO-ADVANCED:INTERNAL=1
+
+======================================================================
+E. RUNTIME LOGGING / TRACE HELPER DEPENDENCIES
+
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_log.h
+   130:         }                                                                                                               \
+   131:         else                                                                                                            \
+   132:         {                                                                                                               \
+   133:             std::cout << _ps2_runtime_log_text;                                                                         \
+   134:             ps2_log::append_runtime_log_text(_ps2_runtime_log_text);                                                    \
+   135:         }                                                                                                               \
+   136:     } while (0)
+   137: #else
+   138: #define RUNTIME_LOG(x) do {} while(0)
+   139: #endif
+   140: 
+   141: #if AGRESSIVE_LOGS
+   142: 
+   143: namespace ps2_log
+   144: {
+   145: inline std::string log_path()
+   146: {
+   147:     static std::string path;
+   148:     if (path.empty())
+   149:     {
+   150:         path = (std::filesystem::current_path() / "ps2_log.txt").string();
+   151:     }
+   152:     return path;
+   153: }
+   154: inline std::ostream &log_stream()
+   155: {
+   156:     static std::ofstream f(log_path(), std::ios::out);
+   157:     return f.is_open() ? f : std::cerr;
+   158: }
+   159: inline int &depth()
+   160: {
+   161:     static thread_local int d = 0;
+   162:     return d;
+   163: }
+   164: // Tracing every generated function with a flush per line took ~90% of the EE thread,
+   165: // so the trace is opt-in: set PS2X_TRACE_CALLS=1 to write ps2_log.txt.
+   166: inline bool trace_calls_enabled()
+   167: {
+   168:     static const bool enabled = []()
+   169:     {
+   170:         const char *value = std::getenv("PS2X_TRACE_CALLS");
+   171:         return value != nullptr && value[0] != '\0' && value[0] != '0';
+   172:     }();
+   173:     return enabled;
+   174: }
+   175: inline void log_entry(const char *name)
+   176: {
+   177:     if (!trace_calls_enabled())
+   178:         return;
+   179:     for (int i = 0; i < depth(); ++i)
+   180:         log_stream() << '\t';
+   181:     log_stream() << ">> " << name << " enter\n";
+   182:     log_stream().flush();
+   183:     depth()++;
+   184: }
+   185: inline void log_exit(const char *name)
+   186: {
+   187:     if (!trace_calls_enabled())
+   188:         return;
+   189:     depth()--;
+   190:     for (int i = 0; i < depth(); ++i)
+   191:         log_stream() << '\t';
+   192:     log_stream() << "<< " << name << " exit\n";
+   193:     log_stream().flush();
+   194: }
+   195: inline void print_saved_location()
+   196: {
+   197:     if (trace_calls_enabled())
+   198:         std::cout << "[PS2 LOG] Logs saved at " << log_path() << std::endl;
+   199: }
+   200: }
+   201: 
+   202: #define PS_LOG_ENTRY(name) \
+   203:     ps2_log::log_entry(name); \
+   204:     struct _ps2_log_guard_ { const char *_n; _ps2_log_guard_(const char *n) : _n(n) {} \
+   205:         ~_ps2_log_guard_() { ps2_log::log_exit(_n); } } _ps2_log_guard_(name)
+
+SEARCH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\ps2_runtime.h
+178: << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 3))
+179: << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 2)) << "_"
+180: << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 1))
+181: << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 0)) << "\n";
+200: return static_cast<uint32_t>(_mm_extract_epi32(ctx->r[reg], 0));
+206: ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(value))); // $v0
+212: ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value)); // $v0
+218: ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
+219: ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
+235: return static_cast<uint8_t>((valueLo >> (byteIndex * 8u)) & 0xFFu);
+237: return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
+240: inline void ps2TraceGuestWrite(uint8_t *rdram,
+258: inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+524: std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+MATCH COUNT: 14
+
+======================================================================
+F. GENERATED SOUND ROUTINE STORE EXPRESSIONS
+
+GENERATED FILE: snd_GotReturns_0x35d110.cpp
+    33:     WRITE64(ADD32(GPR_U32(ctx, 29), 0), GPR_U64(ctx, 31));
+    54:     SET_GPR_S32(ctx, 4, (int32_t)FAST_READ32(0x3E9480u));
+   101:     SET_GPR_S32(ctx, 3, (int32_t)FAST_READ32(0x3E9484u));
+   129:     WRITE32(ADD32(GPR_U32(ctx, 6), 4294939776), GPR_U32(ctx, 0));
+
+GENERATED FILE: snd_PrepareReturnBuffer_0x35d178.cpp
+    31:     WRITE32(ADD32(GPR_U32(ctx, 3), 4294939780), GPR_U32(ctx, 5));
+    37:     WRITE32(ADD32(GPR_U32(ctx, 2), 4), GPR_U32(ctx, 0));
+    43:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x3E9480u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9480u, _value); } while (0);
+    52:         WRITE32(ADD32(GPR_U32(ctx, 4), 0), GPR_U32(ctx, 0));
+
+GENERATED FILE: snd_SendCurrentBatch_0x35b638.cpp
+    40:     WRITE64(ADD32(GPR_U32(ctx, 29), 48), GPR_U64(ctx, 18));
+    49:     WRITE64(ADD32(GPR_U32(ctx, 29), 80), GPR_U64(ctx, 20));
+    58:     WRITE64(ADD32(GPR_U32(ctx, 29), 64), GPR_U64(ctx, 19));
+    64:     WRITE64(ADD32(GPR_U32(ctx, 29), 96), GPR_U64(ctx, 31));
+    70:     WRITE64(ADD32(GPR_U32(ctx, 29), 32), GPR_U64(ctx, 17));
+    76:     WRITE64(ADD32(GPR_U32(ctx, 29), 16), GPR_U64(ctx, 16));
+    97:     WRITE32(ADD32(GPR_U32(ctx, 6), 4294939776), GPR_U32(ctx, 3));
+   103:     WRITE32(ADD32(GPR_U32(ctx, 7), 4294939780), GPR_U32(ctx, 4));
+   109:     WRITE32(ADD32(GPR_U32(ctx, 2), 4), GPR_U32(ctx, 0));
+   112:     WRITE32(ADD32(GPR_U32(ctx, 3), 0), GPR_U32(ctx, 0));
+   241:     WRITE32(ADD32(GPR_U32(ctx, 29), 0), GPR_U32(ctx, 0));
+   289:     WRITE32(ADD32(GPR_U32(ctx, 18), 4294939832), GPR_U32(ctx, 3));
+   307:     WRITE32(ADD32(GPR_U32(ctx, 3), 0), GPR_U32(ctx, 0));
+
+GENERATED FILE: snd_SendIOPCommandNoWait_0x35b368.cpp
+    46:     WRITE64(ADD32(GPR_U32(ctx, 29), 96), GPR_U64(ctx, 20));
+    52:     WRITE64(ADD32(GPR_U32(ctx, 29), 160), GPR_U64(ctx, 30));
+    55:     WRITE64(ADD32(GPR_U32(ctx, 29), 128), GPR_U64(ctx, 22));
+    61:     WRITE64(ADD32(GPR_U32(ctx, 29), 112), GPR_U64(ctx, 21));
+    67:     WRITE64(ADD32(GPR_U32(ctx, 29), 80), GPR_U64(ctx, 19));
+    79:     WRITE64(ADD32(GPR_U32(ctx, 29), 176), GPR_U64(ctx, 31));
+    82:     WRITE64(ADD32(GPR_U32(ctx, 29), 144), GPR_U64(ctx, 23));
+    85:     WRITE64(ADD32(GPR_U32(ctx, 29), 64), GPR_U64(ctx, 18));
+    88:     WRITE64(ADD32(GPR_U32(ctx, 29), 48), GPR_U64(ctx, 17));
+    91:     WRITE64(ADD32(GPR_U32(ctx, 29), 32), GPR_U64(ctx, 16));
+    94:     WRITE32(ADD32(GPR_U32(ctx, 29), 16), GPR_U32(ctx, 6));
+   103:         WRITE64(ADD32(GPR_U32(ctx, 29), 24), GPR_U64(ctx, 8));
+   116:     SET_GPR_S32(ctx, 2, (int32_t)FAST_READ32(0x3E9480u));
+   179:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x3E9484u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9484u, _value); } while (0);
+   182:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9508u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9508u, _value); } while (0);
+   185:     WRITE32(ADD32(GPR_U32(ctx, 5), 4294939776), GPR_U32(ctx, 3));
+   188:     do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9500u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9500u, _value); } while (0);
+   370:     WRITE32(ADD32(GPR_U32(ctx, 2), 4294939836), GPR_U32(ctx, 0));
+   544:     WRITE32(ADD32(GPR_U32(ctx, 20), 4294939836), GPR_U32(ctx, 2));
+   581:         WRITE32(ADD32(GPR_U32(ctx, 4), 28), GPR_U32(ctx, 30));
+   607:     WRITE32(ADD32(GPR_U32(ctx, 4), 0), GPR_U32(ctx, 2));
+   678:     WRITE32(ADD32(GPR_U32(ctx, 2), 0), GPR_U32(ctx, 22));
+   696:     WRITE64(ADD32(GPR_U32(ctx, 2), 8), GPR_U64(ctx, 3));
+   717:     WRITE32(ADD32(GPR_U32(ctx, 29), 0), GPR_U32(ctx, 0));
+
+======================================================================
+G. GENERATED SOURCE-WIDE FAST STORE USAGE
+add_rfont__FUsUsiUcUcUcPc_0x3416d0.cpp:95: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 7)); ps2TraceGuestWrite(rdram, 0x3E6FE0u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E6FE0u, _value); } while (0);
+add_rfont__FUsUsiUcUcUcPc_0x3416d0.cpp:98: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x3E6FECu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E6FECu, _value); } while (0);
+add_rfont__FUsUsiUcUcUcPc_0x3416d0.cpp:101: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 8)); ps2TraceGuestWrite(rdram, 0x3E6FE4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E6FE4u, _value); } while (0);
+add_rfont__FUsUsiUcUcUcPc_0x3416d0.cpp:104: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 9)); ps2TraceGuestWrite(rdram, 0x3E6FE8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E6FE8u, _value); } while (0);
+cdvd_exit_0x36be80.cpp:70: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 2)); ps2TraceGuestWrite(rdram, 0x3F9294u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3F9294u, _value); } while (0);
+cmd_sem_init_0x36bde8.cpp:179: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 2)); ps2TraceGuestWrite(rdram, 0x3F9260u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3F9260u, _value); } while (0);
+cmd_sem_init_0x36bde8.cpp:185: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3F9270u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3F9270u, _value); } while (0);
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:373: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3B0B18u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B18u, _value); } while (0);
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:394: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3B0B10u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B10u, _value); } while (0); }
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:397: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3B0B14u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B14u, _value); } while (0); }
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:400: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3B0B18u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B18u, _value); } while (0); }
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:433: { float f = ctx->f[4]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3B0B10u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B10u, _value); } while (0); }
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:436: { float f = ctx->f[3]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3B0B14u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B14u, _value); } while (0); }
+CreateBranch__FP7Point4dfffPf_0x23a160.cpp:439: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3B0B18u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3B0B18u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:49: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA7Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA7Cu, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:61: { float f = ctx->f[3]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA50u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA50u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:64: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA40u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA40u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:67: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA68u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA68u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:88: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA60u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA60u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:91: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA70u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA70u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:94: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA44u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA44u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:97: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA54u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA54u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:100: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA64u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA64u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:103: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA74u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA74u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:106: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA48u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA48u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:109: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA58u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA58u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:112: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA78u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA78u, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:115: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA4Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA4Cu, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:118: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA5Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA5Cu, _value); } while (0); }
+CreateDefaultBlendShapeLightMatrix__9envYModel_0x324e40.cpp:121: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x56BA6Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x56BA6Cu, _value); } while (0); }
+CreatePacket__9Shimmer2DfUcf_0x2d5d20.cpp:545: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 8)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+CreatePacket__9Shimmer2DfUcf_0x2d5d20.cpp:1702: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 12)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:306: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 9)); ps2TraceGuestWrite(rdram, 0x44B2E0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x44B2E0u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:522: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 25)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:525: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 7)); ps2TraceGuestWrite(rdram, 0x3E9248u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9248u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:531: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 18)); ps2TraceGuestWrite(rdram, 0x44B354u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B354u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:537: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 19)); ps2TraceGuestWrite(rdram, 0x44B358u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B358u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:543: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x44B35Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B35Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:735: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 18)); ps2TraceGuestWrite(rdram, 0x44B3E4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B3E4u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:741: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x44B3ECu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B3ECu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:753: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x44B41Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B41Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:759: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B43Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B43Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:768: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B45Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B45Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:771: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 19)); ps2TraceGuestWrite(rdram, 0x44B3E8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B3E8u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:789: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 18)); ps2TraceGuestWrite(rdram, 0x44B414u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B414u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:792: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 19)); ps2TraceGuestWrite(rdram, 0x44B418u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B418u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:825: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B434u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B434u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:831: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B438u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B438u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:855: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 13)); ps2TraceGuestWrite(rdram, 0x44B454u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B454u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:861: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 11)); ps2TraceGuestWrite(rdram, 0x44B458u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B458u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:864: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B464u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B464u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:870: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B468u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B468u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:876: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B46Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B46Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:885: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x44B47Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B47Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:894: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B48Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B48Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:897: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B49Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B49Cu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:900: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 4)); ps2TraceGuestWrite(rdram, 0x44B4ACu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4ACu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:903: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 13)); ps2TraceGuestWrite(rdram, 0x44B4B4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4B4u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:906: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B4BCu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4BCu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:909: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B4CCu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4CCu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:924: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 14)); ps2TraceGuestWrite(rdram, 0x44B4E4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4E4u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:927: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 11)); ps2TraceGuestWrite(rdram, 0x44B4E8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4E8u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:930: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x44B4ECu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4ECu, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:936: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 18)); ps2TraceGuestWrite(rdram, 0x44B474u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B474u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:939: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 19)); ps2TraceGuestWrite(rdram, 0x44B478u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B478u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:942: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B494u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B494u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:948: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 13)); ps2TraceGuestWrite(rdram, 0x44B484u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B484u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:951: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 11)); ps2TraceGuestWrite(rdram, 0x44B488u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B488u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:954: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B4C8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4C8u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:969: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B498u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B498u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:972: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 18)); ps2TraceGuestWrite(rdram, 0x44B4A4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4A4u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:975: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 19)); ps2TraceGuestWrite(rdram, 0x44B4A8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4A8u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:984: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 11)); ps2TraceGuestWrite(rdram, 0x44B4B8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4B8u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:987: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x44B4C4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x44B4C4u, _value); } while (0); }
+DrawBirdEye__10SfxManager_0x2360f8.cpp:1090: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:1099: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+DrawBirdEye__10SfxManager_0x2360f8.cpp:1143: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 3)); ps2TraceGuestWrite(rdram, 0x44B2F0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x44B2F0u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:117: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x586A98u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x586A98u, _value); } while (0); }
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:120: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x586A90u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x586A90u, _value); } while (0); }
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:255: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 6)); ps2TraceGuestWrite(rdram, 0x586AA0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AA0u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:258: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x586AC0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AC0u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:261: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 3)); ps2TraceGuestWrite(rdram, 0x586AC8u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AC8u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:264: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 7)); ps2TraceGuestWrite(rdram, 0x586AA8u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AA8u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:267: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 4)); ps2TraceGuestWrite(rdram, 0x586AB0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AB0u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:270: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 5)); ps2TraceGuestWrite(rdram, 0x586AB8u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AB8u, _value); } while (0);
+DrawEnemies__13envObjectDatab_0x337dd0.cpp:291: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x586AD0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AD0u, _value); } while (0);
+drawFogLayer__FG8Vector3dT0UcUcUcUcUc_0x231a60.cpp:408: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 2)); ps2TraceGuestWrite(rdram, 0x3E924Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E924Cu, _value); } while (0);
+drawFogLayer__FG8Vector3dT0UcUcUcUcUc_0x231a60.cpp:417: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+drawFogLayer__FG8Vector3dT0UcUcUcUcUc_0x231a60.cpp:423: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 8)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+drawFogLayer__FG8Vector3dT0UcUcUcUcUc_0x231a60.cpp:447: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 5)); ps2TraceGuestWrite(rdram, 0x3E9248u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9248u, _value); } while (0);
+DrawLensRain__14WeatherManager_0x2d0f48.cpp:651: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 15)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+DrawLensRain__14WeatherManager_0x2d0f48.cpp:1242: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+DrawLensRain__14WeatherManager_0x2d0f48.cpp:1248: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+DrawSkeleton__4HierP10tRenderEnv_0x2f7140.cpp:267: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 6)); ps2TraceGuestWrite(rdram, 0x3E9248u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9248u, _value); } while (0);
+DrawSkeleton__4HierP10tRenderEnv_0x2f7140.cpp:279: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 2)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+DrawSkeleton__4HierP10tRenderEnv_0x2f7140.cpp:282: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 7)); ps2TraceGuestWrite(rdram, 0x3E924Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E924Cu, _value); } while (0);
+DrawSkinQuick__4HierP4Skin_0x2fa170.cpp:351: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3E137Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E137Cu, _value); } while (0);
+DrawSkinQuick__4HierP4Skin_0x2fa170.cpp:357: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3E138Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E138Cu, _value); } while (0);
+DrawSkinQuick__4HierP4Skin_0x2fa170.cpp:363: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3E1370u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E1370u, _value); } while (0); }
+DrawSkinQuick__4HierP4Skin_0x2fa170.cpp:372: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E1378u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E1378u, _value); } while (0);
+DrawSkinQuick__4HierP4Skin_0x2fa170.cpp:378: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E1374u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E1374u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:111: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x586A88u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x586A88u, _value); } while (0); }
+DrawWaypoints__13envObjectData_0x337808.cpp:114: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x586A80u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x586A80u, _value); } while (0); }
+DrawWaypoints__13envObjectData_0x337808.cpp:246: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 6)); ps2TraceGuestWrite(rdram, 0x586AE0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AE0u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:249: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x586B00u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586B00u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:252: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 3)); ps2TraceGuestWrite(rdram, 0x586B08u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586B08u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:255: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 7)); ps2TraceGuestWrite(rdram, 0x586AE8u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AE8u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:258: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 4)); ps2TraceGuestWrite(rdram, 0x586AF0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AF0u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:261: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 5)); ps2TraceGuestWrite(rdram, 0x586AF8u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586AF8u, _value); } while (0);
+DrawWaypoints__13envObjectData_0x337808.cpp:282: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x586B10u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586B10u, _value); } while (0);
+Draw__3BoxP10tRenderEnvPC6Matrix_0x347560.cpp:1630: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 2)); ps2TraceGuestWrite(rdram, 0x3E9248u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9248u, _value); } while (0);
+Draw__3BoxP10tRenderEnvPC6Matrix_0x347560.cpp:1636: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+Draw__3BoxP10tRenderEnvPC6Matrix_0x347560.cpp:3754: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 7)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__3BoxP10tRenderEnvPC6Matrix_0x347560.cpp:4156: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__7ProcFogUc_0x24be20.cpp:128: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x44E5F0u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x44E5F0u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:1141: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 6)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2162: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2282: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 10)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2375: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 15)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2471: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 16)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2528: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 20)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2823: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2829: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2992: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+Draw__9objShadowRC7Point4dRC8Vector3dRC6Matrix_0x348ce8.cpp:2995: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+fe_GetCardInfo__FiPcP12ScriptThreadRt10StaticHash2Zt12StaticString1Ui32Z4dvarRb_0x29b2d8.cpp:1065: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 11)); ps2TraceGuestWrite(rdram, 0x538FA8u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x538FA8u, _value); } while (0);
+fe_GetCardInfo__FiPcP12ScriptThreadRt10StaticHash2Zt12StaticString1Ui32Z4dvarRb_0x29b2d8.cpp:1077: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 7)); ps2TraceGuestWrite(rdram, 0x539028u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x539028u, _value); } while (0);
+fe_NewGame__FiPcP12ScriptThreadRt10StaticHash2Zt12StaticString1Ui32Z4dvarRb_0x2a54b0.cpp:355: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3DB084u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3DB084u, _value); } while (0);
+fe_Restart__FiPcP12ScriptThreadRt10StaticHash2Zt12StaticString1Ui32Z4dvarRb_0x2a56f0.cpp:103: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3DBD9Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3DBD9Cu, _value); } while (0);
+getBestComboDir__6Camerafff_0x10ae90.cpp:419: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 4)); ps2TraceGuestWrite(rdram, 0x438600u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x438600u, _value); } while (0);
+getBestComboDir__6Camerafff_0x10ae90.cpp:422: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 5)); ps2TraceGuestWrite(rdram, 0x438608u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x438608u, _value); } while (0);
+getBestComboDir__6Camerafff_0x10ae90.cpp:1278: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x438630u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x438630u, _value); } while (0);
+getBestComboDir__6Camerafff_0x10ae90.cpp:1308: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 2)); ps2TraceGuestWrite(rdram, 0x438638u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x438638u, _value); } while (0);
+InitializeUntexturedContext__4Skin_0x2fe078.cpp:178: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 3)); ps2TraceGuestWrite(rdram, 0x3E1690u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x3E1690u, _value); } while (0);
+InitUntexturedDmaPacket__9envYModel_0x3210c8.cpp:187: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 3)); ps2TraceGuestWrite(rdram, 0x586950u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x586950u, _value); } while (0);
+InitUntexturedDmaPacket__9envYModel_0x3210c8.cpp:205: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 11)); ps2TraceGuestWrite(rdram, 0x3E924Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E924Cu, _value); } while (0);
+InitUntexturedDmaPacket__9envYModel_0x3210c8.cpp:211: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9240u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9240u, _value); } while (0);
+InitUntexturedDmaPacket__9envYModel_0x3210c8.cpp:214: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3E9244u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3E9244u, _value); } while (0);
+init__4Game_0x2bde60.cpp:1309: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 2)); ps2TraceGuestWrite(rdram, 0x3C3CC4u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3C3CC4u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:554: { float f = ctx->f[7]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC030u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC030u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:557: { float f = ctx->f[1]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC06Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC06Cu, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:560: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 4)); ps2TraceGuestWrite(rdram, 0x3AC070u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x3AC070u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:563: { float f = ctx->f[9]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC040u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC040u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:566: { float f = ctx->f[8]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC050u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC050u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:569: { float f = ctx->f[6]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC034u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC034u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:572: { float f = ctx->f[5]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC044u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC044u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:575: { float f = ctx->f[4]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC054u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC054u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:578: { float f = ctx->f[3]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC038u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC038u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:581: { float f = ctx->f[2]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC048u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC048u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:584: { float f = ctx->f[0]; uint32_t bits; std::memcpy(&bits, &f, sizeof(bits)); do { uint32_t _value = static_cast<uint32_t>(bits); ps2TraceGuestWrite(rdram, 0x3AC058u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC058u, _value); } while (0); }
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:587: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 5)); ps2TraceGuestWrite(rdram, 0x3AC088u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x3AC088u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:590: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 6)); ps2TraceGuestWrite(rdram, 0x3AC078u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x3AC078u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:593: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 7)); ps2TraceGuestWrite(rdram, 0x3AC080u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x3AC080u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:596: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3AC060u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC060u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:599: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3AC064u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC064u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:602: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3AC068u, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC068u, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:605: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3AC03Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC03Cu, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:608: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3AC04Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC04Cu, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:611: do { uint32_t _value = static_cast<uint32_t>(GPR_U32(ctx, 0)); ps2TraceGuestWrite(rdram, 0x3AC05Cu, 4u, _value, 0u, "WRITE32", ctx); FAST_WRITE32(0x3AC05Cu, _value); } while (0);
+Init__9BowStringRC17BowStringSettings_0x195860.cpp:614: do { uint64_t _value = static_cast<uint64_t>(GPR_U64(ctx, 10)); ps2TraceGuestWrite(rdram, 0x3AC090u, 8u, _value, 0u, "WRITE64", ctx); FAST_WRITE64(0x3AC090u, _value); } while (0);
+TOTAL FAST-STORE CALL SITES: 595
+Output capped at first 160 matches.
+
+======================================================================
+H. INTERPRETATION CHECKLIST
+1. Determine whether trace helper functions have an internal runtime gate.
+2. Determine whether helper output is unconditional or filtered by address.
+3. Determine whether FAST_WRITE macros call the trace helper.
+4. Compare active CMake cache values with the expected runtime logging flags.
+5. Check whether the four generated sound routines use fast stores.
+6. Do not infer absence of a guest write from missing trace output until all
+   write mechanisms used by generated code and host callbacks are covered.
+7. No conclusion about actual runtime ABI selection is made by this static audit.
+
+ISO: previously verified PASS; no ISO read or hash was performed.
+No source files were modified.
+No build or runner operation was performed.
+
+======================================================================
+TIMING
+Actual duration: 00:00:04.8813184
+Finished: 2026-12-01 18:49:42
+Report: D:\Downloads\MarkOfKri_Audits\V189_TRACE_GATES_20261201_184937\V189_REPORT.txt
