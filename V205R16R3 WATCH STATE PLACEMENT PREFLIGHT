@@ -1,0 +1,1444 @@
+MARK OF KRI - V205R16R3 WATCH STATE PLACEMENT PREFLIGHT
+Started: 2026-12-01 20:07:07
+READ ONLY: YES
+SOURCE EDITS: NO
+BUILD: NO
+RUNNER: NO
+PROCESS ACTIONS: NO
+Estimated duration: 5-30 seconds
+
+1. PATH AND BASELINE PREFLIGHT
+PASS ps2_runtime.h: 49F09A65161452FB161D9BA726F4D2B556B0CDF992F514DD7668B56F83E5BC99
+PASS ps2_runtime.cpp: 16D60B01F0D84944DD21317406B30BA0214D4A4382F3FD2A9B2435CB8B565CCD
+PASS RPC.cpp: 38AA2006A5240A8D29B087844DF2822284210F2F928C50A5F4D2B0AE3ED2A5B5
+PASS Font.cpp: 37DB0F6CDC5AC80501235C00D90116D4BC3AB3BBA978BED93564662C4AF284A0
+PASS ps2_log.h: 623C44CB60790D520650B339262EB577A22255207E1272EC2D19CBF1AC165ABC
+PASS ps2_runtime_macros.h: B1041A4815D463B0ACF29E186CEFF956EEB8C4A33EF6AD2DEA864740B51E54C0
+
+--- Runtime header includes and global helper declarations: 1-120 ---
+    1: #ifndef PS2_RUNTIME_H
+    2: #define PS2_RUNTIME_H
+    3: 
+    4: #include <cstring>
+    5: #include <cstdint>
+    6: #include <vector>
+    7: #include <string>
+    8: #include <string_view>
+    9: #include <functional>
+   10: #if defined(_MSC_VER)
+   11: #include <intrin.h>
+   12: #elif defined(USE_SSE2NEON)
+   13: #include "sse2neon.h"
+   14: #else
+   15: #include <immintrin.h> // For SSE/AVX instructions
+   16: #include <smmintrin.h> // For SSE4.1 instructions
+   17: #endif
+   18: #include <atomic>
+   19: #include <array>
+   20: #include <mutex>
+   21: #include <filesystem>
+   22: #include <memory>
+   23: #include <unordered_map>
+   24: #include <unordered_set>
+   25: 
+   26: #include "ps2_log.h"
+   27: #include "runtime/ps2_address.h"
+   28: #include "runtime/gs/ps2_gif_arbiter.h"
+   29: #include "runtime/ps2_memory.h"
+   30: #include "runtime/gs/gs_frontend.h"
+   31: #include "runtime/ps2_vu1.h"
+   32: #include "runtime/ps2_audio.h"
+   33: #include "runtime/ps2_pad.h"
+   34: #include "runtime/ps2_rom_device.h"
+   35: #include "runtime/ps2_vfs.h"
+   36: #include "ps2x/iop/iop_types.h"
+   37: 
+   38: namespace ps2x::iop
+   39: {
+   40:     class IopSubsystem;
+   41: }
+   42: 
+   43: class PS2IopHostAdapter;
+   44: class PS2IopTransport;
+   45: class EeScheduler;
+   46: struct EeEvent;
+   47: 
+   48: enum PS2Exception
+   49: {
+   50:     EXCEPTION_TLB_REFILL = 0x02,          // TLB refill/load exception
+   51:     EXCEPTION_ADDRESS_ERROR_LOAD = 0x04,  // Address error on load
+   52:     EXCEPTION_ADDRESS_ERROR_STORE = 0x05, // Address error on store
+   53:     EXCEPTION_SYSCALL = 0x08,             // SYSCALL instruction
+   54:     EXCEPTION_BREAKPOINT = 0x09,          // BREAK instruction
+   55:     EXCEPTION_RESERVED_INSTRUCTION = 0x0A,
+   56:     EXCEPTION_INTEGER_OVERFLOW = 0x0C, // From MIPS spec
+   57:     EXCEPTION_TRAP = 0x0D,             // Trap instruction condition met
+   58: };
+   59: 
+   60: // PS2 CPU context (R5900)
+   61: struct alignas(16) R5900Context
+   62: {
+   63:     // General Purpose Registers (128-bit)
+   64:     __m128i r[32]; // Main registers
+   65: 
+   66:     // Control registers
+   67:     uint32_t pc;         // Program counter
+   68:     uint64_t insn_count; // Instruction counter
+   69:     uint64_t hi, lo;     // HI/LO registers for mult/div results
+   70:     uint64_t hi1, lo1;   // Secondary HI/LO registers for MULT1/DIV1
+   71:     uint32_t sa;         // Shift amount register
+   72: 
+   73:     // VU0 registers (when used in macro mode)
+   74:     __m128 vu0_vf[32];        // VU0 vector float registers
+   75:     uint16_t vi[16];          // VU0 vector integer registers
+   76:     float vu0_q;              // VU0 Q register (quotient)
+   77:     float vu0_p;              // VU0 P register (EFU result)
+   78:     float vu0_i;              // VU0 I register (integer value)
+   79:     __m128 vu0_r;             // VU0 R register
+   80:     __m128 vu0_acc;           // VU0 ACC accumulator register
+   81:     uint16_t vu0_status;      // VU0 status register
+   82:     uint32_t vu0_mac_flags;   // VU0 MAC flags
+   83:     uint32_t vu0_clip_flags;  // VU0 clipping flags
+   84:     uint32_t vu0_clip_flags2; // VU0 clipping flags
+   85:     uint32_t vu0_cmsar0;      // VU0 microprogram start address
+   86:     uint32_t vu0_cmsar1;      // VU0 microprogram start address
+   87:     uint32_t vu0_cmsar2;      // VU0 microprogram start address
+   88:     uint32_t vu0_cmsar3;      // VU0 microprogram start address
+   89:     uint32_t vu0_vpu_stat;
+   90:     uint32_t vu0_vpu_stat2; // extra VPU status (used by CR_VPU_STAT2)
+   91:     uint32_t vu0_vpu_stat3; // extra VPU status 3
+   92:     uint32_t vu0_vpu_stat4; // extra VPU status 4
+   93:     uint32_t vu0_tpc;       // TPC (VU0 PC)
+   94:     uint32_t vu0_tpc2;      // second TPC
+   95:     uint32_t vu0_fbrst;     // VIF/VU reset register
+   96:     uint32_t vu0_fbrst2;    // FBRST2
+   97:     uint32_t vu0_fbrst3;    // FBRST3
+   98:     uint32_t vu0_fbrst4;    // FBRST4
+   99:     uint32_t vu0_itop;
+  100:     uint32_t vu0_top;
+  101:     uint32_t vu0_info;
+  102:     uint32_t vu0_xitop; // VU0 XITOP - input ITOP for VIF/VU sync
+  103:     uint32_t vu0_pc;
+  104: 
+  105:     float vu0_cf[4]; // VU0 FMAC control floating-point registers
+  106: 
+  107:     // COP0 System control registers
+  108:     uint32_t cop0_index;
+  109:     uint32_t cop0_random;
+  110:     uint32_t cop0_entrylo0;
+  111:     uint32_t cop0_entrylo1;
+  112:     uint32_t cop0_context;
+  113:     uint32_t cop0_pagemask;
+  114:     uint32_t cop0_wired;
+  115:     uint32_t cop0_badvaddr;
+  116:     uint32_t cop0_count;
+  117:     uint32_t cop0_entryhi;
+  118:     uint32_t cop0_compare;
+  119:     uint32_t cop0_status;
+  120:     uint32_t cop0_cause;
+
+--- Trace helper and PS2Runtime class start: 190-330 ---
+  190:     ~R5900Context() = default;
+  191: };
+  192: 
+  193: inline uint32_t getRegU32(const R5900Context *ctx, int reg)
+  194: {
+  195:     // Check if reg is valid (0-31)
+  196:     if (reg < 0 || reg > 31)
+  197:         return 0;
+  198:     if (reg == 0)
+  199:         return 0;
+  200:     return static_cast<uint32_t>(_mm_extract_epi32(ctx->r[reg], 0));
+  201: }
+  202: 
+  203: inline void setReturnU32(R5900Context *ctx, uint32_t value)
+  204: {
+  205:     // R5900 sign-extends 32-bit results into 64-bit GPR, even for unsigned values.
+  206:     ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(value))); // $v0
+  207: }
+  208: 
+  209: inline void setReturnS32(R5900Context *ctx, int32_t value)
+  210: {
+  211:     // Signed 32-bit return should be sign-extended when observed as 64-bit.
+  212:     ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value)); // $v0
+  213: }
+  214: 
+  215: inline void setReturnU64(R5900Context *ctx, uint64_t value)
+  216: {
+  217:     // Keep both conventions: full 64-bit value in $v0 and high 32-bit in $v1.
+  218:     ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
+  219:     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
+  220: }
+  221: 
+  222: inline constexpr uint32_t PS2_PATH_WATCH_ADDR = 0x01EFFFA0u;
+  223: inline constexpr uint32_t PS2_PATH_WATCH_BYTES = 0x200u;
+  224: 
+  225: inline uint32_t ps2PathWatchPhysAddr()
+  226: {
+  227:     return PS2_PATH_WATCH_ADDR & PS2_RAM_MASK;
+  228: }
+  229: 
+  230: inline uint8_t ps2PathWatchExtractByteFromWrite(uint32_t writeAddr, uint32_t watchAddr, uint64_t valueLo, uint64_t valueHi)
+  231: {
+  232:     const uint32_t byteIndex = watchAddr - writeAddr;
+  233:     if (byteIndex < 8u)
+  234:     {
+  235:         return static_cast<uint8_t>((valueLo >> (byteIndex * 8u)) & 0xFFu);
+  236:     }
+  237:     return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
+  238: }
+  239: 
+  240: inline void ps2TraceGuestWrite(uint8_t *rdram,
+  241:                                uint32_t guestAddr,
+  242:                                uint32_t size,
+  243:                                uint64_t valueLo,
+  244:                                uint64_t valueHi,
+  245:                                const char *op,
+  246:                                const R5900Context *ctx)
+  247: {
+  248:     (void)rdram;
+  249:     (void)guestAddr;
+  250:     (void)size;
+  251:     (void)valueLo;
+  252:     (void)valueHi;
+  253:     (void)op;
+  254:     (void)ctx;
+  255:     // TODO we dont need this anymore so on next release it will be deleted
+  256: }
+  257: 
+  258: inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+  259:                                     uint32_t guestAddr,
+  260:                                     uint32_t size,
+  261:                                     const char *op,
+  262:                                     const R5900Context *ctx)
+  263: {
+  264:     (void)rdram;
+  265:     (void)guestAddr;
+  266:     (void)size;
+  267:     (void)op;
+  268:     (void)ctx;
+  269:     // TODO we dont need this anymore so on next release it will be deleted
+  270: }
+  271: 
+  272: class PS2Runtime
+  273: {
+  274: public:
+  275:     struct IoPaths
+  276:     {
+  277:         std::filesystem::path elfPath;
+  278:         std::filesystem::path elfDirectory;
+  279:         std::filesystem::path hostRoot;
+  280:         std::filesystem::path cdRoot;
+  281:         std::filesystem::path mcRoot;
+  282:         std::filesystem::path cdImage;
+  283:     };
+  284: 
+  285:     PS2Runtime();
+  286:     ~PS2Runtime();
+  287: 
+  288:     bool initialize(const char *title = "PS2 Game");
+  289:     bool syncCoreSubsystems();
+  290:     bool loadELF(const std::string &elfPath);
+  291:     void run();
+  292: 
+  293:     [[nodiscard]] ps2x::iop::ModuleLoadResult loadIopModule(std::string_view path, const void *arguments = nullptr, uint32_t argumentSize = 0);
+  294:     [[nodiscard]] ps2x::iop::ModuleLoadResult loadIopModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);
+  295:     [[nodiscard]] bool stopIopModule(int32_t moduleId, int32_t *result = nullptr);
+  296:     [[nodiscard]] int32_t findIopModuleByAddress(uint32_t iopAddress) const noexcept;
+  297:     [[nodiscard]] ps2x::iop::DebugSnapshot iopDebugSnapshot() const;
+  298:     uint32_t allocateIopMemory(uint32_t size, uint32_t alignment = 16u);
+  299:     bool freeIopMemory(uint32_t address);
+  300:     bool readIopMemory(uint32_t address, void *destination, size_t size) const;
+  301:     bool writeIopMemory(uint32_t address, const void *source, size_t size);
+  302:     bool zeroIopMemory(uint32_t address, size_t size);
+  303:     bool isIopMemoryRange(uint32_t address, size_t size) const;
+  304: 
+  305:     using DebugUiCallback = void (*)(PS2Runtime &runtime, void *userData);
+  306:     void setDebugUiCallbacks(DebugUiCallback initCallback,
+  307:                              DebugUiCallback drawCallback,
+  308:                              DebugUiCallback shutdownCallback,
+  309:                              void *userData);
+  310: 
+  311:     using RecompiledFunction = void (*)(uint8_t *, R5900Context *, PS2Runtime *);
+  312: 
+  313:     enum class GuestBranchKind
+  314:     {
+  315:         DirectJump,
+  316:         DirectCall,
+  317:         IndirectJump,
+  318:         IndirectCall,
+  319:         Return,
+  320:     };
+  321: 
+  322:     enum class MissingFunctionPolicy : uint32_t
+  323:     {
+  324:         // Strict mode for tests/CI: log the bad target and request the runtime to stop.
+  325:         Stop = 0,
+  326: 
+  327:         // Debug mode: log once, leave ctx->pc on the bad target, and let the caller unwind.
+  328:         ContinueToTarget = 1,
+  329: 
+  330:         // Debug mode: same as ContinueToTarget, but triggers a debugger break once on MSVC.
+
+--- PS2Runtime public/private member layout: 420-565 ---
+  420: 
+  421:     void Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value);
+  422:     void Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value);
+  423:     void Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value);
+  424:     void Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value);
+  425:     void Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value);
+  426:     void kickGifDmaChainFromMMIO(uint8_t *rdram,
+  427:                                  R5900Context *ctx,
+  428:                                  uint32_t dPcrValue,
+  429:                                  uint32_t dStatValue,
+  430:                                  uint32_t tadr,
+  431:                                  uint32_t chcr);
+  432: 
+  433:     static inline bool isSpecialAddress(uint32_t addr)
+  434:     {
+  435:         return Ps2IsSpecialAddress(addr);
+  436:     }
+  437: 
+  438: public:
+  439:     inline R5900Context &cpu() { return m_cpuContext; }
+  440:     inline const R5900Context &cpu() const { return m_cpuContext; }
+  441: 
+  442:     inline PS2Memory &memory() { return m_memory; }
+  443:     inline const PS2Memory &memory() const { return m_memory; }
+  444: 
+  445:     inline GS &gs() { return m_gs; }
+  446:     inline const GS &gs() const { return m_gs; }
+  447:     inline GifArbiter &gifArbiter() { return m_gifArbiter; }
+  448:     inline const GifArbiter &gifArbiter() const { return m_gifArbiter; }
+  449:     inline VU1Interpreter &vu0() { return m_vu0; }
+  450:     inline const VU1Interpreter &vu0() const { return m_vu0; }
+  451:     inline VU1Interpreter &vu1() { return m_vu1; }
+  452:     inline const VU1Interpreter &vu1() const { return m_vu1; }
+  453: 
+  454:     inline PS2AudioBackend &audioBackend() { return m_audioBackend; }
+  455:     inline const PS2AudioBackend &audioBackend() const { return m_audioBackend; }
+  456:     inline PSPadBackend &padBackend() { return m_padBackend; }
+  457:     inline const PSPadBackend &padBackend() const { return m_padBackend; }
+  458:     inline PS2RomDevice &romDevice() { return m_romDevice; }
+  459:     inline const PS2RomDevice &romDevice() const { return m_romDevice; }
+  460:     inline PS2Vfs &vfs() { return m_vfs; }
+  461:     inline const PS2Vfs &vfs() const { return m_vfs; }
+  462: 
+  463: private:
+  464:     struct GuestHeapBlock
+  465:     {
+  466:         uint32_t addr = 0;
+  467:         uint32_t size = 0;
+  468:         bool free = true;
+  469:     };
+  470: 
+  471:     static uint32_t alignGuestHeapValue(uint32_t value, uint32_t alignment);
+  472:     static bool isGuestHeapAlignmentValid(uint32_t alignment);
+  473:     static uint32_t normalizeGuestHeapAlignment(uint32_t alignment);
+  474:     uint32_t clampGuestHeapBase(uint32_t guestBase) const;
+  475:     uint32_t clampGuestHeapLimit(uint32_t guestLimit) const;
+  476:     void resetGuestHeapLocked(uint32_t guestBase, uint32_t guestLimit);
+  477:     void ensureGuestHeapInitializedLocked();
+  478:     int32_t findGuestHeapBlockIndexLocked(uint32_t guestAddr) const;
+  479:     uint32_t allocateGuestBlockLocked(uint32_t size, uint32_t alignment);
+  480:     void freeGuestBlockLocked(uint32_t guestAddr);
+  481:     void coalesceGuestHeapLocked();
+  482:     void HandleIntegerOverflow(R5900Context *ctx);
+  483: 
+  484:     [[nodiscard]] ps2x::iop::RpcAbi selectIopRpcAbi(const ps2x::iop::RpcAbiRequest &request) const;
+  485:     [[nodiscard]] bool canBindIopRpc(uint32_t sid) const noexcept;
+  486:     [[nodiscard]] ps2x::iop::RpcResult handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request);
+  487:     void notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransfer &transfer);
+  488:     void advanceIopEeCycles(uint64_t eeCycles) noexcept;
+  489:     void resetIop();
+  490: 
+  491:     friend class PS2IopTransport;
+  492:     friend class EeScheduler;
+  493: 
+  494: private:
+  495:     PS2Memory m_memory;
+  496:     GifArbiter m_gifArbiter;
+  497:     GS m_gs;
+  498:     std::unique_ptr<PS2IopHostAdapter> m_iopHost;
+  499:     std::unique_ptr<ps2x::iop::IopSubsystem> m_iopSubsystem;
+  500:     PS2AudioBackend m_audioBackend;
+  501:     PSPadBackend m_padBackend;
+  502:     PS2RomDevice m_romDevice;
+  503:     PS2Vfs m_vfs;
+  504:     VU1Interpreter m_vu0{VU1Interpreter::Unit::VU0};
+  505:     VU1Interpreter m_vu1{VU1Interpreter::Unit::VU1};
+  506:     R5900Context m_cpuContext;
+  507:     std::unique_ptr<EeScheduler> m_eeScheduler;
+  508:     mutable std::mutex m_eeKernelStateMutex;
+  509:     std::unordered_map<int, std::vector<EeExitHandlerRegistration>> m_eeExitHandlers;
+  510:     std::unordered_map<uint32_t, uint32_t> m_eeSyscallOverrides;
+  511:     std::unordered_set<uint32_t> m_eeSyscallMirrorAddresses;
+  512:     mutable std::mutex m_guestHeapMutex;
+  513:     mutable std::mutex m_asyncCallbackStackMutex;
+  514:     std::vector<GuestHeapBlock> m_guestHeapBlocks;
+  515:     uint32_t m_guestHeapBase = 0x00100000u;
+  516:     uint32_t m_guestHeapEnd = 0x00100000u;
+  517:     uint32_t m_guestHeapLimit = PS2_RAM_SIZE;
+  518:     uint32_t m_guestHeapSuggestedBase = 0x00100000u;
+  519:     bool m_guestHeapConfigured = false;
+  520:     bool m_markOfKriHeapMode = false;
+  521:     uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
+  522:     uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+  523: 
+  524:     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+  525:     std::atomic<uint32_t> m_missingFunctionReports{0};
+  526:     std::atomic<bool> m_stopRequested{false};
+  527:     DebugUiCallback m_debugUiInitCallback = nullptr;
+  528:     DebugUiCallback m_debugUiDrawCallback = nullptr;
+  529:     DebugUiCallback m_debugUiShutdownCallback = nullptr;
+  530:     void *m_debugUiUserData = nullptr;
+  531:     bool m_debugUiInitialized = false;
+  532: 
+  533: public:
+  534:     std::atomic<uint32_t> m_debugPc{0};
+  535:     std::atomic<uint32_t> m_debugRa{0};
+  536:     std::atomic<uint32_t> m_debugSp{0};
+  537:     std::atomic<uint32_t> m_debugGp{0};
+  538: 
+  539: private:
+  540:     struct LoadedModule
+  541:     {
+  542:         std::string name;
+  543:         uint32_t baseAddress;
+  544:         size_t size;
+  545:         bool active;
+  546:     };
+  547: 
+  548:     std::vector<LoadedModule> m_loadedModules;
+  549:     uint8_t *m_boundRdram = nullptr;
+  550:     uint8_t *m_boundGSVram = nullptr;
+  551: };
+  552: 
+  553: // Generated by ps2xRecomp in ps2xRuntime/src/runner/register_functions.cpp.
+  554: extern const uint32_t g_ps2RecompiledFunctionTableBase;
+  555: extern const uint32_t g_ps2RecompiledFunctionTableEnd;
+  556: extern const uint32_t g_ps2RecompiledFunctionTableSlotCount;
+  557: extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
+  558: 
+  559: #endif // PS2_RUNTIME_H
+
+--- RPC finishCall and completeClient body: 570-685 ---
+  570:             guestA1 = server->buf;
+  571:             guestA2 = sendSize;
+  572:             guestDefaultResult = server->buf != 0u ? server->buf : receiveBuffer;
+  573:         }
+  574:         const bool serverDispatched = guestFunction != 0u && runtime->hasFunction(guestFunction);
+  575: 
+  576:         auto finishCall = [=](const R5900Context *guestResult, R5900Context &parent)
+  577:         {
+  578:             bool handled = iopResult.handled;
+  579:             uint32_t resultPointer = iopResult.resultAddress;
+  580:             bool copiedFallback = false;
+  581:             bool zeroedFallback = false;
+  582:             if (guestResult)
+  583:             {
+  584:                 handled = true;
+  585:                 resultPointer = getRegU32(guestResult, 2);
+  586:                 if (resultPointer == 0u)
+  587:                 {
+  588:                     resultPointer = guestDefaultResult;
+  589:                 }
+  590:             }
+  591: 
+  592:             if (receiveBuffer != 0u && receiveSize != 0u)
+  593:             {
+  594:                 if (handled && resultPointer != 0u && resultPointer != receiveBuffer)
+  595:                 {
+  596:                     rpcCopyToRdram(rdram, receiveBuffer, resultPointer, receiveSize);
+  597:                 }
+  598:                 else if (!handled && sendBuf != 0u && sendSize != 0u && sendBuf != receiveBuffer)
+  599:                 {
+  600:                     rpcCopyToRdram(rdram, receiveBuffer, sendBuf, std::min(sendSize, receiveSize));
+  601:                     copiedFallback = true;
+  602:                 }
+  603:                 else if (!handled)
+  604:                 {
+  605:                     rpcZeroRdram(rdram, receiveBuffer, receiveSize);
+  606:                     zeroedFallback = true;
+  607:                 }
+  608:             }
+  609: 
+  610:             auto completeClient = [=](R5900Context &base, bool callbackCompleted)
+  611:             {
+  612:                 {
+  613:                     std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  614:                     g_rpc_clients[clientPtr].busy = false;
+  615:                 }
+  616:                 SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", &base, runtime);
+  617:                 event.clientPtr = clientPtr;
+  618:                 event.serverPtr = serverPtr;
+  619:                 event.sid = sid;
+  620:                 event.rpcNum = rpcNum;
+  621:                 event.mode = mode;
+  622:                 event.sendBuf = sendBuf;
+  623:                 event.sendSize = sendSize;
+  624:                 event.recvBuf = receiveBuffer;
+  625:                 event.recvSize = receiveSize;
+  626:                 event.resultPtr = resultPointer;
+  627:                 event.endFunc = endFunction;
+  628:                 event.endParam = endParameter;
+  629:                 event.semaId = completionSemaphore;
+  630:                 event.flags =
+  631:                     ((mode & kSifRpcModeNowait) ? kSifRpcDebugFlagNowait : 0u) |
+  632:                     (iopResult.handled ? kSifRpcDebugFlagHandledByHle : 0u) |
+  633:                     (callbackCompleted ? kSifRpcDebugFlagCallback : 0u) |
+  634:                     (serverDispatched ? kSifRpcDebugFlagServerDispatch : 0u) |
+  635:                     (!handled ? kSifRpcDebugFlagUnhandled : 0u) |
+  636:                     (copiedFallback ? kSifRpcDebugFlagFallbackCopy : 0u) |
+  637:                     (zeroedFallback ? kSifRpcDebugFlagFallbackZero : 0u);
+  638:                 fillRpcDebugPreview(rdram, sendBuf, sendSize, event.sendPreview, event.sendPreviewSize);
+  639:                 fillRpcDebugPreview(rdram, receiveBuffer, receiveSize, event.recvPreview, event.recvPreviewSize);
+  640:                 event.result = 0;
+  641: #if PS2X_ENABLE_IOP_RPC_TRACE
+  642:                 if ((event.flags & kSifRpcDebugFlagUnhandled) != 0u)
+  643:                 {
+  644:                     logUnhandledRpcTrace(event);
+  645:                 }
+  646: #endif
+  647:                 pushSifRpcDebugEvent(event);
+  648:             };
+  649: 
+  650:             setReturnS32(&parent, 0);
+  651:             if (endFunction == 0u || iopResult.callbackPolicy == ps2x::iop::CallbackPolicy::Suppress)
+  652:             {
+  653:                 completeClient(parent, endFunction != 0u);
+  654:                 return;
+  655:             }
+  656: 
+  657:             uint32_t callbackFunction = endFunction;
+  658:             if (!runtime->hasFunction(callbackFunction) && callbackFunction >= 0x10000u &&
+  659:                 runtime->hasFunction(callbackFunction - 0x10000u))
+  660:             {
+  661:                 callbackFunction -= 0x10000u;
+  662:             }
+  663:             if (!runtime->hasFunction(callbackFunction))
+  664:             {
+  665:                 (void)signalRpcCompletionSema(runtime, completionSemaphore);
+  666:                 completeClient(parent, false);
+  667:                 return;
+  668:             }
+  669: 
+  670:             GuestInvocation callback{};
+  671:             callback.kind = GuestInvocationKind::RpcCallback;
+  672:             callback.context = parent;
+  673:             callback.context.pc = callbackFunction;
+  674:             SET_GPR_U32(&callback.context, 4, endParameter);
+  675:             SET_GPR_U32(&callback.context, 29, runtime->eeScheduler().invocationStackTop());
+  676:             SET_GPR_U32(&callback.context, 31, 0u);
+  677:             callback.onComplete = [completeClient](const R5900Context &, R5900Context &base)
+  678:             {
+  679:                 completeClient(base, true);
+  680:             };
+  681:             runtime->eeScheduler().invokeCurrent(std::move(callback));
+  682:         };
+  683: 
+  684:         if (serverDispatched)
+  685:         {
+
+--- RPC translation unit includes and helper declarations: 1-100 ---
+    1: #include "Common.h"
+    2: #include "RPC.h"
+    3: #include "../../ps2_iop_transport.h"
+    4: 
+    5: namespace ps2_syscalls
+    6: {
+    7:     namespace
+    8:     {
+    9:         SifRpcDebugEvent makeRpcDebugEvent(const char *op, R5900Context *ctx, PS2Runtime *runtime)
+   10:         {
+   11:             SifRpcDebugEvent event{};
+   12:             event.op = op;
+   13:             event.pc = ctx ? ctx->pc : 0u;
+   14:             event.ra = ctx ? getRegU32(ctx, 31) : 0u;
+   15:             event.threadId = runtime ? static_cast<uint32_t>(runtime->eeScheduler().currentThreadId()) : 0u;
+   16:             return event;
+   17:         }
+   18: 
+   19:         void pushSifRpcDebugEventLocked(SifRpcDebugEvent event)
+   20:         {
+   21:             event.seq = ++g_sif_rpc_debug_next_seq;
+   22:             g_sif_rpc_debug_history[event.seq % kSifRpcDebugHistoryCount] = event;
+   23:         }
+   24: 
+   25:         void pushSifRpcDebugEvent(SifRpcDebugEvent event)
+   26:         {
+   27:             std::lock_guard<std::mutex> lock(g_rpc_mutex);
+   28:             pushSifRpcDebugEventLocked(event);
+   29:         }
+   30: 
+   31:         void fillRpcDebugPreview(const uint8_t *rdram, uint32_t addr, uint32_t size, uint8_t *preview, uint32_t &previewSize)
+   32:         {
+   33:             previewSize = 0u;
+   34:             if (!rdram || !addr || !preview || size == 0u)
+   35:             {
+   36:                 return;
+   37:             }
+   38: 
+   39:             const uint32_t count = std::min<uint32_t>(size, static_cast<uint32_t>(kSifRpcDebugPreviewBytes));
+   40:             for (uint32_t i = 0; i < count; ++i)
+   41:             {
+   42:                 const uint8_t *ptr = getConstMemPtr(rdram, addr + i);
+   43:                 if (!ptr)
+   44:                 {
+   45:                     break;
+   46:                 }
+   47:                 preview[i] = *ptr;
+   48:                 ++previewSize;
+   49:             }
+   50:         }
+   51: 
+   52:         std::string formatRpcTraceBytes(const uint8_t *bytes, uint32_t count)
+   53:         {
+   54:             std::string out;
+   55:             if (!bytes || count == 0u)
+   56:             {
+   57:                 return out;
+   58:             }
+   59: 
+   60:             char item[4] = {};
+   61:             for (uint32_t i = 0; i < count; ++i)
+   62:             {
+   63:                 std::snprintf(item, sizeof(item), "%02X", bytes[i]);
+   64:                 if (!out.empty())
+   65:                 {
+   66:                     out.push_back(' ');
+   67:                 }
+   68:                 out += item;
+   69:             }
+   70:             return out;
+   71:         }
+   72: 
+   73: #ifndef PS2X_ENABLE_IOP_RPC_TRACE
+   74: #define PS2X_ENABLE_IOP_RPC_TRACE 1
+   75: #endif
+   76: 
+   77: #if PS2X_ENABLE_IOP_RPC_TRACE
+   78:         std::string loadedIopModuleTraceSummary()
+   79:         {
+   80:             std::lock_guard<std::mutex> lock(g_sif_module_mutex);
+   81:             std::string out;
+   82:             uint32_t count = 0u;
+   83:             for (const auto &entry : g_sif_modules_by_id)
+   84:             {
+   85:                 const SifModuleRecord &module = entry.second;
+   86:                 if (!module.loaded)
+   87:                 {
+   88:                     continue;
+   89:                 }
+   90: 
+   91:                 if (!out.empty())
+   92:                 {
+   93:                     out += "; ";
+   94:                 }
+   95:                 out += module.pathKey.empty() ? module.path : module.pathKey;
+   96:                 ++count;
+   97:                 if (count >= 6u)
+   98:                 {
+   99:                     break;
+  100:                 }
+
+--- Runtime logging implementation and compile-time switch: 1-145 ---
+    1: #ifndef PS2_LOG_H
+    2: #define PS2_LOG_H
+    3: 
+    4: #include <algorithm>
+    5: #include <cstdlib>
+    6: #include <deque>
+    7: #include <filesystem>
+    8: #include <fstream>
+    9: #include <iostream>
+   10: #include <mutex>
+   11: #include <sstream>
+   12: #include <string>
+   13: #include <vector>
+   14: 
+   15: #ifndef PS2_RUNTIME_LOGS
+   16: #define PS2_RUNTIME_LOGS 0
+   17: #endif
+   18: 
+   19: #ifndef AGRESSIVE_LOGS
+   20: #define AGRESSIVE_LOGS 0
+   21: #endif
+   22: 
+   23: #define RUNTIME_ERROR(x)                                                                                               \
+   24:     do                                                                                                                 \
+   25:     {                                                                                                                  \
+   26:         std::ostringstream _ps2_runtime_error_stream;                                                                  \
+   27:         _ps2_runtime_error_stream << x;                                                                                \
+   28:         const std::string _ps2_runtime_error_text =                                                                    \
+   29:             _ps2_runtime_error_stream.str();                                                                           \
+   30:                                                                                                                        \
+   31:         std::cerr << _ps2_runtime_error_text;                                                                           \
+   32:         ps2_log::append_runtime_log_text(_ps2_runtime_error_text);                                                      \
+   33:     } while (0)
+   34: 
+   35: namespace ps2_log
+   36: {
+   37: struct RuntimeLogEntry
+   38: {
+   39:     uint64_t seq = 0;
+   40:     std::string text;
+   41: };
+   42: 
+   43: inline constexpr size_t kMaxRuntimeLogEntries = 4096;
+   44: 
+   45: inline std::mutex &runtime_log_mutex()
+   46: {
+   47:     static std::mutex m;
+   48:     return m;
+   49: }
+   50: 
+   51: inline std::deque<RuntimeLogEntry> &runtime_log_entries()
+   52: {
+   53:     static std::deque<RuntimeLogEntry> entries;
+   54:     return entries;
+   55: }
+   56: 
+   57: inline uint64_t &runtime_log_next_seq()
+   58: {
+   59:     static uint64_t seq = 1;
+   60:     return seq;
+   61: }
+   62: 
+   63: inline bool &runtime_log_paused()
+   64: {
+   65:     static bool paused = false;
+   66:     return paused;
+   67: }
+   68: 
+   69: inline void set_runtime_log_paused(bool paused)
+   70: {
+   71:     std::lock_guard<std::mutex> lock(runtime_log_mutex());
+   72:     runtime_log_paused() = paused;
+   73: }
+   74: 
+   75: inline bool is_runtime_log_paused()
+   76: {
+   77:     std::lock_guard<std::mutex> lock(runtime_log_mutex());
+   78:     return runtime_log_paused();
+   79: }
+   80: 
+   81: inline void append_runtime_log_text(const std::string &text)
+   82: {
+   83:     if (text.empty())
+   84:     {
+   85:         return;
+   86:     }
+   87: 
+   88:     std::lock_guard<std::mutex> lock(runtime_log_mutex());
+   89:     if (runtime_log_paused())
+   90:     {
+   91:         return;
+   92:     }
+   93: 
+   94:     auto &entries = runtime_log_entries();
+   95:     RuntimeLogEntry entry{};
+   96:     entry.seq = runtime_log_next_seq()++;
+   97:     entry.text = text;
+   98:     entries.push_back(std::move(entry));
+   99: 
+  100:     while (entries.size() > kMaxRuntimeLogEntries)
+  101:     {
+  102:         entries.pop_front();
+  103:     }
+  104: }
+  105: 
+  106: inline std::vector<RuntimeLogEntry> snapshot_runtime_log_entries()
+  107: {
+  108:     std::lock_guard<std::mutex> lock(runtime_log_mutex());
+  109:     const auto &entries = runtime_log_entries();
+  110:     return std::vector<RuntimeLogEntry>(entries.begin(), entries.end());
+  111: }
+  112: 
+  113: inline void clear_runtime_log_entries()
+  114: {
+  115:     std::lock_guard<std::mutex> lock(runtime_log_mutex());
+  116:     runtime_log_entries().clear();
+  117: }
+  118: }
+  119: 
+  120: #if PS2_RUNTIME_LOGS || AGRESSIVE_LOGS
+  121: #define RUNTIME_LOG(x)                                                                                                  \
+  122:     do                                                                                                                  \
+  123:     {                                                                                                                   \
+  124:         std::ostringstream _ps2_runtime_log_stream;                                                                     \
+  125:         _ps2_runtime_log_stream << x;                                                                                   \
+  126:         const std::string _ps2_runtime_log_text = _ps2_runtime_log_stream.str();                                        \
+  127:         if (_ps2_runtime_log_text.empty())                                                                            \
+  128:         {                                                                                                               \
+  129:             std::cout.flush();                                                                                          \
+  130:         }                                                                                                               \
+  131:         else                                                                                                            \
+  132:         {                                                                                                               \
+  133:             std::cout << _ps2_runtime_log_text;                                                                         \
+  134:             ps2_log::append_runtime_log_text(_ps2_runtime_log_text);                                                    \
+  135:         }                                                                                                               \
+  136:     } while (0)
+  137: #else
+  138: #define RUNTIME_LOG(x) do {} while(0)
+  139: #endif
+  140: 
+  141: #if AGRESSIVE_LOGS
+  142: 
+  143: namespace ps2_log
+  144: {
+  145: inline std::string log_path()
+
+2. ALL TRACE HELPER CALL SITES IN RELEVANT SOURCES
+
+--- Trace helper calls in runtime, RPC, and Font ---
+line 2328: ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
+line 2341: ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
+line 2354: ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
+line 2368: ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
+line 2383: ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
+line 2406: ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
+line 2408: ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+line 2410: ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+line 2412: ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
+NOT FOUND: ps2TraceGuestRangeWrite
+
+--- Trace helper calls in RPC ---
+NOT FOUND: ps2TraceGuestWrite
+NOT FOUND: ps2TraceGuestRangeWrite
+
+--- Trace helper calls in Font ---
+NOT FOUND: ps2TraceGuestWrite
+NOT FOUND: ps2TraceGuestRangeWrite
+line 292: FAST_WRITE64(bufAddr + 0x00, 0x1000000000000005ull);
+line 293: FAST_WRITE64(bufAddr + 0x08, 0x0eull);
+line 294: FAST_WRITE64(bufAddr + 0x10, scissor);
+line 295: FAST_WRITE64(bufAddr + 0x18, 0x40ull);
+line 296: FAST_WRITE64(bufAddr + 0x20, 0x20000ull);
+line 297: FAST_WRITE64(bufAddr + 0x28, 0x47ull);
+line 298: FAST_WRITE64(bufAddr + 0x30, 0x44ull);
+line 299: FAST_WRITE64(bufAddr + 0x38, 0x42ull);
+line 300: FAST_WRITE64(bufAddr + 0x40, 0x160ull);
+line 301: FAST_WRITE64(bufAddr + 0x48, 0x14ull);
+line 302: FAST_WRITE64(bufAddr + 0x50, 0x156ull);
+line 303: FAST_WRITE64(bufAddr + 0x58, 0ull);
+line 304: FAST_WRITE64(bufAddr + 0x60, 0x1000000000000001ull);
+line 305: FAST_WRITE64(bufAddr + 0x68, 0x0eull);
+line 314: FAST_WRITE64(bufAddr + 0x70, tex0);
+line 315: FAST_WRITE64(bufAddr + 0x78, 6ull);
+line 316: FAST_WRITE64(bufAddr + 0x80, 0x1000000000000001ull);
+line 317: FAST_WRITE64(bufAddr + 0x88, 0x0eull);
+line 318: FAST_WRITE64(bufAddr + 0x90, static_cast<uint64_t>(colour));
+line 319: FAST_WRITE64(bufAddr + 0x98, 1ull);
+line 381: FAST_WRITE16(s2 + 0x00, wU0);
+line 382: FAST_WRITE16(s2 + 0x02, wV0);
+line 389: FAST_WRITE16(s2 + 0x08, wX0);
+line 390: FAST_WRITE16(s2 + 0x0a, wY0);
+line 391: FAST_WRITE32(s2 + 0x0c, 1u);
+line 397: FAST_WRITE16(s2 + 0x00, wU1);
+line 398: FAST_WRITE16(s2 + 0x02, wV1);
+line 405: FAST_WRITE16(s2 + 0x08, wX1);
+line 406: FAST_WRITE16(s2 + 0x0a, wY1);
+line 407: FAST_WRITE32(s2 + 0x0c, 1u);
+line 448: FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(shift)));
+line 449: FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(shift)));
+line 469: FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(accum)));
+line 470: FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(accum)));
+line 481: FAST_WRITE64(tagAddr + 0x00, static_cast<uint64_t>(static_cast<uint32_t>(iStack_dc)) | 0x4400000000000000ull);
+line 482: FAST_WRITE64(tagAddr + 0x08, 0x5353ull);
+line 485: FAST_WRITE64(endAddr + 0x00, 0x1000000000008001ull);
+line 486: FAST_WRITE64(endAddr + 0x08, 0x0eull);
+line 490: FAST_WRITE64(endAddr2 + 0x00, 0x01ff0000027f0000ull);
+line 491: FAST_WRITE64(endAddr2 + 0x08, 0x40ull);
+line 535: FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+line 536: FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+line 537: FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+line 538: FAST_WRITE32(frame + 0x18u, 1u);
+line 572: FAST_WRITE64(frame + 0x8f8u, param8);
+line 588: FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+line 589: FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+line 590: FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+line 591: FAST_WRITE32(frame + 0x18u, 1u);
+
+3. FONT FUNCTION BOUNDARIES
+
+--- GenerateString complete body: 228-503 ---
+  228:     void sceeFontGenerateString(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  229:     {
+  230:         const float sclx = ctx->f[12];
+  231:         const float scly = ctx->f[13];
+  232:         const uint32_t bufAddr = getRegU32(ctx, 4);
+  233:         const uint64_t paramX = GPR_U64(ctx, 5);
+  234:         const int64_t paramY = GPR_S64(ctx, 6);
+  235:         const int paramW = static_cast<int>(getRegU32(ctx, 7));
+  236:         const int paramH = static_cast<int>(getRegU32(ctx, 8));
+  237:         const uint32_t colour = getRegU32(ctx, 9);
+  238:         const int alignCh = static_cast<int8_t>(getRegU32(ctx, 10) & 0xffu);
+  239:         const int fontId = static_cast<int>(getRegU32(ctx, 11));
+  240: 
+  241:         const uint32_t sp = getRegU32(ctx, 29);
+  242:         const uint32_t strAddr = FAST_READ32(sp + 0x00u);
+  243:         const uint32_t param14 = FAST_READ32(sp + 0x18u);
+  244: 
+  245:         if (bufAddr == 0u)
+  246:         {
+  247:             setReturnS32(ctx, 0);
+  248:             ctx->pc = getRegU32(ctx, 31);
+  249:             return;
+  250:         }
+  251: 
+  252:         const uint32_t gp = getRegU32(ctx, 28);
+  253:         const uint32_t fontModeAdj = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7c98)));
+  254:         const uint32_t shiftAmt = fontModeAdj & 0x1fu;
+  255:         const int scrHeight = static_cast<int>(FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b5c))));
+  256:         const int scrWidth = static_cast<int>(FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b60))));
+  257:         const uint32_t fontClut = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b64)));
+  258: 
+  259:         const uint32_t fontOff = static_cast<uint32_t>(fontId * static_cast<int>(kFontEntrySz));
+  260:         const int lineH = static_cast<int>(FAST_READ32(kFontBase + fontOff + 0x18u));
+  261: 
+  262:         int iVar21 = 0;
+  263:         int iStack_dc = 0;
+  264:         uint32_t uStack_d8 = 0;
+  265:         int iVar15 = 0;
+  266: 
+  267:         int16_t sVar8;
+  268:         {
+  269:             int yStepRaw = static_cast<int>(static_cast<float>((lineH + 6) * 16) * scly);
+  270:             sVar8 = static_cast<int16_t>((static_cast<int>(paramY) + 0x700) * 16) + static_cast<int16_t>(yStepRaw >> static_cast<int>(shiftAmt));
+  271:         }
+  272: 
+  273:         int16_t baseX = static_cast<int16_t>((static_cast<int>(paramX) + 0x6c0) * 16);
+  274: 
+  275:         if (param14 != 0u)
+  276:         {
+  277:             int64_t clipY1 = static_cast<int64_t>(static_cast<int>(paramY) + paramH);
+  278:             int64_t clipX1 = static_cast<int64_t>(static_cast<int>(paramX) + paramW);
+  279:             if (clipY1 > scrHeight - 1)
+  280:                 clipY1 = static_cast<int64_t>(scrHeight - 1);
+  281:             if (clipX1 > scrWidth - 1)
+  282:                 clipX1 = static_cast<int64_t>(scrWidth - 1);
+  283:             int64_t clipY0 = 0;
+  284:             if (paramY > 0)
+  285:                 clipY0 = paramY;
+  286:             uint64_t clipX0 = 0;
+  287:             if (static_cast<int64_t>(paramX) > 0)
+  288:                 clipX0 = paramX;
+  289: 
+  290:             uint64_t scissor = clipX0 | (static_cast<uint64_t>(static_cast<uint32_t>(clipX1)) << 16) | (static_cast<uint64_t>(static_cast<uint32_t>(clipY0)) << 32) | (static_cast<uint64_t>(static_cast<uint32_t>(clipY1)) << 48);
+  291: 
+  292:             FAST_WRITE64(bufAddr + 0x00, 0x1000000000000005ull);
+  293:             FAST_WRITE64(bufAddr + 0x08, 0x0eull);
+  294:             FAST_WRITE64(bufAddr + 0x10, scissor);
+  295:             FAST_WRITE64(bufAddr + 0x18, 0x40ull);
+  296:             FAST_WRITE64(bufAddr + 0x20, 0x20000ull);
+  297:             FAST_WRITE64(bufAddr + 0x28, 0x47ull);
+  298:             FAST_WRITE64(bufAddr + 0x30, 0x44ull);
+  299:             FAST_WRITE64(bufAddr + 0x38, 0x42ull);
+  300:             FAST_WRITE64(bufAddr + 0x40, 0x160ull);
+  301:             FAST_WRITE64(bufAddr + 0x48, 0x14ull);
+  302:             FAST_WRITE64(bufAddr + 0x50, 0x156ull);
+  303:             FAST_WRITE64(bufAddr + 0x58, 0ull);
+  304:             FAST_WRITE64(bufAddr + 0x60, 0x1000000000000001ull);
+  305:             FAST_WRITE64(bufAddr + 0x68, 0x0eull);
+  306: 
+  307:             uint64_t iVar5 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x08u));
+  308:             uint64_t iVar22 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x0cu));
+  309:             uint64_t iVar3 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x10u));
+  310:             uint64_t iVar4 = static_cast<uint64_t>(FAST_READ32(kFontBase + fontOff + 0x14u));
+  311: 
+  312:             uint64_t tex0 = iVar5 | 0x2000000000000000ull | (iVar22 << 14) | 0x400000000ull | (iVar3 << 26) | 0x1400000ull | (iVar4 << 30) | (static_cast<uint64_t>(fontClut) << 37);
+  313: 
+  314:             FAST_WRITE64(bufAddr + 0x70, tex0);
+  315:             FAST_WRITE64(bufAddr + 0x78, 6ull);
+  316:             FAST_WRITE64(bufAddr + 0x80, 0x1000000000000001ull);
+  317:             FAST_WRITE64(bufAddr + 0x88, 0x0eull);
+  318:             FAST_WRITE64(bufAddr + 0x90, static_cast<uint64_t>(colour));
+  319:             FAST_WRITE64(bufAddr + 0x98, 1ull);
+  320: 
+  321:             iVar21 = 10;
+  322:         }
+  323: 
+  324:         int iVar22_qw = iVar21 + 1;
+  325:         uint32_t s2 = bufAddr + static_cast<uint32_t>(iVar22_qw * 16);
+  326:         uint32_t uVar20 = 0;
+  327: 
+  328:         size_t sLen = 0;
+  329:         {
+  330:             const char *hostStr = reinterpret_cast<const char *>(getConstMemPtr(rdram, strAddr));
+  331:             if (hostStr)
+  332:                 sLen = ::strlen(hostStr);
+  333:         }
+  334: 
+  335:         while (uVar20 < sLen)
+  336:         {
+  337:             uint8_t bVar1 = FAST_READ8(strAddr + uVar20);
+  338:             uint32_t uVar9 = static_cast<uint32_t>(bVar1);
+  339:             int8_t chSigned = static_cast<int8_t>(bVar1);
+  340: 
+  341:             if (uStack_d8 < 0x21u)
+  342:             {
+  343:                 goto label_check_printable;
+  344:             }
+  345: 
+  346:             if (uVar9 > 0x20u)
+  347:             {
+  348:                 uint32_t dat176168 = FAST_READ32(kFontBase + fontOff + 0x20u);
+  349:                 if (dat176168 == 0u)
+  350:                 {
+  351:                     uint32_t fontPtr0 = FAST_READ32(kFontBase + fontOff);
+  352:                     uint32_t tableAddr = FAST_READ32(fontPtr0 + 0x2000u);
+  353:                     int8_t kern = static_cast<int8_t>(FAST_READ8(tableAddr - 0x1c20u + uStack_d8 * 0xe0u + uVar9));
+  354:                     iVar15 += static_cast<int>(static_cast<float>(static_cast<int>(kern)) * sclx);
+  355:                 }
+  356:                 goto label_check_printable;
+  357:             }
+  358: 
+  359:             goto label_space;
+  360: 
+  361:         label_check_printable:
+  362:             if (uVar9 < 0x21u)
+  363:             {
+  364:                 goto label_space;
+  365:             }
+  366: 
+  367:             {
+  368:                 int glyphIdx = static_cast<int>(chSigned);
+  369:                 uint32_t iVar19_off = static_cast<uint32_t>(glyphIdx * 0x20);
+  370: 
+  371:                 if (param14 != 0u)
+  372:                 {
+  373:                     uint32_t fontPtr = FAST_READ32(kFontBase + fontOff);
+  374:                     int16_t sVar7 = baseX + static_cast<int16_t>(iVar15);
+  375: 
+  376:                     iVar22_qw += 2;
+  377:                     iStack_dc += 1;
+  378: 
+  379:                     uint16_t wU0 = FAST_READ16(fontPtr + iVar19_off + 0);
+  380:                     uint16_t wV0 = FAST_READ16(fontPtr + iVar19_off + 2);
+  381:                     FAST_WRITE16(s2 + 0x00, wU0);
+  382:                     FAST_WRITE16(s2 + 0x02, wV0);
+  383: 
+  384:                     int16_t dx0 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 8));
+  385:                     int16_t dy0 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 10));
+  386:                     uint16_t wX0 = static_cast<uint16_t>(sVar7 + static_cast<int16_t>(static_cast<int>(static_cast<float>(static_cast<int>(dx0)) * sclx)));
+  387:                     int yVal0 = static_cast<int>(static_cast<float>(static_cast<int>(dy0)) * scly) >> static_cast<int>(shiftAmt);
+  388:                     uint16_t wY0 = static_cast<uint16_t>(sVar8 + static_cast<int16_t>(yVal0));
+  389:                     FAST_WRITE16(s2 + 0x08, wX0);
+  390:                     FAST_WRITE16(s2 + 0x0a, wY0);
+  391:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  392: 
+  393:                     s2 += 0x10u;
+  394: 
+  395:                     uint16_t wU1 = FAST_READ16(fontPtr + iVar19_off + 4);
+  396:                     uint16_t wV1 = FAST_READ16(fontPtr + iVar19_off + 6);
+  397:                     FAST_WRITE16(s2 + 0x00, wU1);
+  398:                     FAST_WRITE16(s2 + 0x02, wV1);
+  399: 
+  400:                     int16_t dx1 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 12));
+  401:                     int16_t dy1 = static_cast<int16_t>(FAST_READ16(fontPtr + iVar19_off + 14));
+  402:                     uint16_t wX1 = static_cast<uint16_t>(sVar7 + static_cast<int16_t>(static_cast<int>(static_cast<float>(static_cast<int>(dx1)) * sclx)));
+  403:                     int yVal1 = static_cast<int>(static_cast<float>(static_cast<int>(dy1)) * scly) >> static_cast<int>(shiftAmt);
+  404:                     uint16_t wY1 = static_cast<uint16_t>(sVar8 + static_cast<int16_t>(yVal1));
+  405:                     FAST_WRITE16(s2 + 0x08, wX1);
+  406:                     FAST_WRITE16(s2 + 0x0a, wY1);
+  407:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  408: 
+  409:                     s2 += 0x10u;
+  410:                 }
+  411: 
+  412:                 {
+  413:                     uint32_t fontPtr = FAST_READ32(kFontBase + fontOff);
+  414:                     uint32_t advOff = static_cast<uint32_t>((glyphIdx * 2 + 1) * 16 + 8);
+  415:                     int16_t advW = static_cast<int16_t>(FAST_READ16(fontPtr + advOff));
+  416:                     iVar15 += static_cast<int>(static_cast<float>(static_cast<int>(advW)) * sclx);
+  417:                 }
+  418:             }
+  419:             goto label_next;
+  420: 
+  421:         label_space:
+  422:         {
+  423:             int spaceW = static_cast<int>(FAST_READ32(kFontBase + fontOff + 0x1cu));
+  424:             iVar15 += static_cast<int>(static_cast<float>(spaceW) * sclx);
+  425:         }
+  426: 
+  427:         label_next:
+  428:             uStack_d8 = uVar9;
+  429:             uVar20++;
+  430:         }
+  431: 
+  432:         if (param14 != 0u)
+  433:         {
+  434:             if (alignCh != 'L')
+  435:             {
+  436:                 if (alignCh == 'C' || alignCh == 'R')
+  437:                 {
+  438:                     int shift = paramW * 16 - iVar15;
+  439:                     if (alignCh == 'C')
+  440:                         shift >>= 1;
+  441:                     if (iStack_dc > 0)
+  442:                     {
+  443:                         uint32_t adj = bufAddr + static_cast<uint32_t>(iVar21 * 16) + 0x20u;
+  444:                         for (int k = 0; k < iStack_dc; k++)
+  445:                         {
+  446:                             int16_t oldX0 = static_cast<int16_t>(FAST_READ16(adj - 8u));
+  447:                             int16_t oldX1 = static_cast<int16_t>(FAST_READ16(adj + 8u));
+  448:                             FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(shift)));
+  449:                             FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(shift)));
+  450:                             adj += 0x20u;
+  451:                         }
+  452:                     }
+  453:                 }
+  454:                 else if (alignCh == 'J' && sLen > 1)
+  455:                 {
+  456:                     int iVar19_div = static_cast<int>(sLen) - 1;
+  457:                     if (iVar19_div == 0)
+  458:                         iVar19_div = 1;
+  459:                     int spacePer = (paramW * 16 - iVar15) / iVar19_div;
+  460:                     uint32_t adj = bufAddr + static_cast<uint32_t>(iVar21 * 16) + 0x20u;
+  461:                     int accum = 0;
+  462:                     for (uint32_t jj = 0; jj < sLen; jj++)
+  463:                     {
+  464:                         int8_t jch = static_cast<int8_t>(FAST_READ8(strAddr + jj));
+  465:                         if (jch > 0x20)
+  466:                         {
+  467:                             int16_t oldX0 = static_cast<int16_t>(FAST_READ16(adj - 8u));
+  468:                             int16_t oldX1 = static_cast<int16_t>(FAST_READ16(adj + 8u));
+  469:                             FAST_WRITE16(adj - 8u, static_cast<uint16_t>(oldX0 + static_cast<int16_t>(accum)));
+  470:                             FAST_WRITE16(adj + 8u, static_cast<uint16_t>(oldX1 + static_cast<int16_t>(accum)));
+  471:                             adj += 0x20u;
+  472:                         }
+  473:                         accum += spacePer;
+  474:                     }
+  475:                 }
+  476:             }
+  477: 
+  478:             if (param14 != 0u)
+  479:             {
+  480:                 uint32_t tagAddr = bufAddr + static_cast<uint32_t>(iVar21 * 16);
+  481:                 FAST_WRITE64(tagAddr + 0x00, static_cast<uint64_t>(static_cast<uint32_t>(iStack_dc)) | 0x4400000000000000ull);
+  482:                 FAST_WRITE64(tagAddr + 0x08, 0x5353ull);
+  483: 
+  484:                 uint32_t endAddr = bufAddr + static_cast<uint32_t>(iVar22_qw * 16);
+  485:                 FAST_WRITE64(endAddr + 0x00, 0x1000000000008001ull);
+  486:                 FAST_WRITE64(endAddr + 0x08, 0x0eull);
+  487: 
+  488:                 int iVar19_end = iVar22_qw + 1;
+  489:                 uint32_t endAddr2 = bufAddr + static_cast<uint32_t>(iVar19_end * 16);
+  490:                 FAST_WRITE64(endAddr2 + 0x00, 0x01ff0000027f0000ull);
+  491:                 FAST_WRITE64(endAddr2 + 0x08, 0x40ull);
+  492: 
+  493:                 iVar22_qw += 2;
+  494:             }
+  495:         }
+  496: 
+  497:         int ret = 0;
+  498:         if (param14 != 0u)
+  499:             ret = iVar22_qw;
+  500:         setReturnS32(ctx, ret);
+  501:         ctx->pc = getRegU32(ctx, 31);
+  502:     }
+  503: 
+
+--- PrintfAt complete body: 504-555 ---
+  504:     void sceeFontPrintfAt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  505:     {
+  506:         const uint32_t oldSp = getRegU32(ctx, 29);
+  507:         const uint32_t frame = oldSp - 0x900u;
+  508: 
+  509:         const uint32_t bufAddr = getRegU32(ctx, 4);
+  510:         const uint32_t paramX = getRegU32(ctx, 5);
+  511:         const uint32_t paramY = getRegU32(ctx, 6);
+  512:         const uint32_t fmtAddr = getRegU32(ctx, 7);
+  513: 
+  514:         const uint8_t *callerVa = getConstMemPtr(rdram, oldSp + 16u);
+  515:         uint8_t *frameVa = getMemPtr(rdram, frame + 0x8f8u);
+  516:         if (callerVa && frameVa)
+  517:             std::memcpy(frameVa, callerVa, 64u);
+  518: 
+  519:         SET_GPR_U32(ctx, 4, frame + 0x20u);
+  520:         SET_GPR_U32(ctx, 5, fmtAddr);
+  521:         SET_GPR_U32(ctx, 6, frame + 0x8f8u);
+  522:         vsprintf(rdram, ctx, runtime);
+  523: 
+  524:         const uint32_t gp = getRegU32(ctx, 28);
+  525:         uint32_t defaultSclxBits = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b54)));
+  526:         uint32_t defaultSclyBits = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b50)));
+  527:         uint32_t defaultColour = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b4c)));
+  528:         uint32_t defaultFontId = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b58)));
+  529:         uint32_t scrWidth = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b60)));
+  530:         uint32_t scrHeight = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b5c)));
+  531: 
+  532:         std::memcpy(&ctx->f[12], &defaultSclxBits, sizeof(float));
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+  540:         SET_GPR_U32(ctx, 29, frame);
+  541:         SET_GPR_U32(ctx, 4, bufAddr);
+  542:         SET_GPR_U32(ctx, 5, paramX);
+  543:         SET_GPR_U32(ctx, 6, paramY);
+  544:         SET_GPR_U32(ctx, 7, scrWidth);
+  545:         SET_GPR_U32(ctx, 8, scrHeight);
+  546:         SET_GPR_U32(ctx, 9, defaultColour);
+  547:         SET_GPR_U32(ctx, 10, 0x4cu);
+  548:         SET_GPR_U32(ctx, 11, defaultFontId);
+  549: 
+  550:         sceeFontGenerateString(rdram, ctx, runtime);
+  551: 
+  552:         SET_GPR_U32(ctx, 29, oldSp);
+  553:         ctx->pc = getRegU32(ctx, 31);
+  554:     }
+  555: 
+
+--- PrintfAt2 complete body: 556-608 ---
+  556:     void sceeFontPrintfAt2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  557:     {
+  558:         const uint32_t oldSp = getRegU32(ctx, 29);
+  559:         const uint32_t frame = oldSp - 0x900u;
+  560: 
+  561:         const uint32_t bufAddr = getRegU32(ctx, 4);
+  562:         const uint32_t paramX = getRegU32(ctx, 5);
+  563:         const uint32_t paramY = getRegU32(ctx, 6);
+  564:         const uint32_t paramW = getRegU32(ctx, 7);
+  565:         const uint32_t paramH = getRegU32(ctx, 8);
+  566:         const uint32_t alignRaw = getRegU32(ctx, 9);
+  567:         const uint32_t fmtAddr = getRegU32(ctx, 10);
+  568:         const uint64_t param8 = GPR_U64(ctx, 11);
+  569: 
+  570:         int8_t alignChar = static_cast<int8_t>(alignRaw & 0xffu);
+  571: 
+  572:         FAST_WRITE64(frame + 0x8f8u, param8);
+  573: 
+  574:         SET_GPR_U32(ctx, 4, frame + 0x20u);
+  575:         SET_GPR_U32(ctx, 5, fmtAddr);
+  576:         SET_GPR_U32(ctx, 6, frame + 0x8f8u);
+  577:         vsprintf(rdram, ctx, runtime);
+  578: 
+  579:         const uint32_t gp = getRegU32(ctx, 28);
+  580:         uint32_t defaultSclxBits = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b54)));
+  581:         uint32_t defaultSclyBits = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b50)));
+  582:         uint32_t defaultColour = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b4c)));
+  583:         uint32_t defaultFontId = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b58)));
+  584: 
+  585:         std::memcpy(&ctx->f[12], &defaultSclxBits, sizeof(float));
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+  593:         SET_GPR_U32(ctx, 29, frame);
+  594:         SET_GPR_U32(ctx, 4, bufAddr);
+  595:         SET_GPR_U32(ctx, 5, paramX);
+  596:         SET_GPR_U32(ctx, 6, paramY);
+  597:         SET_GPR_U32(ctx, 7, paramW);
+  598:         SET_GPR_U32(ctx, 8, paramH);
+  599:         SET_GPR_U32(ctx, 9, defaultColour);
+  600:         SET_GPR_U32(ctx, 10, static_cast<uint32_t>(static_cast<uint8_t>(alignChar)));
+  601:         SET_GPR_U32(ctx, 11, defaultFontId);
+  602: 
+  603:         sceeFontGenerateString(rdram, ctx, runtime);
+  604: 
+  605:         SET_GPR_U32(ctx, 29, oldSp);
+  606:         ctx->pc = getRegU32(ctx, 31);
+  607:     }
+  608: 
+
+4. RUNTIME STORE TRACE CALLS
+
+--- Store8 through Store128: 2320-2392 ---
+ 2320:     {
+ 2321:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_LOAD);
+ 2322:         return _mm_setzero_si128();
+ 2323:     }
+ 2324: }
+ 2325: 
+ 2326: void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
+ 2327: {
+ 2328:     ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
+ 2329:     try
+ 2330:     {
+ 2331:         m_memory.write8(vaddr, value);
+ 2332:     }
+ 2333:     catch (const std::exception &)
+ 2334:     {
+ 2335:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2336:     }
+ 2337: }
+ 2338: 
+ 2339: void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
+ 2340: {
+ 2341:     ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
+ 2342:     try
+ 2343:     {
+ 2344:         m_memory.write16(vaddr, value);
+ 2345:     }
+ 2346:     catch (const std::exception &)
+ 2347:     {
+ 2348:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2349:     }
+ 2350: }
+ 2351: 
+ 2352: void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value)
+ 2353: {
+ 2354:     ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
+ 2355:     try
+ 2356:     {
+ 2357:         m_memory.write32(vaddr, value);
+ 2358:         drainCompletedDmacHandlers(rdram);
+ 2359:     }
+ 2360:     catch (const std::exception &)
+ 2361:     {
+ 2362:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2363:     }
+ 2364: }
+ 2365: 
+ 2366: void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
+ 2367: {
+ 2368:     ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
+ 2369:     try
+ 2370:     {
+ 2371:         m_memory.write64(vaddr, value);
+ 2372:     }
+ 2373:     catch (const std::exception &)
+ 2374:     {
+ 2375:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2376:     }
+ 2377: }
+ 2378: 
+ 2379: void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
+ 2380: {
+ 2381:     alignas(16) uint64_t _parts[2];
+ 2382:     _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
+ 2383:     ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
+ 2384:     try
+ 2385:     {
+ 2386:         m_memory.write128(vaddr, value);
+ 2387:     }
+ 2388:     catch (const std::exception &)
+ 2389:     {
+ 2390:         SignalException(ctx, EXCEPTION_ADDRESS_ERROR_STORE);
+ 2391:     }
+ 2392: }
+
+5. BUILD STANDARD AND INLINE STATE INDICATORS
+
+--- C++ standard and relevant inline/static declarations ---
+line 18: static inline int32_t Ps2ExtractEpi32(__m128i v, int index)
+line 33: static inline int64_t Ps2ExtractEpi64(__m128i v, int index)
+line 45: static inline uint32_t ps2_clz32(uint32_t x)
+line 50: static inline uint64_t Ps2HiLoToU64(uint64_t hi, uint64_t lo)
+line 55: static inline uint64_t Ps2SignExt32ToU64(uint32_t v)
+line 64: static inline uint32_t ps2_plzcw32(uint32_t x)
+line 150: // That path is rare and kept out of line; the inline part is the host operation and a range check.
+line 155: #define PS2_FLOAT_NOINLINE __declspec(noinline)
+line 157: #define PS2_FLOAT_NOINLINE __attribute__((noinline))
+line 165: inline bool ps2_fspecial(float x)
+line 171: inline double ps2_to_double(float x)
+line 182: inline float ps2_from_double(double d)
+line 202: PS2_FLOAT_NOINLINE inline float ps2_fadd_slow(float a, float b)
+line 211: PS2_FLOAT_NOINLINE inline float ps2_fsub_slow(float a, float b)
+line 220: PS2_FLOAT_NOINLINE inline float ps2_fmul_slow(float a, float b)
+line 230: PS2_FLOAT_NOINLINE inline float ps2_fdiv_slow(float a, float b)
+line 243: PS2_FLOAT_NOINLINE inline float ps2_fsqrt_slow(float a)
+line 251: PS2_FLOAT_NOINLINE inline float ps2_frsqrt_slow(float a, float b)
+line 261: inline bool ps2_fall_normal(float a, float b, float r)
+line 274: inline bool ps2_fnormal(float r)
+line 279: inline float ps2_fadd(float a, float b)
+line 285: inline float ps2_fsub(float a, float b)
+line 291: inline float ps2_fmul(float a, float b)
+line 297: inline float ps2_fdiv(float a, float b)
+line 303: inline float ps2_fsqrt(float a)
+line 309: inline float ps2_frsqrt(float a, float b)
+line 323: PS2_FLOAT_NOINLINE inline __m128 ps2_vslow(__m128 a, __m128 b, Ps2VecOp op)
+line 348: inline __m128 ps2_vfinish(__m128 a, __m128 b, __m128 r, Ps2VecOp op)
+line 358: inline __m128 ps2_vadd(__m128 a, __m128 b)
+line 363: inline __m128 ps2_vsub(__m128 a, __m128 b)
+line 368: inline __m128 ps2_vmul(__m128 a, __m128 b)
+line 385: static inline bool Ps2FastRangeIsContiguous(uint32_t offset, uint32_t bytes)
+line 390: static inline uint8_t Ps2FastRead8(const uint8_t *rdram, uint32_t addr)
+line 395: static inline uint16_t Ps2FastRead16(const uint8_t *rdram, uint32_t addr)
+line 415: static inline uint32_t Ps2FastRead32(const uint8_t *rdram, uint32_t addr)
+line 435: static inline uint64_t Ps2FastRead64(const uint8_t *rdram, uint32_t addr)
+line 455: static inline __m128i Ps2FastRead128(const uint8_t *rdram, uint32_t addr)
+line 475: static inline void Ps2FastWrite8(uint8_t *rdram, uint32_t addr, uint8_t value)
+line 480: static inline void Ps2FastWrite16(uint8_t *rdram, uint32_t addr, uint16_t value)
+line 496: static inline void Ps2FastWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
+line 512: static inline void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
+line 528: static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
+line 660: inline __m128i ps2_paddsw(__m128i a, __m128i b)
+line 687: inline __m128i ps2_psubsw(__m128i a, __m128i b)
+line 724: inline __m128i ps2_paddu32(__m128i a, __m128i b)
+line 731: inline __m128i ps2_psubu32(__m128i a, __m128i b)
+line 740: inline __m128i ps2_ppacw(__m128i rs, __m128i rt)
+line 747: inline __m128i ps2_ppach(__m128i rs, __m128i rt)
+line 758: inline __m128i ps2_ppacb(__m128i rs, __m128i rt)
+line 781: inline __m128i _mm_custom_sllv_epi32(__m128i a, __m128i count)
+line 800: inline __m128i _mm_custom_srlv_epi32(__m128i a, __m128i count)
+line 812: inline __m128i _mm_custom_srav_epi32(__m128i a, __m128i count)
+line 825: inline __m128i ps2_u64_to_epi64_pair(uint64_t value)
+line 832: inline int16_t ps2_saturate_s16(uint32_t word)
+line 838: inline int64_t ps2_pmfhl_slw_lane(uint64_t hi, uint64_t lo)
+line 849: inline __m128i ps2_pmfhl(const Ctx *ctx, int mode)
+line 887: inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
+line 915: static inline int32_t ps2_fpu_cvt_w_s(float value)
+line 963: inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+line 1058: static inline void Ps2SetGprLow64(R5900Context *ctx, int reg, __m128i new_low)
+line 550: #define FAST_WRITE8(addr, val) Ps2FastWrite8(rdram, (uint32_t)(addr), (uint8_t)(val))
+line 551: #define FAST_WRITE16(addr, val) Ps2FastWrite16(rdram, (uint32_t)(addr), (uint16_t)(val))
+line 552: #define FAST_WRITE32(addr, val) Ps2FastWrite32(rdram, (uint32_t)(addr), (uint32_t)(val))
+line 553: #define FAST_WRITE64(addr, val) Ps2FastWrite64(rdram, (uint32_t)(addr), (uint64_t)(val))
+line 554: #define FAST_WRITE128(addr, val) Ps2FastWrite128(rdram, (uint32_t)(addr), (val))
+line 595: FAST_WRITE8(_addr, (val));                                               \
+line 608: FAST_WRITE16(_addr, (val));                                                \
+line 621: FAST_WRITE32(_addr, (val));                                                \
+line 634: FAST_WRITE64(_addr, (val));                                                \
+line 650: FAST_WRITE128(_addr, _value);                                            \
+line 475: static inline void Ps2FastWrite8(uint8_t *rdram, uint32_t addr, uint8_t value)
+line 480: static inline void Ps2FastWrite16(uint8_t *rdram, uint32_t addr, uint16_t value)
+line 496: static inline void Ps2FastWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
+line 512: static inline void Ps2FastWrite64(uint8_t *rdram, uint32_t addr, uint64_t value)
+line 528: static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
+line 550: #define FAST_WRITE8(addr, val) Ps2FastWrite8(rdram, (uint32_t)(addr), (uint8_t)(val))
+line 551: #define FAST_WRITE16(addr, val) Ps2FastWrite16(rdram, (uint32_t)(addr), (uint16_t)(val))
+line 552: #define FAST_WRITE32(addr, val) Ps2FastWrite32(rdram, (uint32_t)(addr), (uint32_t)(val))
+line 553: #define FAST_WRITE64(addr, val) Ps2FastWrite64(rdram, (uint32_t)(addr), (uint64_t)(val))
+line 554: #define FAST_WRITE128(addr, val) Ps2FastWrite128(rdram, (uint32_t)(addr), (val))
+
+--- Runtime header state and synchronization declarations ---
+line 508: mutable std::mutex m_eeKernelStateMutex;
+line 512: mutable std::mutex m_guestHeapMutex;
+line 513: mutable std::mutex m_asyncCallbackStackMutex;
+NOT FOUND: std::recursive_mutex
+line 524: std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+line 525: std::atomic<uint32_t> m_missingFunctionReports{0};
+line 526: std::atomic<bool> m_stopRequested{false};
+line 534: std::atomic<uint32_t> m_debugPc{0};
+line 535: std::atomic<uint32_t> m_debugRa{0};
+line 536: std::atomic<uint32_t> m_debugSp{0};
+line 537: std::atomic<uint32_t> m_debugGp{0};
+NOT FOUND: std::array
+line 409: std::vector<EeExitHandlerRegistration> takeEeExitHandlers(int threadId);
+line 509: std::unordered_map<int, std::vector<EeExitHandlerRegistration>> m_eeExitHandlers;
+line 514: std::vector<GuestHeapBlock> m_guestHeapBlocks;
+line 548: std::vector<LoadedModule> m_loadedModules;
+NOT FOUND: std::deque
+
+6. SAFETY
+PASS: source files were only read
+PASS: no source edits
+PASS: no build
+PASS: no runner launch
+PASS: no process actions
+PASS: no guest behavior or audio changes
+
+7. FINAL REPORT
+Finished: 2026-12-01 20:07:07
+Actual duration: 0.49 seconds
+STATUS: V205R16R3 PREFLIGHT PASS
+Report written: D:\Downloads\MarkOfKri_Audits\V205R16R3_WATCH_STATE_PLACEMENT_20261201_200707.txt
