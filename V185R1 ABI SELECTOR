@@ -1,0 +1,2185 @@
+MARK OF KRI — V185R1 ABI SELECTOR / GUEST WRITE TRACE AUDIT
+Started: 2026-12-01 18:36:15.079
+READ ONLY: YES
+BUILD / RUNNER / PROCESS ACTIONS: NONE
+ISO REHASH: NONE
+ISO BASELINE: PASS — 523 files verified, zero failures, 2048-byte sectors.
+Estimated duration: 5–30 seconds
+
+PURPOSE: establish ABI override behavior and whether direct guest writes can be observed.
+
+==============================================================================
+A. ABI SELECTION AND SELECTED ARGUMENTS
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+TOTAL LINES: 1008
+  405:         uint32_t sidHint = 0u;
+  406:         {
+  407:             std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  408:             const auto clientIt = g_rpc_clients.find(clientPtr);
+  409:             if (clientIt != g_rpc_clients.end())
+  410:             {
+  411:                 sidHint = clientIt->second.sid;
+  412:             }
+  413:         }
+  414: 
+  415:         ps2x::iop::RpcAbi selectedAbi = ps2x::iop::RpcAbi::RuntimeDefault;
+  416:         {
+  417:             ps2x::iop::RpcAbiRequest request{};
+  418:             request.boundSid = sidHint;
+  419:             request.function = rpcNum;
+  420:             request.registers = {
+  421:                 sendSizeRegisters,
+  422:                 receiveBufferRegisters,
+  423:                 receiveSizeRegisters,
+  424:                 endFunctionRegisters,
+  425:                 endParameterRegisters,
+  426:                 registerPackPlausible,
+  427:             };
+  428:             request.stack = {
+  429:                 sendSizeStack,
+  430:                 receiveBufferStack,
+  431:                 receiveSizeStack,
+  432:                 endFunctionStack,
+  433:                 endParameterStack,
+  434:                 stackPackPlausible,
+  435:             };
+  436:             selectedAbi = PS2IopTransport::selectRpcAbi(runtime, request);
+  437:         }
+  438: 
+  439:         bool useRegisterConvention = selectedAbi != ps2x::iop::RpcAbi::Stack;
+  440:         if (selectedAbi == ps2x::iop::RpcAbi::RuntimeDefault && !registerPackPlausible && stackPackPlausible)
+  441:         {
+  442:             const bool registersHaveCallback = endFunctionRegisters != 0u && looksLikeGuestPointer(endFunctionRegisters);
+  443:             const bool stackHasCallback = endFunctionStack != 0u && looksLikeGuestPointer(endFunctionStack);
+  444:             if (!(registersHaveCallback && !stackHasCallback))
+  445:             {
+  446:                 useRegisterConvention = false;
+  447:             }
+  448:         }
+  449:         else if (selectedAbi == ps2x::iop::RpcAbi::Registers)
+  450:         {
+  451:             useRegisterConvention = true;
+  452:         }
+  453: 
+  454:         const uint32_t sendSize = useRegisterConvention ? sendSizeRegisters : sendSizeStack;
+  455:         const uint32_t receiveBuffer = useRegisterConvention ? receiveBufferRegisters : receiveBufferStack;
+  456:         const uint32_t receiveSize = useRegisterConvention ? receiveSizeRegisters : receiveSizeStack;
+  457:         const uint32_t endFunction = useRegisterConvention ? endFunctionRegisters : endFunctionStack;
+  458:         const uint32_t endParameter = useRegisterConvention ? endParameterRegisters : endParameterStack;
+  459: 
+  460:         auto *client = reinterpret_cast<t_SifRpcClientData *>(getMemPtr(rdram, clientPtr));
+  461:         if (!client)
+  462:         {
+  463:             SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", ctx, runtime);
+  464:             event.clientPtr = clientPtr;
+  465:             event.sid = sidHint;
+  466:             event.rpcNum = rpcNum;
+  467:             event.mode = mode;
+  468:             event.sendBuf = sendBuf;
+  469:             event.sendSize = sendSize;
+  470:             event.recvBuf = receiveBuffer;
+
+==============================================================================
+B. RPC COMPLETION / EVENT RECORDING
+FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp
+TOTAL LINES: 1008
+  576:         auto finishCall = [=](const R5900Context *guestResult, R5900Context &parent)
+  577:         {
+  578:             bool handled = iopResult.handled;
+  579:             uint32_t resultPointer = iopResult.resultAddress;
+  580:             bool copiedFallback = false;
+  581:             bool zeroedFallback = false;
+  582:             if (guestResult)
+  583:             {
+  584:                 handled = true;
+  585:                 resultPointer = getRegU32(guestResult, 2);
+  586:                 if (resultPointer == 0u)
+  587:                 {
+  588:                     resultPointer = guestDefaultResult;
+  589:                 }
+  590:             }
+  591: 
+  592:             if (receiveBuffer != 0u && receiveSize != 0u)
+  593:             {
+  594:                 if (handled && resultPointer != 0u && resultPointer != receiveBuffer)
+  595:                 {
+  596:                     rpcCopyToRdram(rdram, receiveBuffer, resultPointer, receiveSize);
+  597:                 }
+  598:                 else if (!handled && sendBuf != 0u && sendSize != 0u && sendBuf != receiveBuffer)
+  599:                 {
+  600:                     rpcCopyToRdram(rdram, receiveBuffer, sendBuf, std::min(sendSize, receiveSize));
+  601:                     copiedFallback = true;
+  602:                 }
+  603:                 else if (!handled)
+  604:                 {
+  605:                     rpcZeroRdram(rdram, receiveBuffer, receiveSize);
+  606:                     zeroedFallback = true;
+  607:                 }
+  608:             }
+  609: 
+  610:             auto completeClient = [=](R5900Context &base, bool callbackCompleted)
+  611:             {
+  612:                 {
+  613:                     std::lock_guard<std::mutex> lock(g_rpc_mutex);
+  614:                     g_rpc_clients[clientPtr].busy = false;
+  615:                 }
+  616:                 SifRpcDebugEvent event = makeRpcDebugEvent("CallRpc", &base, runtime);
+  617:                 event.clientPtr = clientPtr;
+  618:                 event.serverPtr = serverPtr;
+  619:                 event.sid = sid;
+  620:                 event.rpcNum = rpcNum;
+  621:                 event.mode = mode;
+  622:                 event.sendBuf = sendBuf;
+  623:                 event.sendSize = sendSize;
+  624:                 event.recvBuf = receiveBuffer;
+  625:                 event.recvSize = receiveSize;
+  626:                 event.resultPtr = resultPointer;
+  627:                 event.endFunc = endFunction;
+  628:                 event.endParam = endParameter;
+  629:                 event.semaId = completionSemaphore;
+  630:                 event.flags =
+  631:                     ((mode & kSifRpcModeNowait) ? kSifRpcDebugFlagNowait : 0u) |
+  632:                     (iopResult.handled ? kSifRpcDebugFlagHandledByHle : 0u) |
+  633:                     (callbackCompleted ? kSifRpcDebugFlagCallback : 0u) |
+  634:                     (serverDispatched ? kSifRpcDebugFlagServerDispatch : 0u) |
+  635:                     (!handled ? kSifRpcDebugFlagUnhandled : 0u) |
+  636:                     (copiedFallback ? kSifRpcDebugFlagFallbackCopy : 0u) |
+  637:                     (zeroedFallback ? kSifRpcDebugFlagFallbackZero : 0u);
+  638:                 fillRpcDebugPreview(rdram, sendBuf, sendSize, event.sendPreview, event.sendPreviewSize);
+  639:                 fillRpcDebugPreview(rdram, receiveBuffer, receiveSize, event.recvPreview, event.recvPreviewSize);
+  640:                 event.result = 0;
+  641: #if PS2X_ENABLE_IOP_RPC_TRACE
+  642:                 if ((event.flags & kSifRpcDebugFlagUnhandled) != 0u)
+  643:                 {
+  644:                     logUnhandledRpcTrace(event);
+  645:                 }
+  646: #endif
+  647:                 pushSifRpcDebugEvent(event);
+  648:             };
+  649: 
+  650:             setReturnS32(&parent, 0);
+  651:             if (endFunction == 0u || iopResult.callbackPolicy == ps2x::iop::CallbackPolicy::Suppress)
+  652:             {
+  653:                 completeClient(parent, endFunction != 0u);
+  654:                 return;
+  655:             }
+
+==============================================================================
+C. IOP ABI SELECTOR AND SERVICE OVERRIDES
+
+MATCH [selectRpcAbi]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\iop_service.h:28
+   25:         }
+   26:         virtual void reset() = 0;
+   27: 
+   28:         [[nodiscard]] virtual RpcAbi selectRpcAbi(const RpcAbiRequest &request) const
+   29:         {
+   30:             (void)request;
+   31:             return RpcAbi::RuntimeDefault;
+
+MATCH [selectRpcAbi]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\iop_subsystem.cpp:177
+  174:         m_impl->emulator.runEeCycles(eeCycles);
+  175:     }
+  176: 
+  177:     RpcAbi IopSubsystem::selectRpcAbi(const RpcAbiRequest &request) const
+  178:     {
+  179:         for (const auto &service : m_impl->coreServices)
+  180:         {
+
+MATCH [selectRpcAbi]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\iop_subsystem.cpp:183
+  180:         {
+  181:             if (service && m_impl->serviceActive(*service))
+  182:             {
+  183:                 const RpcAbi selected = service->selectRpcAbi(request);
+  184:                 if (selected != RpcAbi::RuntimeDefault)
+  185:                 {
+  186:                     return selected;
+
+MATCH [kLibSdSid]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\modules\libsd.cpp:10
+    7: {
+    8:     namespace
+    9:     {
+   10:         constexpr uint32_t kLibSdSid = 0x80000701u;
+   11: 
+   12:         class LibSdService final : public IopService
+   13:         {
+
+MATCH [kLibSdSid]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\modules\libsd.cpp:41
+   38: 
+   39:             [[nodiscard]] RpcResult handleRpc(const RpcRequest &request) override
+   40:             {
+   41:                 if (request.sid != kLibSdSid)
+   42:                 {
+   43:                     return {};
+   44:                 }
+
+MATCH [kLibSdSid]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\modules\libsd.cpp:58
+   55:             }
+   56: 
+   57:         private:
+   58:             inline static constexpr std::array<uint32_t, 1> kSids{kLibSdSid};
+   59:             inline static constexpr std::array<std::string_view, 1> kModuleAliases{"libsd"};
+   60: 
+   61:             IopHost &m_host;
+
+MATCH [0x80000701]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\src\modules\libsd.cpp:10
+    7: {
+    8:     namespace
+    9:     {
+   10:         constexpr uint32_t kLibSdSid = 0x80000701u;
+   11: 
+   12:         class LibSdService final : public IopService
+   13:         {
+
+MATCH [selectRpcAbi]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xIOP\include\ps2x\iop\iop_subsystem.h:33
+   30:         [[nodiscard]] int32_t findModuleByAddress(uint32_t iopAddress) const noexcept;
+   31:         void runEeCycles(uint64_t eeCycles) noexcept;
+   32: 
+   33:         [[nodiscard]] RpcAbi selectRpcAbi(const RpcAbiRequest &request) const;
+   34:         [[nodiscard]] bool canBindRpc(uint32_t sid) const noexcept;
+   35:         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request);
+   36:         void onSifTransfer(const SifTransfer &transfer);
+TOTAL MATCH BLOCKS: 8
+SEARCH ERRORS: 0
+
+==============================================================================
+D. GENERATED WRITE MACRO / TRACE IMPLEMENTATION
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2357
+ 2355:     try
+ 2356:     {
+ 2357:         m_memory.write32(vaddr, value);
+ 2358:         drainCompletedDmacHandlers(rdram);
+ 2359:     }
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2328
+ 2326: void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
+ 2327: {
+ 2328:     ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
+ 2329:     try
+ 2330:     {
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2341
+ 2339: void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
+ 2340: {
+ 2341:     ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
+ 2342:     try
+ 2343:     {
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2354
+ 2352: void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value)
+ 2353: {
+ 2354:     ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
+ 2355:     try
+ 2356:     {
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2368
+ 2366: void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
+ 2367: {
+ 2368:     ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
+ 2369:     try
+ 2370:     {
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2383
+ 2381:     alignas(16) uint64_t _parts[2];
+ 2382:     _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
+ 2383:     ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
+ 2384:     try
+ 2385:     {
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2406
+ 2404:     constexpr uint32_t GIF_CHCR = 0x1000A000u;
+ 2405: 
+ 2406:     ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
+ 2407:     m_memory.writeIORegister(D_PCR, dPcrValue);
+ 2408:     ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2408
+ 2406:     ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
+ 2407:     m_memory.writeIORegister(D_PCR, dPcrValue);
+ 2408:     ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+ 2409:     m_memory.writeIORegister(D_STAT, dStatValue);
+ 2410:     ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2410
+ 2408:     ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);
+ 2409:     m_memory.writeIORegister(D_STAT, dStatValue);
+ 2410:     ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+ 2411:     m_memory.writeIORegister(GIF_TADR, tadr);
+ 2412:     ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
+
+MATCH [ps2TraceGuestWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2412
+ 2410:     ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
+ 2411:     m_memory.writeIORegister(GIF_TADR, tadr);
+ 2412:     ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
+ 2413:     if (m_memory.tryProcessNativeGifImageUploadChain(m_gs, tadr, chcr))
+ 2414:     {
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:391
+  389:                     FAST_WRITE16(s2 + 0x08, wX0);
+  390:                     FAST_WRITE16(s2 + 0x0a, wY0);
+  391:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  392: 
+  393:                     s2 += 0x10u;
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:407
+  405:                     FAST_WRITE16(s2 + 0x08, wX1);
+  406:                     FAST_WRITE16(s2 + 0x0a, wY1);
+  407:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  408: 
+  409:                     s2 += 0x10u;
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:535
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:536
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:537
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:538
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+  540:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:588
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:589
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:590
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:591
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+  593:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:391
+  389:                     FAST_WRITE16(s2 + 0x08, wX0);
+  390:                     FAST_WRITE16(s2 + 0x0a, wY0);
+  391:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  392: 
+  393:                     s2 += 0x10u;
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:407
+  405:                     FAST_WRITE16(s2 + 0x08, wX1);
+  406:                     FAST_WRITE16(s2 + 0x0a, wY1);
+  407:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  408: 
+  409:                     s2 += 0x10u;
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:535
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:536
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:537
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:538
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+  540:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:588
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:589
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:590
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:591
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+  593:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:798
+  796:         mem.processPendingTransfers();
+  797: 
+  798:         ps2TraceGuestRangeWrite(rdram, dstAddr, totalImageBytes, "sceGsExecStoreImage", ctx);
+  799:         runtime->gs().consumeLocalToHostBytes(dst, totalImageBytes);
+  800:         runtime->guestFree(pktAddr);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:17
+   15:     {
+   16:         PS2Memory &mem = runtime->memory();
+   17:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   18:         mem.write32(REG_IPU_CMD, 0u);
+   19: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:18
+   16:         PS2Memory &mem = runtime->memory();
+   17:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   18:         mem.write32(REG_IPU_CMD, 0u);
+   19: 
+   20:         __m128i v;
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:35
+   33:         mem.write128(REG_IPU_IN_FIFO, v);
+   34: 
+   35:         mem.write32(REG_IPU_CMD, 0x50000000u);
+   36:         mem.write32(REG_IPU_CMD, 0x58000000u);
+   37: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:36
+   34: 
+   35:         mem.write32(REG_IPU_CMD, 0x50000000u);
+   36:         mem.write32(REG_IPU_CMD, 0x58000000u);
+   37: 
+   38:         v = runtime->Load128(rdram, ctx, VQVAL_BASE + 0x00u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:43
+   41:         mem.write128(REG_IPU_IN_FIFO, v);
+   42: 
+   43:         mem.write32(REG_IPU_CMD, 0x60000000u);
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:44
+   42: 
+   43:         mem.write32(REG_IPU_CMD, 0x60000000u);
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   46:         mem.write32(REG_IPU_CMD, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:45
+   43:         mem.write32(REG_IPU_CMD, 0x60000000u);
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   46:         mem.write32(REG_IPU_CMD, 0u);
+   47:         setReturnS32(ctx, 0);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:46
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   46:         mem.write32(REG_IPU_CMD, 0u);
+   47:         setReturnS32(ctx, 0);
+   48:     }
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:156
+  154:         if (copied != 0u)
+  155:         {
+  156:             ps2TraceGuestRangeWrite(rdram, destAddr, copied, "memcpy", ctx);
+  157:         }
+  158: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:194
+  192:         if (written != 0u)
+  193:         {
+  194:             ps2TraceGuestRangeWrite(rdram, destAddr, written, "memset", ctx);
+  195:         }
+  196: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:231
+  229:         if (written != 0u)
+  230:         {
+  231:             ps2TraceGuestRangeWrite(rdram, destAddr, written, "memclr", ctx);
+  232:         }
+  233: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:270
+  268:         if (copied != 0u)
+  269:         {
+  270:             ps2TraceGuestRangeWrite(rdram, destAddr, copied, "memmove", ctx);
+  271:         }
+  272: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:314
+  312:         {
+  313:             ::strcpy(hostDest, hostSrc);
+  314:             ps2TraceGuestRangeWrite(rdram, destAddr, static_cast<uint32_t>(::strlen(hostSrc) + 1u), "strcpy", ctx);
+  315:         }
+  316:         else
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:340
+  338:         {
+  339:             ::strncpy(hostDest, hostSrc, size);
+  340:             ps2TraceGuestRangeWrite(rdram, destAddr, size, "strncpy", ctx);
+  341:         }
+  342:         else
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:635
+  633:             if (writeGuestBytes(rdram, runtime, str_addr, reinterpret_cast<const uint8_t *>(rendered.c_str()), writeLen))
+  634:             {
+  635:                 ps2TraceGuestRangeWrite(rdram, str_addr, static_cast<uint32_t>(writeLen), "sprintf", ctx);
+  636:                 ret = static_cast<int>(rendered.size());
+  637:             }
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\LibC.cpp:679
+  677:                 if (writeGuestBytes(rdram, runtime, str_addr, output.data(), output.size()))
+  678:                 {
+  679:                     ps2TraceGuestRangeWrite(rdram, str_addr, static_cast<uint32_t>(output.size()), "snprintf", ctx);
+  680:                 }
+  681:                 else
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:1972
+ 1970:     }
+ 1971: 
+ 1972:     static void mpegGuestWrite32(uint8_t *rdram, uint32_t addr, uint32_t value)
+ 1973:     {
+ 1974:         if (uint8_t *p = getMemPtr(rdram, addr))
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2009
+ 2007:         const uint32_t innerSize = static_cast<uint32_t>(iVar2_signed) - 0x118u;
+ 2008: 
+ 2009:         mpegGuestWrite32(rdram, param_1 + 0x40, uVar3);
+ 2010: 
+ 2011:         const uint32_t a1_init = uVar3 + 0x118u;
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2012
+ 2010: 
+ 2011:         const uint32_t a1_init = uVar3 + 0x118u;
+ 2012:         mpegGuestWrite32(rdram, puVar4 + 0x0, a1_init);
+ 2013:         mpegGuestWrite32(rdram, puVar4 + 0x4, innerSize);
+ 2014:         mpegGuestWrite32(rdram, puVar4 + 0x8, a1_init);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2013
+ 2011:         const uint32_t a1_init = uVar3 + 0x118u;
+ 2012:         mpegGuestWrite32(rdram, puVar4 + 0x0, a1_init);
+ 2013:         mpegGuestWrite32(rdram, puVar4 + 0x4, innerSize);
+ 2014:         mpegGuestWrite32(rdram, puVar4 + 0x8, a1_init);
+ 2015:         mpegGuestWrite32(rdram, puVar4 + 0xC, a1_init);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2014
+ 2012:         mpegGuestWrite32(rdram, puVar4 + 0x0, a1_init);
+ 2013:         mpegGuestWrite32(rdram, puVar4 + 0x4, innerSize);
+ 2014:         mpegGuestWrite32(rdram, puVar4 + 0x8, a1_init);
+ 2015:         mpegGuestWrite32(rdram, puVar4 + 0xC, a1_init);
+ 2016: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2015
+ 2013:         mpegGuestWrite32(rdram, puVar4 + 0x4, innerSize);
+ 2014:         mpegGuestWrite32(rdram, puVar4 + 0x8, a1_init);
+ 2015:         mpegGuestWrite32(rdram, puVar4 + 0xC, a1_init);
+ 2016: 
+ 2017:         const uint32_t allocResult = runtime ? runtime->guestMalloc(0x600, 8u) : (uVar3 + 0x200u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2018
+ 2016: 
+ 2017:         const uint32_t allocResult = runtime ? runtime->guestMalloc(0x600, 8u) : (uVar3 + 0x200u);
+ 2018:         mpegGuestWrite32(rdram, uVar3 + 0x44, allocResult);
+ 2019: 
+ 2020:         // param_1[0..2] = 0; param_1[4..0xe] = 0xffffffff/0 as per decompilation
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2021
+ 2019: 
+ 2020:         // param_1[0..2] = 0; param_1[4..0xe] = 0xffffffff/0 as per decompilation
+ 2021:         mpegGuestWrite32(rdram, param_1 + 0x00, 0);
+ 2022:         mpegGuestWrite32(rdram, param_1 + 0x04, 0);
+ 2023:         mpegGuestWrite32(rdram, param_1 + 0x08, 0);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2022
+ 2020:         // param_1[0..2] = 0; param_1[4..0xe] = 0xffffffff/0 as per decompilation
+ 2021:         mpegGuestWrite32(rdram, param_1 + 0x00, 0);
+ 2022:         mpegGuestWrite32(rdram, param_1 + 0x04, 0);
+ 2023:         mpegGuestWrite32(rdram, param_1 + 0x08, 0);
+ 2024:         mpegGuestWrite64(rdram, param_1 + 0x10, 0xFFFFFFFFFFFFFFFFULL);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2023
+ 2021:         mpegGuestWrite32(rdram, param_1 + 0x00, 0);
+ 2022:         mpegGuestWrite32(rdram, param_1 + 0x04, 0);
+ 2023:         mpegGuestWrite32(rdram, param_1 + 0x08, 0);
+ 2024:         mpegGuestWrite64(rdram, param_1 + 0x10, 0xFFFFFFFFFFFFFFFFULL);
+ 2025:         mpegGuestWrite64(rdram, param_1 + 0x18, 0xFFFFFFFFFFFFFFFFULL);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2036
+ 2034:             0x48, 0xFC, 0x100, 0x104, 0x70, 0x90, 0xAC};
+ 2035:         for (unsigned off : s_zeroOffsets)
+ 2036:             mpegGuestWrite32(rdram, uVar3 + off, 0u);
+ 2037:         mpegGuestWrite64(rdram, uVar3 + 0x78, 0);
+ 2038:         mpegGuestWrite64(rdram, uVar3 + 0x88, 0);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2041
+ 2039: 
+ 2040:         mpegGuestWrite64(rdram, uVar3 + 0xF0, 0xFFFFFFFFFFFFFFFFULL);
+ 2041:         mpegGuestWrite32(rdram, uVar3 + 0x1C, 0x1209F8u);
+ 2042:         mpegGuestWrite32(rdram, uVar3 + 0x24, 0x120A08u);
+ 2043:         mpegGuestWrite32(rdram, uVar3 + 0xB0, 1u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2042
+ 2040:         mpegGuestWrite64(rdram, uVar3 + 0xF0, 0xFFFFFFFFFFFFFFFFULL);
+ 2041:         mpegGuestWrite32(rdram, uVar3 + 0x1C, 0x1209F8u);
+ 2042:         mpegGuestWrite32(rdram, uVar3 + 0x24, 0x120A08u);
+ 2043:         mpegGuestWrite32(rdram, uVar3 + 0xB0, 1u);
+ 2044:         mpegGuestWrite32(rdram, uVar3 + 0x9C, 0xFFFFFFFFu);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2043
+ 2041:         mpegGuestWrite32(rdram, uVar3 + 0x1C, 0x1209F8u);
+ 2042:         mpegGuestWrite32(rdram, uVar3 + 0x24, 0x120A08u);
+ 2043:         mpegGuestWrite32(rdram, uVar3 + 0xB0, 1u);
+ 2044:         mpegGuestWrite32(rdram, uVar3 + 0x9C, 0xFFFFFFFFu);
+ 2045:         mpegGuestWrite32(rdram, uVar3 + 0x80, 0xFFFFFFFFu);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2044
+ 2042:         mpegGuestWrite32(rdram, uVar3 + 0x24, 0x120A08u);
+ 2043:         mpegGuestWrite32(rdram, uVar3 + 0xB0, 1u);
+ 2044:         mpegGuestWrite32(rdram, uVar3 + 0x9C, 0xFFFFFFFFu);
+ 2045:         mpegGuestWrite32(rdram, uVar3 + 0x80, 0xFFFFFFFFu);
+ 2046:         mpegGuestWrite32(rdram, uVar3 + 0x94, 0xFFFFFFFFu);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2045
+ 2043:         mpegGuestWrite32(rdram, uVar3 + 0xB0, 1u);
+ 2044:         mpegGuestWrite32(rdram, uVar3 + 0x9C, 0xFFFFFFFFu);
+ 2045:         mpegGuestWrite32(rdram, uVar3 + 0x80, 0xFFFFFFFFu);
+ 2046:         mpegGuestWrite32(rdram, uVar3 + 0x94, 0xFFFFFFFFu);
+ 2047:         mpegGuestWrite32(rdram, uVar3 + 0x98, 0xFFFFFFFFu);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2046
+ 2044:         mpegGuestWrite32(rdram, uVar3 + 0x9C, 0xFFFFFFFFu);
+ 2045:         mpegGuestWrite32(rdram, uVar3 + 0x80, 0xFFFFFFFFu);
+ 2046:         mpegGuestWrite32(rdram, uVar3 + 0x94, 0xFFFFFFFFu);
+ 2047:         mpegGuestWrite32(rdram, uVar3 + 0x98, 0xFFFFFFFFu);
+ 2048: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2047
+ 2045:         mpegGuestWrite32(rdram, uVar3 + 0x80, 0xFFFFFFFFu);
+ 2046:         mpegGuestWrite32(rdram, uVar3 + 0x94, 0xFFFFFFFFu);
+ 2047:         mpegGuestWrite32(rdram, uVar3 + 0x98, 0xFFFFFFFFu);
+ 2048: 
+ 2049:         mpegGuestWrite32(rdram, 0x1717BCu, param_1);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2049
+ 2047:         mpegGuestWrite32(rdram, uVar3 + 0x98, 0xFFFFFFFFu);
+ 2048: 
+ 2049:         mpegGuestWrite32(rdram, 0x1717BCu, param_1);
+ 2050: 
+ 2051:         static const uint32_t s_refValues[] = {
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2055
+ 2053:             0x171AB8u, 0x171B20u, 0x171B88u, 0x171BF0u};
+ 2054:         for (unsigned i = 0; i < 9u; ++i)
+ 2055:             mpegGuestWrite32(rdram, 0x171800u + i * 4u, s_refValues[i]);
+ 2056: 
+ 2057:         uint32_t setDynamicRet = a1_init;
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2060
+ 2058:         if (uint8_t *p = getMemPtr(rdram, puVar4 + 8))
+ 2059:             setDynamicRet = *reinterpret_cast<uint32_t *>(p);
+ 2060:         mpegGuestWrite32(rdram, puVar4 + 12, setDynamicRet);
+ 2061: 
+ 2062:         setReturnU32(ctx, setDynamicRet);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2392
+ 2390:         }
+ 2391: 
+ 2392:         mpegGuestWrite32(rdram, mpegAddr + 0x00u, width);
+ 2393:         mpegGuestWrite32(rdram, mpegAddr + 0x04u, height);
+ 2394:         mpegGuestWrite32(rdram, mpegAddr + 0x08u, frameCount);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2393
+ 2391: 
+ 2392:         mpegGuestWrite32(rdram, mpegAddr + 0x00u, width);
+ 2393:         mpegGuestWrite32(rdram, mpegAddr + 0x04u, height);
+ 2394:         mpegGuestWrite32(rdram, mpegAddr + 0x08u, frameCount);
+ 2395: 
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2394
+ 2392:         mpegGuestWrite32(rdram, mpegAddr + 0x00u, width);
+ 2393:         mpegGuestWrite32(rdram, mpegAddr + 0x04u, height);
+ 2394:         mpegGuestWrite32(rdram, mpegAddr + 0x08u, frameCount);
+ 2395: 
+ 2396:         if (uint8_t *base = getMemPtr(rdram, mpegAddr))
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2526
+ 2524:         if (inner == 0u)
+ 2525:             return;
+ 2526:         mpegGuestWrite32(rdram, param_1 + 0x00u, 0u);
+ 2527:         mpegGuestWrite32(rdram, param_1 + 0x04u, 0u);
+ 2528:         mpegGuestWrite32(rdram, param_1 + 0x08u, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2527
+ 2525:             return;
+ 2526:         mpegGuestWrite32(rdram, param_1 + 0x00u, 0u);
+ 2527:         mpegGuestWrite32(rdram, param_1 + 0x04u, 0u);
+ 2528:         mpegGuestWrite32(rdram, param_1 + 0x08u, 0u);
+ 2529:         mpegGuestWrite32(rdram, inner + 0x00, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2528
+ 2526:         mpegGuestWrite32(rdram, param_1 + 0x00u, 0u);
+ 2527:         mpegGuestWrite32(rdram, param_1 + 0x04u, 0u);
+ 2528:         mpegGuestWrite32(rdram, param_1 + 0x08u, 0u);
+ 2529:         mpegGuestWrite32(rdram, inner + 0x00, 0u);
+ 2530:         mpegGuestWrite32(rdram, inner + 0x04, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2529
+ 2527:         mpegGuestWrite32(rdram, param_1 + 0x04u, 0u);
+ 2528:         mpegGuestWrite32(rdram, param_1 + 0x08u, 0u);
+ 2529:         mpegGuestWrite32(rdram, inner + 0x00, 0u);
+ 2530:         mpegGuestWrite32(rdram, inner + 0x04, 0u);
+ 2531:         mpegGuestWrite32(rdram, inner + 0x08, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2530
+ 2528:         mpegGuestWrite32(rdram, param_1 + 0x08u, 0u);
+ 2529:         mpegGuestWrite32(rdram, inner + 0x00, 0u);
+ 2530:         mpegGuestWrite32(rdram, inner + 0x04, 0u);
+ 2531:         mpegGuestWrite32(rdram, inner + 0x08, 0u);
+ 2532:         mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2531
+ 2529:         mpegGuestWrite32(rdram, inner + 0x00, 0u);
+ 2530:         mpegGuestWrite32(rdram, inner + 0x04, 0u);
+ 2531:         mpegGuestWrite32(rdram, inner + 0x08, 0u);
+ 2532:         mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
+ 2533:         mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2532
+ 2530:         mpegGuestWrite32(rdram, inner + 0x04, 0u);
+ 2531:         mpegGuestWrite32(rdram, inner + 0x08, 0u);
+ 2532:         mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
+ 2533:         mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
+ 2534:         mpegGuestWrite32(rdram, inner + 0xAC, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2533
+ 2531:         mpegGuestWrite32(rdram, inner + 0x08, 0u);
+ 2532:         mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
+ 2533:         mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
+ 2534:         mpegGuestWrite32(rdram, inner + 0xAC, 0u);
+ 2535:         mpegGuestWrite32(rdram, 0x171904u, 0u);
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2534
+ 2532:         mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
+ 2533:         mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
+ 2534:         mpegGuestWrite32(rdram, inner + 0xAC, 0u);
+ 2535:         mpegGuestWrite32(rdram, 0x171904u, 0u);
+ 2536:     }
+
+MATCH [WRITE32(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\MPEG.cpp:2535
+ 2533:         mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
+ 2534:         mpegGuestWrite32(rdram, inner + 0xAC, 0u);
+ 2535:         mpegGuestWrite32(rdram, 0x171904u, 0u);
+ 2536:     }
+ 2537: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Pad.cpp:639
+  637:         if (dmaStr)
+  638:         {
+  639:             ps2TraceGuestRangeWrite(rdram, dmaAddr, 32u, "scePadPortOpen", ctx);
+  640:             std::memset(dmaStr, 0, 32);
+  641:         }
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Pad.cpp:657
+  655:         }
+  656: 
+  657:         ps2TraceGuestRangeWrite(rdram, dataAddr, 32u, "scePadRead", ctx);
+  658:         if (!readPadPortData(port, slot, runtime, data, dataAddr))
+  659:         {
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Pad.cpp:946
+  944:             return;
+  945:         }
+  946:         ps2TraceGuestRangeWrite(rdram, dataAddr, kPad2ReadSize, "scePad2Read", ctx);
+  947:         std::memcpy(data, status + 2, kPad2ReadSize);
+  948:         setReturnS32(ctx, kPad2ReadSize);
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.cpp:210
+  208:             if ((!source && sizeBytes != 0u) || !canAccessEeRange(rdram, address, sizeBytes))
+  209:                 return false;
+  210:             ps2TraceGuestRangeWrite(rdram, address, sizeBytes, "SIF IOP-to-EE DMA", nullptr);
+  211:             const auto *bytes = static_cast<const uint8_t *>(source);
+  212:             for (uint32_t i = 0u; i < sizeBytes; ++i)
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\SIF.cpp:262
+  260:         }
+  261: 
+  262:         ps2TraceGuestRangeWrite(rdram, packetAddress, static_cast<uint32_t>(packetSize), "SIF command packet", nullptr);
+  263:         std::memcpy(first, packet, packetSize);
+  264: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\FileIO.cpp:126
+  124:         if (bytesRead > 0)
+  125:         {
+  126:             ps2TraceGuestRangeWrite(rdram, bufAddr, static_cast<uint32_t>(bytesRead), "fioRead", ctx);
+  127:         }
+  128: 
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\FileIO.cpp:379
+  377:         encodePs2Time(status.modified, guest.mtime);
+  378:         std::memcpy(ps2StatBuf, &guest, sizeof(guest));
+  379:         ps2TraceGuestRangeWrite(rdram, statBufAddr, sizeof(guest), "fioGetstat", ctx);
+  380:         setReturnS32(ctx, 0);
+  381:     }
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\System.cpp:971
+  969:             if (destPtr && srcPtr)
+  970:             {
+  971:                 ps2TraceGuestRangeWrite(rdram, dest, size, "syscallCopy", ctx);
+  972:                 std::memcpy(destPtr, srcPtr, size);
+  973:             }
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Runtime.h:13
+   11:         return;
+   12: 
+   13:     ps2TraceGuestRangeWrite(rdram, dst, static_cast<uint32_t>(size), "rpcCopyToRdram", nullptr);
+   14: 
+   15:     constexpr size_t kMaxRpcTransferBytes = 1u * 1024u * 1024u;
+
+MATCH [ps2TraceGuestRangeWrite]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\Helpers\Runtime.h:49
+   47:         return;
+   48: 
+   49:     ps2TraceGuestRangeWrite(rdram, dst, static_cast<uint32_t>(size), "rpcZeroRdram", nullptr);
+   50: 
+   51:     constexpr size_t kMaxRpcTransferBytes = 1u * 1024u * 1024u;
+TOTAL MATCH BLOCKS: 91
+SEARCH ERRORS: 0
+
+==============================================================================
+E. GENERATED RETURN-BUFFER AND SENTINEL REFERENCES
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\acceptablePos__FPC7Point4dfffffi_0x10aa50.cpp:524
+  523:     ctx->pc = 0x10ac2cu;
+  524:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 32); uint32_t aligned_addr = addr & ~3u; uint32_t offset = addr & 3u; uint32_t mem = READ32(aligned_addr); uint32_t shift = offset << 3; uint32_t keepMask = (offset == 0) ? 0u : (0xFFFFFFFFu << ((4u - offset) << 3)); uint32_t merged32 = (GPR_U32(ctx, 3) & keepMask) | (mem >> shift); uint64_t merged64 = (GPR_U64(ctx, 3) & 0xFFFFFFFF00000000ull) | (uint64_t)merged32; if (offset == 0) merged64 = (uint64_t)(int64_t)(int32_t)merged32; SET_GPR_U64(ctx, 3, merged64); }
+  525:     // 0x10ac30: 0xa8430003  swl         $v1, 0x3($v0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\acceptablePos__FPC7Point4dfffffi_0x10aa50.cpp:527
+  526:     ctx->pc = 0x10ac30u;
+  527:     { uint32_t addr = ADD32(GPR_U32(ctx, 2), 3); uint32_t aligned_addr = addr & ~3u; uint32_t offset = addr & 3u; uint32_t shift = (3u - offset) << 3; uint32_t mask = 0xFFFFFFFFu >> shift; uint32_t old_data = READ32(aligned_addr); uint32_t val = GPR_U32(ctx, 3); uint32_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE32(aligned_addr, new_data); }
+  528:     // 0x10ac34: 0xb8430000  swr         $v1, 0x0($v0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\acceptablePos__FPC7Point4dfffffi_0x10aa50.cpp:530
+  529:     ctx->pc = 0x10ac34u;
+  530:     { uint32_t addr = ADD32(GPR_U32(ctx, 2), 0); uint32_t aligned_addr = addr & ~3u; uint32_t offset = addr & 3u; uint32_t shift = offset << 3; uint32_t mask = 0xFFFFFFFFu << shift; uint32_t old_data = READ32(aligned_addr); uint32_t val = GPR_U32(ctx, 3); uint32_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE32(aligned_addr, new_data); }
+  531:     // 0x10ac38: 0x1000001c  b           . + 4 + (0x1C << 2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\acceptablePos__FPC7Point4dfffffi_0x10aa50.cpp:642
+  641:     ctx->pc = 0x10ac9cu;
+  642:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 32); uint32_t aligned_addr = addr & ~3u; uint32_t offset = addr & 3u; uint32_t mem = READ32(aligned_addr); uint32_t shift = offset << 3; uint32_t keepMask = (offset == 0) ? 0u : (0xFFFFFFFFu << ((4u - offset) << 3)); uint32_t merged32 = (GPR_U32(ctx, 2) & keepMask) | (mem >> shift); uint64_t merged64 = (GPR_U64(ctx, 2) & 0xFFFFFFFF00000000ull) | (uint64_t)merged32; if (offset == 0) merged64 = (uint64_t)(int64_t)(int32_t)merged32; SET_GPR_U64(ctx, 2, merged64); }
+  643:     // 0x10aca0: 0xa8620003  swl         $v0, 0x3($v1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\acceptablePos__FPC7Point4dfffffi_0x10aa50.cpp:645
+  644:     ctx->pc = 0x10aca0u;
+  645:     { uint32_t addr = ADD32(GPR_U32(ctx, 3), 3); uint32_t aligned_addr = addr & ~3u; uint32_t offset = addr & 3u; uint32_t shift = (3u - offset) << 3; uint32_t mask = 0xFFFFFFFFu >> shift; uint32_t old_data = READ32(aligned_addr); uint32_t val = GPR_U32(ctx, 2); uint32_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE32(aligned_addr, new_data); }
+  646:     // 0x10aca4: 0xb8620000  swr         $v0, 0x0($v1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\acceptablePos__FPC7Point4dfffffi_0x10aa50.cpp:648
+  647:     ctx->pc = 0x10aca4u;
+  648:     { uint32_t addr = ADD32(GPR_U32(ctx, 3), 0); uint32_t aligned_addr = addr & ~3u; uint32_t offset = addr & 3u; uint32_t shift = offset << 3; uint32_t mask = 0xFFFFFFFFu << shift; uint32_t old_data = READ32(aligned_addr); uint32_t val = GPR_U32(ctx, 2); uint32_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE32(aligned_addr, new_data); }
+  649:     // 0x10aca8: 0x26108600  addiu       $s0, $s0, -0x7A00
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addAttack__22DirectionalAttackGroupP17DirectionalAttack_0x1d2900.cpp:85
+   84:     ctx->pc = 0x1d2928u;
+   85:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+   86:     // 0x1d292c: 0x68a7000f  ldl         $a3, 0xF($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addAttack__22DirectionalAttackGroupP17DirectionalAttack_0x1d2900.cpp:91
+   90:     ctx->pc = 0x1d2930u;
+   91:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 7, (GPR_U64(ctx, 7) & keepMask) | (mem >> shift)); }
+   92:     // 0x1d2934: 0xb0830007  sdl         $v1, 0x7($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addAttack__22DirectionalAttackGroupP17DirectionalAttack_0x1d2900.cpp:94
+   93:     ctx->pc = 0x1d2934u;
+   94:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+   95:     // 0x1d2938: 0xb4830000  sdr         $v1, 0x0($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addAttack__22DirectionalAttackGroupP17DirectionalAttack_0x1d2900.cpp:97
+   96:     ctx->pc = 0x1d2938u;
+   97:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+   98:     // 0x1d293c: 0xb087000f  sdl         $a3, 0xF($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addAttack__22DirectionalAttackGroupP17DirectionalAttack_0x1d2900.cpp:100
+   99:     ctx->pc = 0x1d293cu;
+  100:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 15); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 7); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  101:     // 0x1d2940: 0xb4870008  sdr         $a3, 0x8($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addAttack__22DirectionalAttackGroupP17DirectionalAttack_0x1d2900.cpp:103
+  102:     ctx->pc = 0x1d2940u;
+  103:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 7); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  104:     // 0x1d2944: 0x8cc3006c  lw          $v1, 0x6C($a2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddChainToEndOfFrameQueue__10dmaManageriUiPFv_vT3_0x340a50.cpp:185
+  184:     ctx->pc = 0x340adcu;
+  185:     { int32_t divisor = GPR_S32(ctx, 4); int32_t dividend = GPR_S32(ctx, 3); if (divisor != 0) {     if (divisor == -1 && dividend == INT32_MIN) {         ctx->lo1 = (uint64_t)(int64_t)INT32_MIN; ctx->hi1 = 0;     } else {         ctx->lo1 = (uint64_t)(int64_t)(dividend / divisor);         ctx->hi1 = (uint64_t)(int64_t)(dividend % divisor);     } } else {     ctx->lo1 = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi1 = (uint64_t)(int64_t)dividend; } }
+  186:     // 0x340ae0: 0x451018  mult        $v0, $v0, $a1
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addCreateRequest__10ObjManager6eObjIdP7Point4dG8xyzAnglefP18envLevelObjectBaseP9ObjHand_0x183640.cpp:88
+   87:     ctx->pc = 0x18368cu;
+   88:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+   89:     // 0x183690: 0x8ce30008  lw          $v1, 0x8($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addCreateRequest__10ObjManager6eObjIdP7Point4dG8xyzAnglefP18envLevelObjectBaseP9ObjHand_0x183640.cpp:94
+   93:     ctx->pc = 0x183694u;
+   94:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+   95:     // 0x183698: 0xb7a20000  sdr         $v0, 0x0($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addCreateRequest__10ObjManager6eObjIdP7Point4dG8xyzAnglefP18envLevelObjectBaseP9ObjHand_0x183640.cpp:97
+   96:     ctx->pc = 0x183698u;
+   97:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+   98:     // 0x18369c: 0xc0d152e  jal         func_3454B8
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addCreateRequest__10ObjManager6eObjIdP7Point4dG8xyzAnglefP18envLevelObjectBaseP9ObjHand_0x183640.cpp:170
+  169:     ctx->pc = 0x1836d4u;
+  170:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+  171:     // 0x1836d8: 0x8fa40008  lw          $a0, 0x8($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addCreateRequest__10ObjManager6eObjIdP7Point4dG8xyzAnglefP18envLevelObjectBaseP9ObjHand_0x183640.cpp:176
+  175:     ctx->pc = 0x1836dcu;
+  176:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 55); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  177:     // 0x1836e0: 0xb6030030  sdr         $v1, 0x30($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addCreateRequest__10ObjManager6eObjIdP7Point4dG8xyzAnglefP18envLevelObjectBaseP9ObjHand_0x183640.cpp:179
+  178:     ctx->pc = 0x1836e0u;
+  179:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 48); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  180:     // 0x1836e4: 0xae040038  sw          $a0, 0x38($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddDMA__8movViBuf_0x34c970.cpp:208
+  207:     ctx->pc = 0x34ca04u;
+  208:     { int32_t divisor = GPR_S32(ctx, 6);    int32_t dividend = GPR_S32(ctx, 2);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  209:     // 0x34ca08: 0x8e020010  lw          $v0, 0x10($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddDMA__8movViBuf_0x34c970.cpp:223
+  222:     ctx->pc = 0x34ca18u;
+  223:     { int32_t divisor = GPR_S32(ctx, 6);    int32_t dividend = GPR_S32(ctx, 3);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  224:     // 0x34ca1c: 0xae020010  sw          $v0, 0x10($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddDMA__8movViBuf_0x34c970.cpp:238
+  237:     ctx->pc = 0x34ca2cu;
+  238:     { int32_t divisor = GPR_S32(ctx, 6);    int32_t dividend = GPR_S32(ctx, 4);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  239:     // 0x34ca30: 0x8e080050  lw          $t0, 0x50($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddDMA__8movViBuf_0x34c970.cpp:250
+  249:     ctx->pc = 0x34ca3cu;
+  250:     { int32_t divisor = GPR_S32(ctx, 8);    int32_t dividend = GPR_S32(ctx, 2);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  251:     // 0x34ca40: 0x1810  mfhi        $v1
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddDMA__8movViBuf_0x34c970.cpp:301
+  300:     ctx->pc = 0x34ca64u;
+  301:     { int32_t divisor = GPR_S32(ctx, 6);    int32_t dividend = GPR_S32(ctx, 2);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  302:     // 0x34ca68: 0x2404ffff  addiu       $a0, $zero, -0x1
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddDMA__8movViBuf_0x34c970.cpp:460
+  459:     ctx->pc = 0x34cb28u;
+  460:     { int32_t divisor = GPR_S32(ctx, 2);    int32_t dividend = GPR_S32(ctx, 5);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  461:     // 0x34cb2c: 0x50400001  beql        $v0, $zero, . + 4 + (0x1 << 2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addExpert__11ExpertTableP6Expert_0x128ea0.cpp:109
+  108:     ctx->pc = 0x128ed4u;
+  109:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 6, (GPR_U64(ctx, 6) & keepMask) | (mem >> shift)); }
+  110:     // 0x128ed8: 0xb0660007  sdl         $a2, 0x7($v1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addExpert__11ExpertTableP6Expert_0x128ea0.cpp:112
+  111:     ctx->pc = 0x128ed8u;
+  112:     { uint32_t addr = ADD32(GPR_U32(ctx, 3), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 6); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  113:     // 0x128edc: 0xe52821  addu        $a1, $a3, $a1
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addExpert__11ExpertTableP6Expert_0x128ea0.cpp:118
+  117:     ctx->pc = 0x128ee0u;
+  118:     { uint32_t addr = ADD32(GPR_U32(ctx, 3), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 6); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  119:     // 0x128ee4: 0x8c860004  lw          $a2, 0x4($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addHierToDrawList__8EngObj3DP4HierP16HierResourceInfoP10tRenderEnvP6MatrixT4_0x2f2d20.cpp:223
+  222:     ctx->pc = 0x2f2dccu;
+  223:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+  224:     // 0x2f2dd0: 0x68aa000f  ldl         $t2, 0xF($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addHierToDrawList__8EngObj3DP4HierP16HierResourceInfoP10tRenderEnvP6MatrixT4_0x2f2d20.cpp:229
+  228:     ctx->pc = 0x2f2dd4u;
+  229:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 10, (GPR_U64(ctx, 10) & keepMask) | (mem >> shift)); }
+  230:     // 0x2f2dd8: 0x8cb00010  lw          $s0, 0x10($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addHierToDrawList__8EngObj3DP4HierP16HierResourceInfoP10tRenderEnvP6MatrixT4_0x2f2d20.cpp:235
+  234:     ctx->pc = 0x2f2ddcu;
+  235:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  236:     // 0x2f2de0: 0xb4830000  sdr         $v1, 0x0($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addHierToDrawList__8EngObj3DP4HierP16HierResourceInfoP10tRenderEnvP6MatrixT4_0x2f2d20.cpp:238
+  237:     ctx->pc = 0x2f2de0u;
+  238:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  239:     // 0x2f2de4: 0xb08a000f  sdl         $t2, 0xF($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addHierToDrawList__8EngObj3DP4HierP16HierResourceInfoP10tRenderEnvP6MatrixT4_0x2f2d20.cpp:241
+  240:     ctx->pc = 0x2f2de4u;
+  241:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 15); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 10); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  242:     // 0x2f2de8: 0xb48a0008  sdr         $t2, 0x8($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addHierToDrawList__8EngObj3DP4HierP16HierResourceInfoP10tRenderEnvP6MatrixT4_0x2f2d20.cpp:244
+  243:     ctx->pc = 0x2f2de8u;
+  244:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 10); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  245:     // 0x2f2dec: 0xc1023  negu        $v0, $t4
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:105
+  104:     ctx->pc = 0x359ca0u;
+  105:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 9, (GPR_U64(ctx, 9) & keepMask) | (mem >> shift)); }
+  106:     // 0x359ca4: 0x68a2000f  ldl         $v0, 0xF($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:111
+  110:     ctx->pc = 0x359ca8u;
+  111:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+  112:     // 0x359cac: 0x68a30017  ldl         $v1, 0x17($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:117
+  116:     ctx->pc = 0x359cb0u;
+  117:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+  118:     // 0x359cb4: 0x68a4001f  ldl         $a0, 0x1F($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:123
+  122:     ctx->pc = 0x359cb8u;
+  123:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 24); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 4, (GPR_U64(ctx, 4) & keepMask) | (mem >> shift)); }
+  124:     // 0x359cbc: 0xb0e90007  sdl         $t1, 0x7($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:126
+  125:     ctx->pc = 0x359cbcu;
+  126:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 9); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  127:     // 0x359cc0: 0xb4e90000  sdr         $t1, 0x0($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:129
+  128:     ctx->pc = 0x359cc0u;
+  129:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 9); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  130:     // 0x359cc4: 0xb0e2000f  sdl         $v0, 0xF($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:132
+  131:     ctx->pc = 0x359cc4u;
+  132:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 15); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  133:     // 0x359cc8: 0xb4e20008  sdr         $v0, 0x8($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:135
+  134:     ctx->pc = 0x359cc8u;
+  135:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  136:     // 0x359ccc: 0xb0e30017  sdl         $v1, 0x17($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:138
+  137:     ctx->pc = 0x359cccu;
+  138:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 23); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  139:     // 0x359cd0: 0xb4e30010  sdr         $v1, 0x10($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:141
+  140:     ctx->pc = 0x359cd0u;
+  141:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  142:     // 0x359cd4: 0xb0e4001f  sdl         $a0, 0x1F($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:144
+  143:     ctx->pc = 0x359cd4u;
+  144:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 31); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 4); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  145:     // 0x359cd8: 0xb4e40018  sdr         $a0, 0x18($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:147
+  146:     ctx->pc = 0x359cd8u;
+  147:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 24); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 4); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  148:     // 0x359cdc: 0x68a90027  ldl         $t1, 0x27($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:153
+  152:     ctx->pc = 0x359ce0u;
+  153:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 32); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 9, (GPR_U64(ctx, 9) & keepMask) | (mem >> shift)); }
+  154:     // 0x359ce4: 0x68a2002f  ldl         $v0, 0x2F($a1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:159
+  158:     ctx->pc = 0x359ce8u;
+  159:     { uint32_t addr = ADD32(GPR_U32(ctx, 5), 40); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+  160:     // 0x359cec: 0xb0e90027  sdl         $t1, 0x27($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:162
+  161:     ctx->pc = 0x359cecu;
+  162:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 39); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 9); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  163:     // 0x359cf0: 0xb4e90020  sdr         $t1, 0x20($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:165
+  164:     ctx->pc = 0x359cf0u;
+  165:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 32); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 9); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  166:     // 0x359cf4: 0xb0e2002f  sdl         $v0, 0x2F($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:168
+  167:     ctx->pc = 0x359cf4u;
+  168:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 47); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  169:     // 0x359cf8: 0xb4e20028  sdr         $v0, 0x28($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:171
+  170:     ctx->pc = 0x359cf8u;
+  171:     { uint32_t addr = ADD32(GPR_U32(ctx, 7), 40); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  172:     // 0x359cfc: 0x90e20000  lbu         $v0, 0x0($a3)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddInstruction__14sysSoundSystemRC19sysSoundInstruction_0x359c60.cpp:195
+  194:     ctx->pc = 0x359d18u;
+  195:     { int32_t divisor = GPR_S32(ctx, 2);    int32_t dividend = GPR_S32(ctx, 3);    if (divisor != 0) {        if (divisor == -1 && dividend == INT32_MIN) {            ctx->lo = (uint64_t)(int64_t)INT32_MIN; ctx->hi = 0;        } else {            ctx->lo = (uint64_t)(int64_t)(dividend / divisor);            ctx->hi = (uint64_t)(int64_t)(dividend % divisor);        }    } else {        ctx->lo = (dividend < 0) ? 1ull : 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)dividend;    } }
+  196:     // 0x359d1c: 0x50400001  beql        $v0, $zero, . + 4 + (0x1 << 2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddStrip__16envMotionManagerP16envYPolysetStrip_0x339148.cpp:273
+  272:     ctx->pc = 0x3391fcu;
+  273:     { uint32_t addr = ADD32(GPR_U32(ctx, 3), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+  274:     // 0x339200: 0x8c660008  lw          $a2, 0x8($v1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddStrip__16envMotionManagerP16envYPolysetStrip_0x339148.cpp:279
+  278:     ctx->pc = 0x339204u;
+  279:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  280:     // 0x339208: 0xb4820000  sdr         $v0, 0x0($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AddStrip__16envMotionManagerP16envYPolysetStrip_0x339148.cpp:282
+  281:     ctx->pc = 0x339208u;
+  282:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  283:     // 0x33920c: 0x24a50001  addiu       $a1, $a1, 0x1
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addZoomTargetInfo__6SpiritRC16SpiritZoomTarget_0x1d9938.cpp:89
+   88:     ctx->pc = 0x1d9978u;
+   89:     { uint32_t addr = ADD32(GPR_U32(ctx, 6), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+   90:     // 0x1d997c: 0xb2020007  sdl         $v0, 0x7($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addZoomTargetInfo__6SpiritRC16SpiritZoomTarget_0x1d9938.cpp:92
+   91:     ctx->pc = 0x1d997cu;
+   92:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+   93:     // 0x1d9980: 0xb6020000  sdr         $v0, 0x0($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\addZoomTargetInfo__6SpiritRC16SpiritZoomTarget_0x1d9938.cpp:95
+   94:     ctx->pc = 0x1d9980u;
+   95:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+   96:     // 0x1d9984: 0x8f82d0c8  lw          $v0, -0x2F38($gp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\AmbientBirdFeathersEffect__10SfxManagerP7Point4dP8Vector3dT2T2ffP10EngObjBaseUcUcUc_0x240000.cpp:368
+  367:     ctx->pc = 0x240164u;
+  368:     { uint32_t divisor = GPR_U32(ctx, 2); if (divisor != 0) { ctx->lo = (uint64_t)(int64_t)(int32_t)(GPR_U32(ctx, 9) / divisor); ctx->hi = (uint64_t)(int64_t)(int32_t)(GPR_U32(ctx, 9) % divisor); } else { ctx->lo = 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)(int32_t)GPR_U32(ctx,9); } }
+  369:     // 0x240168: 0x50400001  beql        $v0, $zero, . + 4 + (0x1 << 2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ambient_checkThreatDistance__FP7Ambientf_0x1f1420.cpp:2082
+ 2081:     ctx->pc = 0x1f19d8u;
+ 2082:     { uint32_t divisor = GPR_U32(ctx, 2); if (divisor != 0) { ctx->lo = (uint64_t)(int64_t)(int32_t)(GPR_U32(ctx, 4) / divisor); ctx->hi = (uint64_t)(int64_t)(int32_t)(GPR_U32(ctx, 4) % divisor); } else { ctx->lo = 0xFFFFFFFFFFFFFFFFull; ctx->hi = (uint64_t)(int64_t)(int32_t)GPR_U32(ctx,4); } }
+ 2083:     // 0x1f19dc: 0x50400001  beql        $v0, $zero, . + 4 + (0x1 << 2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:194
+  193:     ctx->pc = 0x19a714u;
+  194:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+  195:     // 0x19a718: 0x6a03000f  ldl         $v1, 0xF($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:200
+  199:     ctx->pc = 0x19a71cu;
+  200:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+  201:     // 0x19a720: 0x6a040017  ldl         $a0, 0x17($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:206
+  205:     ctx->pc = 0x19a724u;
+  206:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 4, (GPR_U64(ctx, 4) & keepMask) | (mem >> shift)); }
+  207:     // 0x19a728: 0x6a05001f  ldl         $a1, 0x1F($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:212
+  211:     ctx->pc = 0x19a72cu;
+  212:     { uint32_t addr = ADD32(GPR_U32(ctx, 16), 24); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 5, (GPR_U64(ctx, 5) & keepMask) | (mem >> shift)); }
+  213:     // 0x19a730: 0xb2220ceb  sdl         $v0, 0xCEB($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:215
+  214:     ctx->pc = 0x19a730u;
+  215:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3307); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  216:     // 0x19a734: 0xb6220ce4  sdr         $v0, 0xCE4($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:218
+  217:     ctx->pc = 0x19a734u;
+  218:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3300); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  219:     // 0x19a738: 0xb2230cf3  sdl         $v1, 0xCF3($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:221
+  220:     ctx->pc = 0x19a738u;
+  221:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3315); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  222:     // 0x19a73c: 0xb6230cec  sdr         $v1, 0xCEC($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:224
+  223:     ctx->pc = 0x19a73cu;
+  224:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3308); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  225:     // 0x19a740: 0xb2240cfb  sdl         $a0, 0xCFB($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:227
+  226:     ctx->pc = 0x19a740u;
+  227:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3323); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 4); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  228:     // 0x19a744: 0xb6240cf4  sdr         $a0, 0xCF4($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:230
+  229:     ctx->pc = 0x19a744u;
+  230:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3316); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 4); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  231:     // 0x19a748: 0xb2250d03  sdl         $a1, 0xD03($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:233
+  232:     ctx->pc = 0x19a748u;
+  233:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3331); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 5); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  234:     // 0x19a74c: 0xb6250cfc  sdr         $a1, 0xCFC($s1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\anmcmd_gotoNextHeader__FP9ObjHandleP10HeaderCase_0x19a680.cpp:236
+  235:     ctx->pc = 0x19a74cu;
+  236:     { uint32_t addr = ADD32(GPR_U32(ctx, 17), 3324); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 5); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  237:     // 0x19a750: 0x8e020004  lw          $v0, 0x4($s0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ApplyAccel__15GenericParticlef_0x312e40.cpp:49
+   48:     ctx->pc = 0x312e60u;
+   49:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 48); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+   50:     // 0x312e64: 0x8c830038  lw          $v1, 0x38($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ApplyAccel__15GenericParticlef_0x312e40.cpp:55
+   54:     ctx->pc = 0x312e68u;
+   55:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+   56:     // 0x312e6c: 0xb7a20000  sdr         $v0, 0x0($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ApplyAccel__15GenericParticlef_0x312e40.cpp:58
+   57:     ctx->pc = 0x312e6cu;
+   58:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+   59:     // 0x312e70: 0xafa30008  sw          $v1, 0x8($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ApplyAccel__4Leaff_0x315298.cpp:37
+   36:     ctx->pc = 0x3152a8u;
+   37:     { uint32_t addr = ADD32(GPR_U32(ctx, 4), 80); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 2) & keepMask) | (mem >> shift)); }
+   38:     // 0x3152ac: 0x8c830058  lw          $v1, 0x58($a0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ApplyAccel__4Leaff_0x315298.cpp:43
+   42:     ctx->pc = 0x3152b0u;
+   43:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+   44:     // 0x3152b4: 0xb7a20000  sdr         $v0, 0x0($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\ApplyAccel__4Leaff_0x315298.cpp:46
+   45:     ctx->pc = 0x3152b4u;
+   46:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 2); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+   47:     // 0x3152b8: 0xafa30008  sw          $v1, 0x8($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Apply__12RippleEffectP10EffectInfo_0x311b58.cpp:614
+  613:     ctx->pc = 0x311dd0u;
+  614:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 64); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+  615:     // 0x311dd4: 0x8fa40048  lw          $a0, 0x48($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Apply__12RippleEffectP10EffectInfo_0x311b58.cpp:620
+  619:     ctx->pc = 0x311dd8u;
+  620:     { uint32_t addr = ADD32(GPR_U32(ctx, 6), 23); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  621:     // 0x311ddc: 0xb4c30010  sdr         $v1, 0x10($a2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Apply__12RippleEffectP10EffectInfo_0x311b58.cpp:623
+  622:     ctx->pc = 0x311ddcu;
+  623:     { uint32_t addr = ADD32(GPR_U32(ctx, 6), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  624:     // 0x311de0: 0xacc40018  sw          $a0, 0x18($a2)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Apply__14AxisWaveEffectP10EffectInfo_0x311e58.cpp:459
+  458:     ctx->pc = 0x31200cu;
+  459:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 48); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 3, (GPR_U64(ctx, 3) & keepMask) | (mem >> shift)); }
+  460:     // 0x312010: 0x8fa40038  lw          $a0, 0x38($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Apply__14AxisWaveEffectP10EffectInfo_0x311e58.cpp:465
+  464:     ctx->pc = 0x312014u;
+  465:     { uint32_t addr = ADD32(GPR_U32(ctx, 2), 23); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  466:     // 0x312018: 0xb4430010  sdr         $v1, 0x10($v0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\Apply__14AxisWaveEffectP10EffectInfo_0x311e58.cpp:468
+  467:     ctx->pc = 0x312018u;
+  468:     { uint32_t addr = ADD32(GPR_U32(ctx, 2), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 3); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  469:     // 0x31201c: 0xac440018  sw          $a0, 0x18($v0)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:107
+  106:     ctx->pc = 0x1e4984u;
+  107:     { uint32_t addr = ADD32(GPR_U32(ctx, 9), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 6, (GPR_U64(ctx, 6) & keepMask) | (mem >> shift)); }
+  108:     // 0x1e4988: 0x6927000f  ldl         $a3, 0xF($t1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:113
+  112:     ctx->pc = 0x1e498cu;
+  113:     { uint32_t addr = ADD32(GPR_U32(ctx, 9), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 7, (GPR_U64(ctx, 7) & keepMask) | (mem >> shift)); }
+  114:     // 0x1e4990: 0x69280017  ldl         $t0, 0x17($t1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:119
+  118:     ctx->pc = 0x1e4994u;
+  119:     { uint32_t addr = ADD32(GPR_U32(ctx, 9), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 8, (GPR_U64(ctx, 8) & keepMask) | (mem >> shift)); }
+  120:     // 0x1e4998: 0xb3a60007  sdl         $a2, 0x7($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:122
+  121:     ctx->pc = 0x1e4998u;
+  122:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 7); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 6); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  123:     // 0x1e499c: 0xb7a60000  sdr         $a2, 0x0($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:125
+  124:     ctx->pc = 0x1e499cu;
+  125:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 6); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  126:     // 0x1e49a0: 0xb3a7000f  sdl         $a3, 0xF($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:128
+  127:     ctx->pc = 0x1e49a0u;
+  128:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 15); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 7); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  129:     // 0x1e49a4: 0xb7a70008  sdr         $a3, 0x8($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:131
+  130:     ctx->pc = 0x1e49a4u;
+  131:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 7); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  132:     // 0x1e49a8: 0xb3a80017  sdl         $t0, 0x17($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:134
+  133:     ctx->pc = 0x1e49a8u;
+  134:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 23); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 8); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  135:     // 0x1e49ac: 0xb7a80010  sdr         $t0, 0x10($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:137
+  136:     ctx->pc = 0x1e49acu;
+  137:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 16); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 8); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  138:     // 0x1e49b0: 0x6926001f  ldl         $a2, 0x1F($t1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:143
+  142:     ctx->pc = 0x1e49b4u;
+  143:     { uint32_t addr = ADD32(GPR_U32(ctx, 9), 24); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 6, (GPR_U64(ctx, 6) & keepMask) | (mem >> shift)); }
+  144:     // 0x1e49b8: 0x8d270020  lw          $a3, 0x20($t1)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:149
+  148:     ctx->pc = 0x1e49bcu;
+  149:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 31); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 6); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  150:     // 0x1e49c0: 0xb7a60018  sdr         $a2, 0x18($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:152
+  151:     ctx->pc = 0x1e49c0u;
+  152:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 24); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = offset << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull << shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 6); uint64_t new_data = (old_data & ~mask) | ((val << shift) & mask); WRITE64(aligned_addr, new_data); }
+  153:     // 0x1e49c4: 0xafa70020  sw          $a3, 0x20($sp)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:164
+  163:     ctx->pc = 0x1e49d0u;
+  164:     { uint32_t addr = ADD32(GPR_U32(ctx, 14), 0); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 10, (GPR_U64(ctx, 10) & keepMask) | (mem >> shift)); }
+  165:     // 0x1e49d4: 0x69cc000f  ldl         $t4, 0xF($t6)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:170
+  169:     ctx->pc = 0x1e49d8u;
+  170:     { uint32_t addr = ADD32(GPR_U32(ctx, 14), 8); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint64_t mem = READ64(aligned_addr); uint32_t shift = offset << 3; uint64_t keepMask = (offset == 0) ? 0ull : (0xFFFFFFFFFFFFFFFFull << ((8u - offset) << 3)); SET_GPR_U64(ctx, 12, (GPR_U64(ctx, 12) & keepMask) | (mem >> shift)); }
+  171:     // 0x1e49dc: 0x8dcd0010  lw          $t5, 0x10($t6)
+
+MATCH [0xFFFFFFFF]: D:\Games\MarkOfKriRecomp\native\generated\full_table_candidate\generated\arrowGetStickJointOnActor__FP6MscobjP5Actor_0x1e4928.cpp:176
+  175:     ctx->pc = 0x1e49e0u;
+  176:     { uint32_t addr = ADD32(GPR_U32(ctx, 29), 55); uint32_t aligned_addr = addr & ~7u; uint32_t offset = addr & 7u; uint32_t shift = (7u - offset) << 3; uint64_t mask = 0xFFFFFFFFFFFFFFFFull >> shift; uint64_t old_data = READ64(aligned_addr); uint64_t val = GPR_U64(ctx, 10); uint64_t new_data = (old_data & ~mask) | ((val >> shift) & mask); WRITE64(aligned_addr, new_data); }
+  177:     // 0x1e49e4: 0xb7aa0030  sdr         $t2, 0x30($sp)
+TOTAL MATCH BLOCKS: 100
+SEARCH ERRORS: 0
+
+==============================================================================
+F. DIRECT RDRAM WRITE PATHS
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1343
+ 1341:         {
+ 1342:             const uint64_t zero = 0u;
+ 1343:             std::memcpy(m_rdram + physical, &zero, sizeof(zero));
+ 1344:         }
+ 1345:     }
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:1933
+ 1931:             if (m_rdram && physical <= PS2_RAM_SIZE - sizeof(uint64_t))
+ 1932:             {
+ 1933:                 std::memcpy(m_rdram + physical, &m_vsyncTick, sizeof(m_vsyncTick));
+ 1934:             }
+ 1935:         }
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\EeScheduler.cpp:2041
+ 2039:         return;
+ 2040:     }
+ 2041:     std::memcpy(m_rdram + physical, &value, sizeof(value));
+ 2042: }
+ 2043: 
+
+MATCH [memset(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:327
+  325:                 if (bytes > 0)
+  326:                 {
+  327:                     std::memset(rdram + offset, 0, bytes);
+  328:                 }
+  329: 
+
+MATCH [memset(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:419
+  417:         if (uint8_t *toc = getMemPtr(rdram, tocAddr))
+  418:         {
+  419:             std::memset(toc, 0, 1024);
+  420:         }
+  421:         setReturnS32(ctx, 1);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:417
+  415:     {
+  416:         uint32_t tocAddr = getRegU32(ctx, 4);
+  417:         if (uint8_t *toc = getMemPtr(rdram, tocAddr))
+  418:         {
+  419:             std::memset(toc, 0, 1024);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:441
+  439:         uint32_t lsn = getRegU32(ctx, 4);
+  440:         uint32_t posAddr = getRegU32(ctx, 5);
+  441:         uint8_t *pos = getMemPtr(rdram, posAddr);
+  442:         if (!pos)
+  443:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:502
+  500:         for (int i = 0; i < 64; ++i)
+  501:         {
+  502:             uint32_t *entry = reinterpret_cast<uint32_t *>(getMemPtr(rdram, chainAddr + (i * 16)));
+  503:             if (!entry)
+  504:             {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:540
+  538:     {
+  539:         uint32_t clockAddr = getRegU32(ctx, 4);
+  540:         uint8_t *clockData = getMemPtr(rdram, clockAddr);
+  541:         if (!clockData)
+  542:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:763
+  761:         void finishCdStRead(uint8_t *rdram, R5900Context *ctx, const CdStReadContinuation &state, int32_t error)
+  762:         {
+  763:             if (int32_t *errorOut = reinterpret_cast<int32_t *>(getMemPtr(rdram, state.errorAddress)); errorOut)
+  764:             {
+  765:                 *errorOut = error;
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:915
+  913:         state.errorAddress = errorAddress;
+  914: 
+  915:         if (int32_t *errorOut = reinterpret_cast<int32_t *>(getMemPtr(rdram, errorAddress)); errorOut)
+  916:         {
+  917:             *errorOut = 0;
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp:1033
+ 1031:     {
+ 1032:         uint32_t statusPtr = getRegU32(ctx, 5);
+ 1033:         if (uint32_t *status = reinterpret_cast<uint32_t *>(getMemPtr(rdram, statusPtr)); status)
+ 1034:         {
+ 1035:             *status = 0;
+
+MATCH [memset(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:300
+  298:                 if (bytes > 0)
+  299:                 {
+  300:                     std::memset(rdram + offset, 0, bytes);
+  301:                 }
+  302: 
+
+MATCH [memset(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:392
+  390:         if (uint8_t *toc = getMemPtr(rdram, tocAddr))
+  391:         {
+  392:             std::memset(toc, 0, 1024);
+  393:         }
+  394:         setReturnS32(ctx, 1);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:390
+  388:     {
+  389:         uint32_t tocAddr = getRegU32(ctx, 4);
+  390:         if (uint8_t *toc = getMemPtr(rdram, tocAddr))
+  391:         {
+  392:             std::memset(toc, 0, 1024);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:414
+  412:         uint32_t lsn = getRegU32(ctx, 4);
+  413:         uint32_t posAddr = getRegU32(ctx, 5);
+  414:         uint8_t *pos = getMemPtr(rdram, posAddr);
+  415:         if (!pos)
+  416:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:475
+  473:         for (int i = 0; i < 64; ++i)
+  474:         {
+  475:             uint32_t *entry = reinterpret_cast<uint32_t *>(getMemPtr(rdram, chainAddr + (i * 16)));
+  476:             if (!entry)
+  477:             {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:513
+  511:     {
+  512:         uint32_t clockAddr = getRegU32(ctx, 4);
+  513:         uint8_t *clockData = getMemPtr(rdram, clockAddr);
+  514:         if (!clockData)
+  515:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:736
+  734:         void finishCdStRead(uint8_t *rdram, R5900Context *ctx, const CdStReadContinuation &state, int32_t error)
+  735:         {
+  736:             if (int32_t *errorOut = reinterpret_cast<int32_t *>(getMemPtr(rdram, state.errorAddress)); errorOut)
+  737:             {
+  738:                 *errorOut = error;
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:888
+  886:         state.errorAddress = errorAddress;
+  887: 
+  888:         if (int32_t *errorOut = reinterpret_cast<int32_t *>(getMemPtr(rdram, errorAddress)); errorOut)
+  889:         {
+  890:             *errorOut = 0;
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\CD.cpp.bak_cd_iop_20261130_060751:1006
+ 1004:     {
+ 1005:         uint32_t statusPtr = getRegU32(ctx, 5);
+ 1006:         if (uint32_t *status = reinterpret_cast<uint32_t *>(getMemPtr(rdram, statusPtr)); status)
+ 1007:         {
+ 1008:             *status = 0;
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Compatibility.cpp:114
+  112:             {
+  113:                 const uint32_t out = static_cast<uint32_t>(ch);
+  114:                 std::memcpy(dst, &out, sizeof(out));
+  115:             }
+  116:         }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Compatibility.cpp:111
+  109:         if (wcAddr != 0u)
+  110:         {
+  111:             if (uint8_t *dst = getMemPtr(rdram, wcAddr))
+  112:             {
+  113:                 const uint32_t out = static_cast<uint32_t>(ch);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\DMA.cpp:65
+   63:         {
+   64:             std::lock_guard<std::mutex> lock(g_dmaEnvMutex);
+   65:             std::memcpy(dst, &g_dmaCurrentEnv, sizeof(g_dmaCurrentEnv));
+   66:         }
+   67:         setReturnU32(ctx, envAddr);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\DMA.cpp:91
+   89: 
+   90:         SceDmaEnv env{};
+   91:         std::memcpy(&env, src, sizeof(env));
+   92: 
+   93:         if (env.sts >= kStsTable.size())
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\DMA.cpp:62
+   60:     {
+   61:         const uint32_t envAddr = getRegU32(ctx, 4);
+   62:         if (uint8_t *dst = getMemPtr(rdram, envAddr))
+   63:         {
+   64:             std::lock_guard<std::mutex> lock(g_dmaEnvMutex);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:47
+   45: 
+   46:         int32_t semaphoreId = -1;
+   47:         std::memcpy(&semaphoreId, idAddress, sizeof(semaphoreId));
+   48: 
+   49:         if (semaphoreId == -1)
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:52
+   50:         {
+   51:             semaphoreId = runtime->eeScheduler().createSemaphore(1, 1, 0u, 0u);
+   52:             std::memcpy(idAddress, &semaphoreId, sizeof(semaphoreId));
+   53:         }
+   54: 
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:78
+   76: 
+   77:         int32_t semaphoreId = -1;
+   78:         std::memcpy(&semaphoreId, idAddress, sizeof(semaphoreId));
+   79: 
+   80:         SET_GPR_U32(ctx, 4, static_cast<uint32_t>(semaphoreId));
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:148
+  146: 
+  147:             const uint32_t ready = 0u;
+  148:             std::memcpy(argPtr, &ready, sizeof(ready));
+  149:         }
+  150: 
+
+MATCH [memset(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:94
+   92:         if (uint8_t *statBuf = getMemPtr(rdram, statAddr))
+   93:         {
+   94:             std::memset(statBuf, 0, 128);
+   95:             setReturnS32(ctx, 0);
+   96:             return;
+
+MATCH [memset(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:185
+  183: 
+  184:         // Minimal fake stat payload: zeroed structure indicates a valid, readable file.
+  185:         std::memset(statBuf, 0, 128);
+  186:         setReturnS32(ctx, 0);
+  187:     }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:39
+   37: 
+   38:         constexpr uint32_t kFileSystemSemaphoreIdAddress = 0x0040DBCCu;
+   39:         uint8_t *idAddress = getMemPtr(rdram, kFileSystemSemaphoreIdAddress);
+   40:         if (idAddress == nullptr)
+   41:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:70
+   68: 
+   69:         constexpr uint32_t kFileSystemSemaphoreIdAddress = 0x0040DBCCu;
+   70:         uint8_t *idAddress = getMemPtr(rdram, kFileSystemSemaphoreIdAddress);
+   71:         if (idAddress == nullptr)
+   72:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:92
+   90:     {
+   91:         uint32_t statAddr = getRegU32(ctx, 5);
+   92:         if (uint8_t *statBuf = getMemPtr(rdram, statAddr))
+   93:         {
+   94:             std::memset(statBuf, 0, 128);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:140
+  138:         if (cmd == 1 && argAddr != 0u)
+  139:         {
+  140:             uint8_t *argPtr = getMemPtr(rdram, argAddr);
+  141:             if (!argPtr)
+  142:             {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\FileIO.cpp:177
+  175:     {
+  176:         const uint32_t statAddr = getRegU32(ctx, 5);
+  177:         uint8_t *statBuf = getMemPtr(rdram, statAddr);
+  178:         if (!statBuf)
+  179:         {
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:65
+   63:                         q[10] = (2ULL << 58) | (kClutQwc & 0x7FFF) | (1ULL << 15);
+   64:                         q[11] = 0ULL;
+   65:                         std::memcpy(pkt + 12u * 8u, clutData, 64u);
+   66:                         constexpr uint32_t GIF_CHANNEL = 0x1000A000;
+   67:                         constexpr uint32_t CHCR_STR_MODE0 = 0x101u;
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:134
+  132:             const uint8_t *src = getConstMemPtr(rdram, glyphSrc);
+  133:             if (dst && src)
+  134:                 std::memcpy(dst, src, 0x2010u);
+  135:         }
+  136: 
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:151
+  149:                 const uint8_t *src = getConstMemPtr(rdram, kernSrc);
+  150:                 if (dst && src)
+  151:                     std::memcpy(dst, src, 0xc400u);
+  152:             }
+  153:         }
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:210
+  208:                     q[10] = (2ULL << 58) | (imageQwc & 0x7FFF) | (1ULL << 15);
+  209:                     q[11] = 0ULL;
+  210:                     std::memcpy(pkt + 12 * 8, imgSrc, imageBytes);
+  211: 
+  212:                     constexpr uint32_t GIF_CHANNEL = 0x1000A000;
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:517
+  515:         uint8_t *frameVa = getMemPtr(rdram, frame + 0x8f8u);
+  516:         if (callerVa && frameVa)
+  517:             std::memcpy(frameVa, callerVa, 64u);
+  518: 
+  519:         SET_GPR_U32(ctx, 4, frame + 0x20u);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:532
+  530:         uint32_t scrHeight = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b5c)));
+  531: 
+  532:         std::memcpy(&ctx->f[12], &defaultSclxBits, sizeof(float));
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:533
+  531: 
+  532:         std::memcpy(&ctx->f[12], &defaultSclxBits, sizeof(float));
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:585
+  583:         uint32_t defaultFontId = FAST_READ32(gp + static_cast<uint32_t>(static_cast<int32_t>(-0x7b58)));
+  584: 
+  585:         std::memcpy(&ctx->f[12], &defaultSclxBits, sizeof(float));
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:586
+  584: 
+  585:         std::memcpy(&ctx->f[12], &defaultSclxBits, sizeof(float));
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:662
+  660:         const uint32_t gp = getRegU32(ctx, 28);
+  661:         uint32_t sclx_bits, scly_bits;
+  662:         std::memcpy(&sclx_bits, &ctx->f[12], sizeof(float));
+  663:         std::memcpy(&scly_bits, &ctx->f[13], sizeof(float));
+  664:         writeU32AtGp(rdram, gp, -0x7b54, sclx_bits);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:663
+  661:         uint32_t sclx_bits, scly_bits;
+  662:         std::memcpy(&sclx_bits, &ctx->f[12], sizeof(float));
+  663:         std::memcpy(&scly_bits, &ctx->f[13], sizeof(float));
+  664:         writeU32AtGp(rdram, gp, -0x7b54, sclx_bits);
+  665:         writeU32AtGp(rdram, gp, -0x7b50, scly_bits);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:9
+    7:     {
+    8:         const uint32_t addr = gp + static_cast<uint32_t>(offset);
+    9:         if (uint8_t *p = getMemPtr(rdram, addr))
+   10:             *reinterpret_cast<uint32_t *>(p) = value;
+   11:     }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:47
+   45:                 if (pktAddr != 0u)
+   46:                 {
+   47:                     uint8_t *pkt = getMemPtr(rdram, pktAddr);
+   48:                     if (pkt)
+   49:                     {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:112
+  110:         {
+  111:             pointsize = raw8 - 0x40000000u;
+  112:             if (uint8_t *p = getMemPtr(rdram, kFontBase + fontOff + 0x20u))
+  113:                 *reinterpret_cast<uint32_t *>(p) = 1u;
+  114:         }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:117
+  115:         else
+  116:         {
+  117:             if (uint8_t *p = getMemPtr(rdram, kFontBase + fontOff + 0x20u))
+  118:                 *reinterpret_cast<uint32_t *>(p) = 0u;
+  119:         }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:126
+  124:         uint32_t glyphSrc = fontDataAddr + static_cast<uint32_t>(fontDataSz) + 0x10u;
+  125:         uint32_t glyphAlloc = runtime->guestMalloc(0x2010u, 0x40u);
+  126:         if (uint8_t *p = getMemPtr(rdram, kFontBase + fontOff))
+  127:             *reinterpret_cast<uint32_t *>(p) = glyphAlloc;
+  128: 
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:131
+  129:         if (glyphAlloc != 0u)
+  130:         {
+  131:             uint8_t *dst = getMemPtr(rdram, glyphAlloc);
+  132:             const uint8_t *src = getConstMemPtr(rdram, glyphSrc);
+  133:             if (dst && src)
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:145
+  143:             uint32_t kernAlloc = runtime->guestMalloc(0xc400u, 0x40u);
+  144:             if (glyphAlloc != 0u)
+  145:                 *reinterpret_cast<uint32_t *>(getMemPtr(rdram, glyphAlloc + 0x2000u)) = kernAlloc;
+  146:             if (kernAlloc != 0u)
+  147:             {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:148
+  146:             if (kernAlloc != 0u)
+  147:             {
+  148:                 uint8_t *dst = getMemPtr(rdram, kernAlloc);
+  149:                 const uint8_t *src = getConstMemPtr(rdram, kernSrc);
+  150:                 if (dst && src)
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:157
+  155:         auto writeFontField = [&](uint32_t off, uint32_t val)
+  156:         {
+  157:             if (uint8_t *p = getMemPtr(rdram, kFontBase + fontOff + off))
+  158:                 *reinterpret_cast<uint32_t *>(p) = val;
+  159:         };
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:186
+  184:             if (pktAddr != 0u)
+  185:             {
+  186:                 uint8_t *pkt = getMemPtr(rdram, pktAddr);
+  187:                 const uint8_t *imgSrc = getConstMemPtr(rdram, fontDataAddr + 0x10u);
+  188:                 if (pkt && imgSrc)
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:515
+  513: 
+  514:         const uint8_t *callerVa = getConstMemPtr(rdram, oldSp + 16u);
+  515:         uint8_t *frameVa = getMemPtr(rdram, frame + 0x8f8u);
+  516:         if (callerVa && frameVa)
+  517:             std::memcpy(frameVa, callerVa, 64u);
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:629
+  627:                 runtime->guestFree(glyphPtr);
+  628:             }
+  629:             if (uint8_t *p = getMemPtr(rdram, kFontBase + fontOff))
+  630:                 *reinterpret_cast<uint32_t *>(p) = 0u;
+  631:             setReturnS32(ctx, 0);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:391
+  389:                     FAST_WRITE16(s2 + 0x08, wX0);
+  390:                     FAST_WRITE16(s2 + 0x0a, wY0);
+  391:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  392: 
+  393:                     s2 += 0x10u;
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:407
+  405:                     FAST_WRITE16(s2 + 0x08, wX1);
+  406:                     FAST_WRITE16(s2 + 0x0a, wY1);
+  407:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  408: 
+  409:                     s2 += 0x10u;
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:535
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:536
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:537
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:538
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+  540:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:588
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:589
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:590
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+
+MATCH [FAST_WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:591
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+  593:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:391
+  389:                     FAST_WRITE16(s2 + 0x08, wX0);
+  390:                     FAST_WRITE16(s2 + 0x0a, wY0);
+  391:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  392: 
+  393:                     s2 += 0x10u;
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:407
+  405:                     FAST_WRITE16(s2 + 0x08, wX1);
+  406:                     FAST_WRITE16(s2 + 0x0a, wY1);
+  407:                     FAST_WRITE32(s2 + 0x0c, 1u);
+  408: 
+  409:                     s2 += 0x10u;
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:535
+  533:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:536
+  534: 
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:537
+  535:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:538
+  536:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  537:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  538:         FAST_WRITE32(frame + 0x18u, 1u);
+  539: 
+  540:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:588
+  586:         std::memcpy(&ctx->f[13], &defaultSclyBits, sizeof(float));
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:589
+  587: 
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:590
+  588:         FAST_WRITE32(frame + 0x00u, frame + 0x20u);
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\Font.cpp:591
+  589:         FAST_WRITE32(frame + 0x08u, frame + 0x820u);
+  590:         FAST_WRITE32(frame + 0x10u, frame + 0x824u);
+  591:         FAST_WRITE32(frame + 0x18u, 1u);
+  592: 
+  593:         SET_GPR_U32(ctx, 29, frame);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:707
+  705:         q[11] = 0ULL;
+  706: 
+  707:         std::memcpy(pkt + headerQwc * 16u, src, totalImageBytes);
+  708: 
+  709:         constexpr uint32_t GIF_CHANNEL = 0x1000A000;
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:836
+  834:             return;
+  835:         }
+  836:         std::memcpy(&tag, tagPtr, sizeof(tag));
+  837:         const uint32_t nloop = static_cast<uint32_t>(tag.lo & 0x7FFFu);
+  838:         std::vector<GsRegPairMem> pairs(nloop);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:917
+  915:             return;
+  916:         }
+  917:         std::memcpy(dst, &clear, sizeof(clear));
+  918:         // libgraph returns the packet length in qwords.
+  919:         setReturnS32(ctx, static_cast<int32_t>(sizeof(clear) / 16u));
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:1063
+ 1061:         }
+ 1062:         libgraphDefDispEnv(env, psm, w, h, dx, dy);
+ 1063:         std::memcpy(getMemPtr(rdram, envAddr), &env, sizeof(env));
+ 1064:         setReturnS32(ctx, 0);
+ 1065:     }
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:1104
+ 1102:             return;
+ 1103:         }
+ 1104:         std::memcpy(ptr, &env, sizeof(env));
+ 1105: 
+ 1106:         setReturnS32(ctx, 8);
+
+MATCH [memcpy(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:1148
+ 1146:         }
+ 1147: 
+ 1148:         std::memcpy(ptr, &env, sizeof(env));
+ 1149:         setReturnS32(ctx, 8);
+ 1150:     }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:675
+  673:         }
+  674: 
+  675:         uint8_t *pkt = getMemPtr(rdram, pktAddr);
+  676:         const uint8_t *src = getConstMemPtr(rdram, srcAddr);
+  677:         if (!pkt || !src)
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:743
+  741:         const uint32_t totalImageBytes = rowBytes * static_cast<uint32_t>(img.height);
+  742: 
+  743:         uint8_t *dst = getMemPtr(rdram, dstAddr);
+  744:         if (!dst)
+  745:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:770
+  768:         }
+  769: 
+  770:         uint8_t *pkt = getMemPtr(rdram, pktAddr);
+  771:         if (!pkt)
+  772:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:911
+  909:         const uint64_t restoreTest = ztest == 0 ? 0x30000ULL : ((static_cast<uint64_t>(ztest & 3) << 17) | 0x10000ULL);
+  910:         clear.testb = {restoreTest, GS_REG_TEST_1};
+  911:         uint8_t *dst = getMemPtr(rdram, clearAddr);
+  912:         if (!dst)
+  913:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:1063
+ 1061:         }
+ 1062:         libgraphDefDispEnv(env, psm, w, h, dx, dy);
+ 1063:         std::memcpy(getMemPtr(rdram, envAddr), &env, sizeof(env));
+ 1064:         setReturnS32(ctx, 0);
+ 1065:     }
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:1098
+ 1096:                        (param_2 & 2u) != 0u);
+ 1097: 
+ 1098:         uint8_t *const ptr = getMemPtr(rdram, envAddr);
+ 1099:         if (!ptr)
+ 1100:         {
+
+MATCH [getMemPtr(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\GS.cpp:1141
+ 1139:                        (param_2 & 2u) != 0u);
+ 1140: 
+ 1141:         uint8_t *const ptr = getMemPtr(rdram, envAddr);
+ 1142:         if (!ptr)
+ 1143:         {
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:17
+   15:     {
+   16:         PS2Memory &mem = runtime->memory();
+   17:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   18:         mem.write32(REG_IPU_CMD, 0u);
+   19: 
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:18
+   16:         PS2Memory &mem = runtime->memory();
+   17:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   18:         mem.write32(REG_IPU_CMD, 0u);
+   19: 
+   20:         __m128i v;
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:35
+   33:         mem.write128(REG_IPU_IN_FIFO, v);
+   34: 
+   35:         mem.write32(REG_IPU_CMD, 0x50000000u);
+   36:         mem.write32(REG_IPU_CMD, 0x58000000u);
+   37: 
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:36
+   34: 
+   35:         mem.write32(REG_IPU_CMD, 0x50000000u);
+   36:         mem.write32(REG_IPU_CMD, 0x58000000u);
+   37: 
+   38:         v = runtime->Load128(rdram, ctx, VQVAL_BASE + 0x00u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:43
+   41:         mem.write128(REG_IPU_IN_FIFO, v);
+   42: 
+   43:         mem.write32(REG_IPU_CMD, 0x60000000u);
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:44
+   42: 
+   43:         mem.write32(REG_IPU_CMD, 0x60000000u);
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   46:         mem.write32(REG_IPU_CMD, 0u);
+
+MATCH [WRITE32]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Stubs\IPU.cpp:45
+   43:         mem.write32(REG_IPU_CMD, 0x60000000u);
+   44:         mem.write32(REG_IPU_CMD, 0x90000000u);
+   45:         mem.write32(REG_IPU_CTRL, 0x40000000u);
+   46:         mem.write32(REG_IPU_CMD, 0u);
+   47:         setReturnS32(ctx, 0);
+TOTAL MATCH BLOCKS: 100
+SEARCH ERRORS: 0
+
+==============================================================================
+G. EXISTING RUNTIME TRACE CONTROLS
+
+MATCH [getenv(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:398
+  396:     // all-black frames latched for display (a black flash a player reports is one of these)
+  397:     // and the host audio ring's underruns and latency drops (audible as skips or crackle).
+  398:     static const bool s_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
+  399:     static uint32_t s_blackFrames = 0u;
+  400:     static uint64_t s_lastBlackTick = 0u;
+
+MATCH [getenv(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:1449
+ 1447:         static const long s_mokTraceLimit = []() -> long
+ 1448:         {
+ 1449:             const char *v = std::getenv("PS2X_TRACE_DISPATCH");
+ 1450:             return v ? std::atol(v) : 0L;
+ 1451:         }();
+
+MATCH [getenv(]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\ps2_runtime.cpp:2615
+ 2613:     // drawing on the game thread.
+ 2614:     {
+ 2615:         const char *asyncSetting = std::getenv("PS2X_GS_ASYNC");
+ 2616:         if (!asyncSetting || asyncSetting[0] != '0')
+ 2617:         {
+
+MATCH [SIFCALLRPC]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:342
+  340:     }
+  341: 
+  342:     void SifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  343:     {
+  344:         std::lock_guard<std::recursive_mutex> rpcCallLock(g_sif_call_rpc_mutex);
+
+MATCH [SIFCALLRPC]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:966
+  964:     }
+  965: 
+  966:     void sceSifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  967:     {
+  968:         SifCallRpc(rdram, ctx, runtime);
+
+MATCH [SIFCALLRPC]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:968
+  966:     void sceSifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+  967:     {
+  968:         SifCallRpc(rdram, ctx, runtime);
+  969:     }
+  970: 
+
+MATCH [RPC_TRACE]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:73
+   71:         }
+   72: 
+   73: #ifndef PS2X_ENABLE_IOP_RPC_TRACE
+   74: #define PS2X_ENABLE_IOP_RPC_TRACE 1
+   75: #endif
+
+MATCH [RPC_TRACE]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:74
+   72: 
+   73: #ifndef PS2X_ENABLE_IOP_RPC_TRACE
+   74: #define PS2X_ENABLE_IOP_RPC_TRACE 1
+   75: #endif
+   76: 
+
+MATCH [RPC_TRACE]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:77
+   75: #endif
+   76: 
+   77: #if PS2X_ENABLE_IOP_RPC_TRACE
+   78:         std::string loadedIopModuleTraceSummary()
+   79:         {
+
+MATCH [RPC_TRACE]: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\Kernel\Syscalls\RPC.cpp:641
+  639:                 fillRpcDebugPreview(rdram, receiveBuffer, receiveSize, event.recvPreview, event.recvPreviewSize);
+  640:                 event.result = 0;
+  641: #if PS2X_ENABLE_IOP_RPC_TRACE
+  642:                 if ((event.flags & kSifRpcDebugFlagUnhandled) != 0u)
+  643:                 {
+TOTAL MATCH BLOCKS: 10
+SEARCH ERRORS: 0
+
+==============================================================================
+V185R1 DECISION
+1. Does libsd explicitly select Registers or Stack, or inherit RuntimeDefault?
+2. Does RuntimeDefault have enough information to choose at this call?
+3. Are generated WRITE32 operations instrumented with guest address/value tracing?
+4. Can the current runtime log capture writes to the dynamically selected buffer?
+5. If not, what is the smallest diagnostic-only instrumentation point?
+
+No source files were modified.
+No completion values were written.
+
+TIMING
+Actual duration: 00:00:02.2757000
+Finished: 2026-12-01 18:36:17.355
+Report: D:\Downloads\MarkOfKri_Audits\V185R1_ABI_TRACE_20261201_183615\V185R1_REPORT.txt
