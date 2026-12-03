@@ -1,0 +1,926 @@
+V237A — EXACT SOURCE ANCHOR INSPECTION
+Timestamp: 2026-12-03 15:19:37
+Mode: READ ONLY
+Source: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\gs_cpu_backend.cpp
+Expected SHA256: 700ED33C3CA8343143A30A1E9553E616E616698BE0726B1D3FBC048ED45EBC4C
+Actual SHA256: 700ED33C3CA8343143A30A1E9553E616E616698BE0726B1D3FBC048ED45EBC4C
+Hash match: True
+
+FUNCTION: LoadClutNow
+MATCH COUNT: 5
+--- Lines 1132-1200 ---
+  1132:         const bool writesPendingReads = anyPage(m_pendingFullTexturePages, frame) || anyPage(m_pendingFullTexturePages, depth) ||
+  1133:                                         anyPage(m_pendingTexturePages, frameTop) || anyPage(m_pendingTexturePages, depthTop);
+  1134:         const bool tracked = m_pendingTracked || aliasesPending();
+  1135:         // An untracked batch that already let a palette load read VRAM cannot become tracked (see LoadClutNow).
+  1136:         const bool canTrack = m_pendingTrackable && trackable && spanKey == m_pendingSpanKey &&
+  1137:                               (m_pendingTracked || m_pendingClutReadIndex == 0u);
+  1138:         FlushReason reason = FlushReason::Count;
+  1139:         if (targetKey != m_pendingTargetKey)
+  1140:             reason = FlushReason::TargetChange;
+  1141:         else if (anyPage(m_pendingDepthPages, frame) || anyPage(m_pendingFramePages, depth))
+  1142:             reason = FlushReason::TargetOverlap;
+  1143:         else if (readsPendingWrites)
+  1144:             reason = FlushReason::ReadsPendingWrites;
+  1145:         else if (writesPendingReads)
+  1146:             reason = FlushReason::WritesPendingReads;
+  1147:         else if (tracked && !canTrack)
+  1148:             reason = FlushReason::TrackMismatch;
+  1149:         if (reason != FlushReason::Count)
+  1150:             FlushPendingAsyncUnlocked(reason);
+  1151:     }
+  1152:     if (m_pending.empty())
+  1153:     {
+  1154:         m_pendingSpanKey = spanKey;
+  1155:         m_pendingTrackable = trackable;
+  1156:     }
+  1157:     m_pendingTrackable = m_pendingTrackable && trackable && spanKey == m_pendingSpanKey;
+  1158:     if (!m_pendingTracked && aliasesPending())
+  1159:     {
+  1160:         m_pendingTracked = true;
+  1161:         if (gsStatsEnabled())
+  1162:         {
+  1163:             GSStatCounters &stats = gsStats();
+  1164:             stats.trackStart[selfAlias ? 0 : 1].fetch_add(1u, std::memory_order_relaxed);
+  1165:             stats.trackSample[0] = ctx.frame.fbp;
+  1166:             stats.trackSample[1] = ctx.frame.psm;
+  1167:             stats.trackSample[2] = ctx.zbuf.zbp;
+  1168:             stats.trackSample[3] = ctx.zbuf.psm;
+  1169:             stats.trackSample[4] = ctx.tex0.tbp0;
+  1170:             stats.trackSample[5] = ctx.tex0.psm;
+  1171:             stats.trackSample[6] = state.prim.type;
+  1172:         }
+  1173:     }
+  1174: 
+  1175:     m_pendingTargetKey = targetKey;
+  1176:     markPages(m_pendingWritePages, frame);
+  1177:     markPages(m_pendingWritePages, depth);
+  1178:     markPages(m_pendingFramePages, frame);
+  1179:     markPages(m_pendingDepthPages, depth);
+  1180:     markPages(m_pendingTopWritePages, frameTop);
+  1181:     markPages(m_pendingTopWritePages, depthTop);
+  1182:     markPages(m_pendingTexturePages, texture);
+  1183:     if (!topReader)
+  1184:         markPages(m_pendingFullTexturePages, texture);
+  1185:     int32_t clutIndex = -1;
+  1186:     if (state.prim.tme && (isFourBitIndexedPsm(ctx.tex0.psm) || isEightBitIndexedPsm(ctx.tex0.psm)))
+  1187:     {
+  1188:         const uint64_t clutKey = (static_cast<uint64_t>(ctx.tex0.cpsm) << 0u) | (static_cast<uint64_t>(ctx.tex0.csm) << 8u) |
+  1189:                                  (static_cast<uint64_t>(ctx.tex0.csa) << 16u) | (static_cast<uint64_t>(ctx.tex0.psm) << 24u) |
+  1190:                                  (static_cast<uint64_t>(state.texa.ta0) << 32u) | (static_cast<uint64_t>(state.texa.ta1) << 40u) |
+  1191:                                  (static_cast<uint64_t>(state.texa.aem ? 1u : 0u) << 48u);
+  1192:         if (m_pendingCluts.empty() || m_pendingClutGeneration != m_clutGeneration || m_pendingClutKey != clutKey)
+  1193:         {
+  1194:             m_pendingCluts.emplace_back();
+  1195:             ExpandClut(state, m_pendingCluts.back().data());
+  1196:             m_pendingClutGeneration = m_clutGeneration;
+  1197:             m_pendingClutKey = clutKey;
+  1198:         }
+  1199:         clutIndex = static_cast<int32_t>(m_pendingCluts.size() - 1u);
+  1200:     }
+--- Lines 1281-1349 ---
+  1281: 
+  1282:     bool parallel = m_pendingPixels >= kMinParallelPixels && RasterParticipants() > 1u;
+  1283:     // A tracked batch too small to wake the workers is still drawn as a band, on this thread: drawn serially
+  1284:     // it would get palette loads queued in between wrong (see LoadClutNow).
+  1285:     bool inlineBand = false;
+  1286:     uint32_t livePage = 0u;
+  1287:     if (m_pendingTracked && m_texturePageCache.MatchesVram(m_vram))
+  1288:     {
+  1289:         // Bands read pages in place; the serial cache state is rebuilt afterwards from VRAM.
+  1290:         inlineBand = !parallel;
+  1291:         parallel = true;
+  1292:     }
+  1293:     else if (parallel && m_pendingTracked)
+  1294:     {
+  1295:         parallel = false;
+  1296:     }
+  1297:     else if (parallel && !m_texturePageCache.LivePage(livePage) && m_texturePageCache.CachedPage(livePage))
+  1298:     {
+  1299:         // Workers read pages in place, which matches a copied page only if VRAM still holds the same bytes.
+  1300:         if (!m_texturePageCache.MatchesVram(m_vram))
+  1301:             parallel = false;
+  1302:         else
+  1303:             m_texturePageCache.MakeLive();
+  1304:     }
+  1305: 
+  1306:     const int kind = parallel ? (m_pendingTracked ? 0 : 1) : 2;
+  1307:     if (statsEnabled)
+  1308:     {
+  1309:         GSStatCounters &stats = gsStats();
+  1310:         stats.batches[kind].fetch_add(1u, std::memory_order_relaxed);
+  1311:         stats.batchPrims[kind].fetch_add(m_pending.size(), std::memory_order_relaxed);
+  1312:         stats.batchPixels[kind].fetch_add(m_pendingPixels, std::memory_order_relaxed);
+  1313:     }
+  1314:     GSStatTimer timer(kind == 0 ? kTimeTracked : kind == 1 ? kTimeUntracked : kTimeSerialBatch);
+  1315:     if (parallel)
+  1316:     {
+  1317:         LaunchInFlight(m_pendingTracked, inlineBand);
+  1318:     }
+  1319:     else
+  1320:     {
+  1321:         for (size_t i = 0; i < m_pending.size(); ++i)
+  1322:         {
+  1323:             const int32_t clutIndex = m_pendingClutIndex[i];
+  1324:             DrawPrimitive(m_pending[i], clutIndex >= 0 ? m_pendingCluts[static_cast<size_t>(clutIndex)].data() : nullptr);
+  1325:         }
+  1326:     }
+  1327:     ClearPendingUnlocked();
+  1328: }
+  1329: 
+  1330: void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+  1331: {
+  1332:     InFlight &f = m_inflight;
+  1333:     // The page cached before the batch keeps whatever a sequential draw would leave in it: a page about to
+  1334:     // be drawn over is snapshotted first, exactly as PrepareTexturePageCache does for the first writer.
+  1335:     uint32_t livePage = 0u;
+  1336:     if (m_texturePageCache.LivePage(livePage) &&
+  1337:         m_pendingWritePages.test((livePage / GSMem::TexturePageCache::kPageSize) % 512u))
+  1338:         m_texturePageCache.Snapshot(m_vram);
+  1339:     f.cachedBefore = UINT32_MAX;
+  1340:     m_texturePageCache.CachedPage(f.cachedBefore);
+  1341: 
+  1342:     if (!inlineBand && (!m_workers || m_workers->participants() != RasterParticipants()))
+  1343:         m_workers = std::make_unique<RasterWorkers>(RasterParticipants());
+  1344:     const uint32_t bands = inlineBand ? 1u : m_workers->participants() * kBandsPerWorker;
+  1345:     BalanceRows(m_pendingRowWeights, bands, f.bands);
+  1346:     OrderBands(m_pendingRowWeights, f.bands, f.order);
+  1347:     f.tracked = tracked;
+  1348:     f.kept = m_pendingTexturePages & m_pendingWritePages;
+  1349:     // Grown only: one-band batches alternate with full ones, and each cache holds an 8 KB page.
+--- Lines 1685-1753 ---
+  1685:         SubmitNow(command.batch);
+  1686:         break;
+  1687:     case Command::Kind::LoadClut:
+  1688:         LoadClutNow(command.tex0, command.texclut);
+  1689:         break;
+  1690:     case Command::Kind::BeginTransfer:
+  1691:         BeginTransferNow(command.transfer);
+  1692:         break;
+  1693:     case Command::Kind::UploadImage:
+  1694:         UploadImageNow(command.data.data(), static_cast<uint32_t>(command.data.size()));
+  1695:         break;
+  1696:     case Command::Kind::TextureFlush:
+  1697:         TextureFlushNow();
+  1698:         break;
+  1699:     case Command::Kind::ClearFramebuffer:
+  1700:         (void)ClearFramebufferNow(command.context, command.args[0]);
+  1701:         break;
+  1702:     case Command::Kind::WriteVram:
+  1703:         WriteVramNow(command.args[0], command.args[1], command.args[2], command.args[3], command.args[4], command.args[5]);
+  1704:         break;
+  1705:     case Command::Kind::CaptureFrame:
+  1706:         CaptureFrameNow(command.display);
+  1707:         break;
+  1708:     }
+  1709: }
+  1710: 
+  1711: void GSCpuBackend::Initialize(uint8_t *vram, uint32_t vramSize)
+  1712: {
+  1713:     WaitForQueue();
+  1714:     InitializeNow(vram, vramSize);
+  1715: }
+  1716: 
+  1717: void GSCpuBackend::Reset()
+  1718: {
+  1719:     WaitForQueue();
+  1720:     ResetNow();
+  1721: }
+  1722: 
+  1723: void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
+  1724: {
+  1725:     if (!m_async)
+  1726:     {
+  1727:         SubmitNow(batch);
+  1728:         return;
+  1729:     }
+  1730:     if (batch.vertexCount == 0u)
+  1731:         return;
+  1732:     Command command;
+  1733:     command.kind = Command::Kind::Submit;
+  1734:     command.batch = batch;
+  1735:     Enqueue(std::move(command));
+  1736: }
+  1737: 
+  1738: void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+  1739: {
+  1740:     if (!m_async)
+  1741:     {
+  1742:         LoadClutNow(tex0, texclut);
+  1743:         return;
+  1744:     }
+  1745:     Command command;
+  1746:     command.kind = Command::Kind::LoadClut;
+  1747:     command.tex0 = tex0;
+  1748:     command.texclut = texclut;
+  1749:     Enqueue(std::move(command));
+  1750: }
+  1751: 
+  1752: void GSCpuBackend::BeginTransfer(const GSTransferCommand &transfer)
+  1753: {
+--- Lines 1739-1807 ---
+  1739: {
+  1740:     if (!m_async)
+  1741:     {
+  1742:         LoadClutNow(tex0, texclut);
+  1743:         return;
+  1744:     }
+  1745:     Command command;
+  1746:     command.kind = Command::Kind::LoadClut;
+  1747:     command.tex0 = tex0;
+  1748:     command.texclut = texclut;
+  1749:     Enqueue(std::move(command));
+  1750: }
+  1751: 
+  1752: void GSCpuBackend::BeginTransfer(const GSTransferCommand &transfer)
+  1753: {
+  1754:     if (!m_async)
+  1755:     {
+  1756:         BeginTransferNow(transfer);
+  1757:         return;
+  1758:     }
+  1759:     Command command;
+  1760:     command.kind = Command::Kind::BeginTransfer;
+  1761:     command.transfer = transfer;
+  1762:     Enqueue(std::move(command));
+  1763: }
+  1764: 
+  1765: void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+  1766: {
+  1767:     if (!m_async)
+  1768:     {
+  1769:         UploadImageNow(data, sizeBytes);
+  1770:         return;
+  1771:     }
+  1772:     if (!data || sizeBytes == 0u)
+  1773:         return;
+  1774:     Command command;
+  1775:     command.kind = Command::Kind::UploadImage;
+  1776:     command.data.assign(data, data + sizeBytes);
+  1777:     Enqueue(std::move(command));
+  1778: }
+  1779: 
+  1780: void GSCpuBackend::Flush()
+  1781: {
+  1782:     // Queued commands are already on their way and the GS thread rasterizes batches when it runs dry;
+  1783:     // waiting is left to Sync and to the readers.
+  1784:     if (!m_async)
+  1785:         FlushNow();
+  1786: }
+  1787: 
+  1788: void GSCpuBackend::TextureFlush()
+  1789: {
+  1790:     if (!m_async)
+  1791:     {
+  1792:         TextureFlushNow();
+  1793:         return;
+  1794:     }
+  1795:     Command command;
+  1796:     command.kind = Command::Kind::TextureFlush;
+  1797:     Enqueue(std::move(command));
+  1798: }
+  1799: 
+  1800: void GSCpuBackend::Sync(GSSyncReason reason)
+  1801: {
+  1802:     // Presentation shows whatever has been drawn; holding the host thread until the guest's backlog
+  1803:     // drains would only stall the window.
+  1804:     if (m_async && reason == GSSyncReason::Presentation)
+  1805:         return;
+  1806:     WaitForQueue();
+  1807:     SyncNow(reason);
+--- Lines 1918-1986 ---
+  1918:         DrawPrimitive(batch);
+  1919: }
+  1920: 
+  1921: void GSCpuBackend::LoadClutNow(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+  1922: {
+  1923:     std::lock_guard<std::mutex> lock(m_mutex);
+  1924:     // The load reads VRAM through the texture cache, which a batch in flight still draws and settles.
+  1925:     WaitInFlightUnlocked();
+  1926:     if (!m_pending.empty())
+  1927:     {
+  1928:         // Queued primitives captured their palettes, so the load can run now unless it reads memory they
+  1929:         // will draw, or a stale cached page would make it read differently than after drawing them.
+  1930:         const uint32_t sourceWidth = tex0.csm == 0u ? 1u : std::max<uint32_t>(texclut.cbw, 1u);
+  1931:         const uint32_t maxX = tex0.csm == 0u ? 15u : (static_cast<uint32_t>(texclut.cou) << 4u) + 255u;
+  1932:         const uint32_t maxY = tex0.csm == 0u ? 15u : texclut.cov;
+  1933:         if (anyPage(m_pendingWritePages, pageSpan(tex0.cbp, sourceWidth, tex0.cpsm, 0u, 0u, maxX, maxY)) ||
+  1934:             !m_texturePageCache.MatchesVram(m_vram))
+  1935:             FlushPendingUnlocked(FlushReason::Clut);
+  1936:     }
+  1937:     if (!m_vram || (!isFourBitIndexedPsm(tex0.psm) && !isEightBitIndexedPsm(tex0.psm)))
+  1938:         return;
+  1939: 
+  1940:     switch (tex0.cld)
+  1941:     {
+  1942:     case 0u:
+  1943:     case 6u:
+  1944:     case 7u:
+  1945:         return;
+  1946:     case 1u:
+  1947:         break;
+  1948:     case 2u:
+  1949:         m_clutCbp[0] = tex0.cbp;
+  1950:         break;
+  1951:     case 3u:
+  1952:         m_clutCbp[1] = tex0.cbp;
+  1953:         break;
+  1954:     case 4u:
+  1955:         if (m_clutCbp[0] == tex0.cbp)
+  1956:             return;
+  1957:         m_clutCbp[0] = tex0.cbp;
+  1958:         break;
+  1959:     case 5u:
+  1960:         if (m_clutCbp[1] == tex0.cbp)
+  1961:             return;
+  1962:         m_clutCbp[1] = tex0.cbp;
+  1963:         break;
+  1964:     default:
+  1965:         return;
+  1966:     }
+  1967: 
+  1968:     // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes. A tracked
+  1969:     // batch accounts for that read when it is drawn by bands (in parallel, or as one band on this thread when
+  1970:     // small), which it will be while the cache stays a faithful copy; otherwise it is drawn before the load.
+  1971:     // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
+  1972:     const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1973:     if (readsVram && m_pendingTracked && !m_texturePageCache.MatchesVram(m_vram))
+  1974:         FlushPendingUnlocked(FlushReason::Clut);
+  1975:     LoadClutUnlocked(tex0, texclut);
+  1976:     if (readsVram)
+  1977:         m_pendingClutReadIndex = m_pending.size();
+  1978: }
+  1979: 
+  1980: void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+  1981: {
+  1982:     const bool fourBit = isFourBitIndexedPsm(tex0.psm);
+  1983:     const bool sixteenBit = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S;
+  1984:     const bool thirtyTwoBit = tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1985:     if (!sixteenBit && !thirtyTwoBit)
+  1986:         return;
+
+FUNCTION: LoadClutUnlocked
+MATCH COUNT: 3
+--- Lines 1965-2033 ---
+  1965:         return;
+  1966:     }
+  1967: 
+  1968:     // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes. A tracked
+  1969:     // batch accounts for that read when it is drawn by bands (in parallel, or as one band on this thread when
+  1970:     // small), which it will be while the cache stays a faithful copy; otherwise it is drawn before the load.
+  1971:     // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
+  1972:     const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1973:     if (readsVram && m_pendingTracked && !m_texturePageCache.MatchesVram(m_vram))
+  1974:         FlushPendingUnlocked(FlushReason::Clut);
+  1975:     LoadClutUnlocked(tex0, texclut);
+  1976:     if (readsVram)
+  1977:         m_pendingClutReadIndex = m_pending.size();
+  1978: }
+  1979: 
+  1980: void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+  1981: {
+  1982:     const bool fourBit = isFourBitIndexedPsm(tex0.psm);
+  1983:     const bool sixteenBit = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S;
+  1984:     const bool thirtyTwoBit = tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1985:     if (!sixteenBit && !thirtyTwoBit)
+  1986:         return;
+  1987: 
+  1988:     m_clutGeneration = nextClutGeneration();
+  1989:     const uint32_t entryCount = fourBit ? 16u : 256u;
+  1990:     const uint32_t csaMask = sixteenBit ? 0x1Fu : 0x0Fu;
+  1991:     const uint32_t destinationBase = (static_cast<uint32_t>(tex0.csa) & csaMask) << 4u;
+  1992: 
+  1993:     const bool loadCsm1Suffix = tex0.csm == 0u && thirtyTwoBit && !fourBit;
+  1994:     const uint32_t firstEntry = loadCsm1Suffix ? destinationBase : 0u;
+  1995: 
+  1996:     for (uint32_t entry = firstEntry; entry < entryCount; ++entry)
+  1997:     {
+  1998:         uint32_t sourceX = 0u;
+  1999:         uint32_t sourceY = 0u;
+  2000:         uint32_t sourceWidth = 1u;
+  2001: 
+  2002:         if (tex0.csm == 0u)
+  2003:         {
+  2004:             const uint32_t sourceIndex = swizzleClutIndexCSM1(entry);
+  2005:             sourceX = sourceIndex & 0x0Fu;
+  2006:             sourceY = sourceIndex >> 4u;
+  2007:         }
+  2008:         else
+  2009:         {
+  2010:             sourceWidth = texclut.cbw != 0u ? static_cast<uint32_t>(texclut.cbw) : 1u;
+  2011:             sourceX = (static_cast<uint32_t>(texclut.cou) << 4u) + entry;
+  2012:             sourceY = static_cast<uint32_t>(texclut.cov);
+  2013:         }
+  2014: 
+  2015:         const uint32_t raw = ReadTextureVramUnlocked(tex0.cpsm, tex0.cbp, sourceWidth, sourceX, sourceY); 
+  2016:         const uint32_t destination = (loadCsm1Suffix ? entry : destinationBase + entry) & (sixteenBit ? 0x1FFu : 0x0FFu);
+  2017:         if (sixteenBit)
+  2018:         {
+  2019:             m_clut[destination] = static_cast<uint16_t>(raw);
+  2020:         }
+  2021:         else
+  2022:         {
+  2023:             m_clut[destination] = static_cast<uint16_t>(raw & 0xFFFFu);
+  2024:             m_clut[destination + 256u] = static_cast<uint16_t>(raw >> 16u);
+  2025:         }
+  2026:     }
+  2027: }
+  2028: 
+  2029: void GSCpuBackend::FlushNow()
+  2030: {
+  2031:     std::lock_guard<std::mutex> lock(m_mutex);
+  2032:     FlushPendingUnlocked(FlushReason::Idle);
+  2033: }
+--- Lines 1972-2040 ---
+  1972:     const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1973:     if (readsVram && m_pendingTracked && !m_texturePageCache.MatchesVram(m_vram))
+  1974:         FlushPendingUnlocked(FlushReason::Clut);
+  1975:     LoadClutUnlocked(tex0, texclut);
+  1976:     if (readsVram)
+  1977:         m_pendingClutReadIndex = m_pending.size();
+  1978: }
+  1979: 
+  1980: void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+  1981: {
+  1982:     const bool fourBit = isFourBitIndexedPsm(tex0.psm);
+  1983:     const bool sixteenBit = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S;
+  1984:     const bool thirtyTwoBit = tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1985:     if (!sixteenBit && !thirtyTwoBit)
+  1986:         return;
+  1987: 
+  1988:     m_clutGeneration = nextClutGeneration();
+  1989:     const uint32_t entryCount = fourBit ? 16u : 256u;
+  1990:     const uint32_t csaMask = sixteenBit ? 0x1Fu : 0x0Fu;
+  1991:     const uint32_t destinationBase = (static_cast<uint32_t>(tex0.csa) & csaMask) << 4u;
+  1992: 
+  1993:     const bool loadCsm1Suffix = tex0.csm == 0u && thirtyTwoBit && !fourBit;
+  1994:     const uint32_t firstEntry = loadCsm1Suffix ? destinationBase : 0u;
+  1995: 
+  1996:     for (uint32_t entry = firstEntry; entry < entryCount; ++entry)
+  1997:     {
+  1998:         uint32_t sourceX = 0u;
+  1999:         uint32_t sourceY = 0u;
+  2000:         uint32_t sourceWidth = 1u;
+  2001: 
+  2002:         if (tex0.csm == 0u)
+  2003:         {
+  2004:             const uint32_t sourceIndex = swizzleClutIndexCSM1(entry);
+  2005:             sourceX = sourceIndex & 0x0Fu;
+  2006:             sourceY = sourceIndex >> 4u;
+  2007:         }
+  2008:         else
+  2009:         {
+  2010:             sourceWidth = texclut.cbw != 0u ? static_cast<uint32_t>(texclut.cbw) : 1u;
+  2011:             sourceX = (static_cast<uint32_t>(texclut.cou) << 4u) + entry;
+  2012:             sourceY = static_cast<uint32_t>(texclut.cov);
+  2013:         }
+  2014: 
+  2015:         const uint32_t raw = ReadTextureVramUnlocked(tex0.cpsm, tex0.cbp, sourceWidth, sourceX, sourceY); 
+  2016:         const uint32_t destination = (loadCsm1Suffix ? entry : destinationBase + entry) & (sixteenBit ? 0x1FFu : 0x0FFu);
+  2017:         if (sixteenBit)
+  2018:         {
+  2019:             m_clut[destination] = static_cast<uint16_t>(raw);
+  2020:         }
+  2021:         else
+  2022:         {
+  2023:             m_clut[destination] = static_cast<uint16_t>(raw & 0xFFFFu);
+  2024:             m_clut[destination + 256u] = static_cast<uint16_t>(raw >> 16u);
+  2025:         }
+  2026:     }
+  2027: }
+  2028: 
+  2029: void GSCpuBackend::FlushNow()
+  2030: {
+  2031:     std::lock_guard<std::mutex> lock(m_mutex);
+  2032:     FlushPendingUnlocked(FlushReason::Idle);
+  2033: }
+  2034: 
+  2035: void GSCpuBackend::TextureFlushNow()
+  2036: {
+  2037:     std::lock_guard<std::mutex> lock(m_mutex);
+  2038:     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::TextureFlush);
+  2039:     m_texturePageCache.Invalidate();
+  2040: }
+--- Lines 1977-2045 ---
+  1977:         m_pendingClutReadIndex = m_pending.size();
+  1978: }
+  1979: 
+  1980: void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+  1981: {
+  1982:     const bool fourBit = isFourBitIndexedPsm(tex0.psm);
+  1983:     const bool sixteenBit = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S;
+  1984:     const bool thirtyTwoBit = tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+  1985:     if (!sixteenBit && !thirtyTwoBit)
+  1986:         return;
+  1987: 
+  1988:     m_clutGeneration = nextClutGeneration();
+  1989:     const uint32_t entryCount = fourBit ? 16u : 256u;
+  1990:     const uint32_t csaMask = sixteenBit ? 0x1Fu : 0x0Fu;
+  1991:     const uint32_t destinationBase = (static_cast<uint32_t>(tex0.csa) & csaMask) << 4u;
+  1992: 
+  1993:     const bool loadCsm1Suffix = tex0.csm == 0u && thirtyTwoBit && !fourBit;
+  1994:     const uint32_t firstEntry = loadCsm1Suffix ? destinationBase : 0u;
+  1995: 
+  1996:     for (uint32_t entry = firstEntry; entry < entryCount; ++entry)
+  1997:     {
+  1998:         uint32_t sourceX = 0u;
+  1999:         uint32_t sourceY = 0u;
+  2000:         uint32_t sourceWidth = 1u;
+  2001: 
+  2002:         if (tex0.csm == 0u)
+  2003:         {
+  2004:             const uint32_t sourceIndex = swizzleClutIndexCSM1(entry);
+  2005:             sourceX = sourceIndex & 0x0Fu;
+  2006:             sourceY = sourceIndex >> 4u;
+  2007:         }
+  2008:         else
+  2009:         {
+  2010:             sourceWidth = texclut.cbw != 0u ? static_cast<uint32_t>(texclut.cbw) : 1u;
+  2011:             sourceX = (static_cast<uint32_t>(texclut.cou) << 4u) + entry;
+  2012:             sourceY = static_cast<uint32_t>(texclut.cov);
+  2013:         }
+  2014: 
+  2015:         const uint32_t raw = ReadTextureVramUnlocked(tex0.cpsm, tex0.cbp, sourceWidth, sourceX, sourceY); 
+  2016:         const uint32_t destination = (loadCsm1Suffix ? entry : destinationBase + entry) & (sixteenBit ? 0x1FFu : 0x0FFu);
+  2017:         if (sixteenBit)
+  2018:         {
+  2019:             m_clut[destination] = static_cast<uint16_t>(raw);
+  2020:         }
+  2021:         else
+  2022:         {
+  2023:             m_clut[destination] = static_cast<uint16_t>(raw & 0xFFFFu);
+  2024:             m_clut[destination + 256u] = static_cast<uint16_t>(raw >> 16u);
+  2025:         }
+  2026:     }
+  2027: }
+  2028: 
+  2029: void GSCpuBackend::FlushNow()
+  2030: {
+  2031:     std::lock_guard<std::mutex> lock(m_mutex);
+  2032:     FlushPendingUnlocked(FlushReason::Idle);
+  2033: }
+  2034: 
+  2035: void GSCpuBackend::TextureFlushNow()
+  2036: {
+  2037:     std::lock_guard<std::mutex> lock(m_mutex);
+  2038:     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::TextureFlush);
+  2039:     m_texturePageCache.Invalidate();
+  2040: }
+  2041: 
+  2042: void GSCpuBackend::SyncNow(GSSyncReason)
+  2043: {
+  2044:     std::lock_guard<std::mutex> lock(m_mutex);
+  2045:     FlushPendingUnlocked(FlushReason::Readback);
+
+FUNCTION: SampleTextureAxes
+MATCH COUNT: 5
+--- Lines 3121-3189 ---
+  3121:         texVf = t * invQ * static_cast<float>(texH);
+  3122:     }
+  3123: 
+  3124:     return SampleTextureAxes(sampler,
+  3125:                              PrepareTextureAxis(texUf, texW, sampler.wrapU, sampler.minU, sampler.maxU, sampler.linear),
+  3126:                              PrepareTextureAxis(texVf, texH, sampler.wrapV, sampler.minV, sampler.maxV, sampler.linear));
+  3127: }
+  3128: 
+  3129: GSCpuBackend::TextureAxis GSCpuBackend::PrepareTextureAxis(float coordinate, int size, uint8_t mode, uint16_t regionMin, uint16_t regionMax, bool linear)
+  3130: {
+  3131:     TextureAxis axis{};
+  3132:     if (!linear)
+  3133:     {
+  3134:         axis.c0 = wrapTextureCoordinate(static_cast<int>(coordinate), size, mode, regionMin, regionMax);
+  3135:         return axis;
+  3136:     }
+  3137:     const float sample = coordinate - 0.5f;
+  3138:     const int c0 = static_cast<int>(std::floor(sample));
+  3139:     axis.frac = sample - static_cast<float>(c0);
+  3140:     axis.c0 = wrapTextureCoordinate(c0, size, mode, regionMin, regionMax);
+  3141:     axis.c1 = wrapTextureCoordinate(c0 + 1, size, mode, regionMin, regionMax);
+  3142:     return axis;
+  3143: }
+  3144: 
+  3145: PS2_GS_ALWAYS_INLINE uint32_t GSCpuBackend::SampleTexel(const TextureSampler &sampler, int u, int v)
+  3146: {
+  3147:     return ConvertTexel(sampler, sampler.fetch(*sampler.cache, m_vram, sampler.tbp0, sampler.tbw, static_cast<u32>(u), static_cast<u32>(v)));
+  3148: }
+  3149: 
+  3150: PS2_GS_ALWAYS_INLINE uint32_t GSCpuBackend::ConvertTexel(const TextureSampler &sampler, uint32_t out)
+  3151: {
+  3152:     if (sampler.clut)
+  3153:         return sampler.clut[static_cast<u8>(out)];
+  3154: 
+  3155:     switch (sampler.psm)
+  3156:     {
+  3157:     case GS_PSM_CT32:
+  3158:     case GS_PSM_Z32:
+  3159:     case GS_PSM_CT24:
+  3160:     case GS_PSM_Z24:
+  3161:         return applyTexa(sampler.state->texa, static_cast<uint8_t>(sampler.psm), out);
+  3162:     case GS_PSM_CT16:
+  3163:     case GS_PSM_CT16S:
+  3164:     case GS_PSM_Z16:
+  3165:     case GS_PSM_Z16S:
+  3166:         return applyTexa(sampler.state->texa, static_cast<uint8_t>(sampler.psm), Rgba5551ToRgba8888(out));
+  3167:     }
+  3168: 
+  3169:     return 0xFFFF00FFu;
+  3170: }
+  3171: 
+  3172: uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const TextureAxis &u, const TextureAxis &v)
+  3173: {
+  3174:     static const bool traceSamples = std::getenv("PS2X_TRACE_GS_TEXEL_SAMPLES") != nullptr;
+  3175:     static std::atomic<uint32_t> trace3584Count{0u};
+  3176:     static std::atomic<uint32_t> trace7168Count{0u};
+  3177:     static std::atomic<uint32_t> trace12705Count{0u};
+  3178:     static std::atomic<uint32_t> trace10240Count{0u};
+  3179:     const auto trace = [&](const uint32_t *raw, const uint32_t *rgba, uint32_t count)
+  3180:     {
+  3181:         const bool traceTarget = sampler.tbp0 == 3584u || sampler.tbp0 == 7168u ||
+  3182:                                  (sampler.psm == GS_PSM_T8 &&
+  3183:                                   (sampler.tbp0 == 12705u || sampler.tbp0 == 10240u));
+  3184:         if (!traceSamples || !traceTarget)
+  3185:             return;
+  3186:         if (u.c0 % 64 != 0 || v.c0 % 32 != 0)
+  3187:             return;
+  3188:         std::atomic<uint32_t> &sampleCount =
+  3189:             sampler.tbp0 == 3584u   ? trace3584Count
+--- Lines 3169-3237 ---
+  3169:     return 0xFFFF00FFu;
+  3170: }
+  3171: 
+  3172: uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const TextureAxis &u, const TextureAxis &v)
+  3173: {
+  3174:     static const bool traceSamples = std::getenv("PS2X_TRACE_GS_TEXEL_SAMPLES") != nullptr;
+  3175:     static std::atomic<uint32_t> trace3584Count{0u};
+  3176:     static std::atomic<uint32_t> trace7168Count{0u};
+  3177:     static std::atomic<uint32_t> trace12705Count{0u};
+  3178:     static std::atomic<uint32_t> trace10240Count{0u};
+  3179:     const auto trace = [&](const uint32_t *raw, const uint32_t *rgba, uint32_t count)
+  3180:     {
+  3181:         const bool traceTarget = sampler.tbp0 == 3584u || sampler.tbp0 == 7168u ||
+  3182:                                  (sampler.psm == GS_PSM_T8 &&
+  3183:                                   (sampler.tbp0 == 12705u || sampler.tbp0 == 10240u));
+  3184:         if (!traceSamples || !traceTarget)
+  3185:             return;
+  3186:         if (u.c0 % 64 != 0 || v.c0 % 32 != 0)
+  3187:             return;
+  3188:         std::atomic<uint32_t> &sampleCount =
+  3189:             sampler.tbp0 == 3584u   ? trace3584Count
+  3190:             : sampler.tbp0 == 7168u ? trace7168Count
+  3191:             : sampler.tbp0 == 12705u ? trace12705Count
+  3192:                                     : trace10240Count;
+  3193:         const uint32_t index = sampleCount.fetch_add(1u, std::memory_order_relaxed);
+  3194:         if (index >= 256u)
+  3195:             return;
+  3196:         uint32_t live[4]{};
+  3197:         GSMem::TexturePageCache freshCache;
+  3198:         live[0] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+  3199:                                      sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c0),
+  3200:                                      static_cast<uint32_t>(v.c0));
+  3201:         if (count > 1u)
+  3202:         {
+  3203:             live[1] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+  3204:                                          sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c1),
+  3205:                                          static_cast<uint32_t>(v.c0));
+  3206:             live[2] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+  3207:                                          sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c0),
+  3208:                                          static_cast<uint32_t>(v.c1));
+  3209:             live[3] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+  3210:                                          sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c1),
+  3211:                                          static_cast<uint32_t>(v.c1));
+  3212:         }
+  3213:         std::fprintf(stderr,
+  3214:                      "[gs:texsample] idx=%u tbp0=%u psm=0x%x tbw=%u linear=%u "
+  3215:                      "u=(%d,%d,%.3f) v=(%d,%d,%.3f) raw=%08x,%08x,%08x,%08x "
+  3216:                      "live=%08x,%08x,%08x,%08x rgba=%08x,%08x,%08x,%08x\n",
+  3217:                      index, sampler.tbp0, static_cast<unsigned int>(sampler.psm), sampler.tbw,
+  3218:                      sampler.linear ? 1u : 0u, u.c0, u.c1, u.frac, v.c0, v.c1, v.frac,
+  3219:                      raw[0], count > 1u ? raw[1] : 0u, count > 2u ? raw[2] : 0u, count > 3u ? raw[3] : 0u,
+  3220:                      live[0], live[1], live[2], live[3],
+  3221:                      rgba[0], count > 1u ? rgba[1] : 0u, count > 2u ? rgba[2] : 0u, count > 3u ? rgba[3] : 0u);
+  3222:     };
+  3223: 
+  3224:     static const char *dumpTexturePrefix = std::getenv("PS2X_DUMP_GS_TEXTURE_PREFIX");
+  3225:     if (dumpTexturePrefix &&
+  3226:         (sampler.psm == GS_PSM_T8 || (sampler.psm == GS_PSM_CT32 && sampler.tbp0 == 7168u)))
+  3227:     {
+  3228:         uint32_t dumpBit = 0u;
+  3229:         switch (sampler.tbp0)
+  3230:         {
+  3231:         case 12705u: dumpBit = 1u << 0u; break;
+  3232:         case 10240u: dumpBit = 1u << 1u; break;
+  3233:         case 12129u: dumpBit = 1u << 2u; break;
+  3234:         case 12385u: dumpBit = 1u << 3u; break;
+  3235:         case 12641u: dumpBit = 1u << 4u; break;
+  3236:         case 12897u: dumpBit = 1u << 5u; break;
+  3237:         case 13233u: dumpBit = 1u << 6u; break;
+--- Lines 3470-3538 ---
+  3470:                         {
+  3471:                             const int x = chunkX + i;
+  3472:                             raster.beginSample(y, x);
+  3473:                             texels[i] = SampleTextureAxes(sampler, columns[static_cast<size_t>(x - drawX0)], row);
+  3474:                             raster.sampled(y, x);
+  3475:                         }
+  3476:                         span.count = count;
+  3477:                         for (int i = 0; i < count; ++i)
+  3478:                         {
+  3479:                             const uint32_t texel = texels[i];
+  3480:                             const TextureCombineResult color = combineTexture(tex, r, g, b, a,
+  3481:                                                                               static_cast<uint8_t>(texel & 0xFF), static_cast<uint8_t>((texel >> 8) & 0xFF),
+  3482:                                                                               static_cast<uint8_t>((texel >> 16) & 0xFF), static_cast<uint8_t>((texel >> 24) & 0xFF));
+  3483:                             if constexpr (kFrame != kAnyTarget && kDepth != kAnyTarget)
+  3484:                             {
+  3485:                                 span.x[i] = chunkX + i;
+  3486:                                 span.z[i] = static_cast<int>(z1);
+  3487:                                 span.r[i] = color.r;
+  3488:                                 span.g[i] = color.g;
+  3489:                                 span.b[i] = color.b;
+  3490:                                 span.a[i] = color.a;
+  3491:                                 span.fog[i] = v1.fog;
+  3492:                             }
+  3493:                             else
+  3494:                             {
+  3495:                                 writtenPixels += WritePixelFor<kFrame, kDepth>(pipe, chunkX + i, y, z1, color.r, color.g, color.b, color.a, v1.fog) ? 1u : 0u;
+  3496:                             }
+  3497:                         }
+  3498:                         if constexpr (kFrame != kAnyTarget && kDepth != kAnyTarget)
+  3499:                             writtenPixels += WriteSpanFor<kFrame, kDepth>(pipe, y, span);
+  3500:                     }
+  3501:                 };
+  3502:                 dispatchTargetFormats(pipe.fpsm, pipe.zpsm, writeRow);
+  3503:                 continue;
+  3504:             }
+  3505: 
+  3506:             for (int x = drawX0; x <= drawX1; ++x)
+  3507:             {
+  3508:                 raster.beginSample(y, x);
+  3509:                 const uint32_t texel = SampleTextureAxes(sampler, columns[static_cast<size_t>(x - drawX0)], row);
+  3510:                 raster.sampled(y, x);
+  3511: 
+  3512:                 uint8_t tr = static_cast<uint8_t>(texel & 0xFF);
+  3513:                 uint8_t tg = static_cast<uint8_t>((texel >> 8) & 0xFF);
+  3514:                 uint8_t tb = static_cast<uint8_t>((texel >> 16) & 0xFF);
+  3515:                 uint8_t ta = static_cast<uint8_t>((texel >> 24) & 0xFF);
+  3516: 
+  3517:                 const TextureCombineResult color = combineTexture(tex, r, g, b, a, tr, tg, tb, ta);
+  3518:                 writtenPixels += WritePixel(pipe, x, y, z1, color.r, color.g, color.b, color.a, v1.fog) ? 1u : 0u;
+  3519:             }
+  3520:         }
+  3521:     }
+  3522:     else
+  3523:     {
+  3524:         const PixelPipeline pipe = MakePixelPipeline(state, raster);
+  3525:         for (int y = raster.firstRow(drawY0); y <= raster.lastRow(drawY1); ++y)
+  3526:         {
+  3527:             for (int x = drawX0; x <= drawX1; ++x)
+  3528:                 writtenPixels += WritePixel(pipe, x, y, z1, r, g, b, a, v1.fog) ? 1u : 0u;
+  3529:         }
+  3530:     }
+  3531:     if (raster.stats)
+  3532:     {
+  3533:         const uint64_t box = static_cast<uint64_t>(raster.lastRow(drawY1) - raster.firstRow(drawY0) + 1) *
+  3534:                              static_cast<uint64_t>(drawX1 - drawX0 + 1);
+  3535:         raster.stats->boxPixels += box;
+  3536:         raster.stats->insidePixels += box;
+  3537:         raster.stats->writtenPixels += writtenPixels;
+  3538:         if (state.prim.tme)
+--- Lines 3506-3574 ---
+  3506:             for (int x = drawX0; x <= drawX1; ++x)
+  3507:             {
+  3508:                 raster.beginSample(y, x);
+  3509:                 const uint32_t texel = SampleTextureAxes(sampler, columns[static_cast<size_t>(x - drawX0)], row);
+  3510:                 raster.sampled(y, x);
+  3511: 
+  3512:                 uint8_t tr = static_cast<uint8_t>(texel & 0xFF);
+  3513:                 uint8_t tg = static_cast<uint8_t>((texel >> 8) & 0xFF);
+  3514:                 uint8_t tb = static_cast<uint8_t>((texel >> 16) & 0xFF);
+  3515:                 uint8_t ta = static_cast<uint8_t>((texel >> 24) & 0xFF);
+  3516: 
+  3517:                 const TextureCombineResult color = combineTexture(tex, r, g, b, a, tr, tg, tb, ta);
+  3518:                 writtenPixels += WritePixel(pipe, x, y, z1, color.r, color.g, color.b, color.a, v1.fog) ? 1u : 0u;
+  3519:             }
+  3520:         }
+  3521:     }
+  3522:     else
+  3523:     {
+  3524:         const PixelPipeline pipe = MakePixelPipeline(state, raster);
+  3525:         for (int y = raster.firstRow(drawY0); y <= raster.lastRow(drawY1); ++y)
+  3526:         {
+  3527:             for (int x = drawX0; x <= drawX1; ++x)
+  3528:                 writtenPixels += WritePixel(pipe, x, y, z1, r, g, b, a, v1.fog) ? 1u : 0u;
+  3529:         }
+  3530:     }
+  3531:     if (raster.stats)
+  3532:     {
+  3533:         const uint64_t box = static_cast<uint64_t>(raster.lastRow(drawY1) - raster.firstRow(drawY0) + 1) *
+  3534:                              static_cast<uint64_t>(drawX1 - drawX0 + 1);
+  3535:         raster.stats->boxPixels += box;
+  3536:         raster.stats->insidePixels += box;
+  3537:         raster.stats->writtenPixels += writtenPixels;
+  3538:         if (state.prim.tme)
+  3539:             raster.stats->texSamples += box;
+  3540:     }
+  3541: }
+  3542: 
+  3543: void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterContext &raster)
+  3544: {
+  3545:     const GSDrawState &state = batch.state;
+  3546:     const GSVertex &v0 = batch.vertices[0];
+  3547:     const GSVertex &v1 = batch.vertices[1];
+  3548:     const GSVertex &v2 = batch.vertices[2];
+  3549:     const auto &ctx = state.context;
+  3550: 
+  3551:     int ofx = ctx.xyoffset.ofx >> 4;
+  3552:     int ofy = ctx.xyoffset.ofy >> 4;
+  3553: 
+  3554:     float fx0 = v0.x - static_cast<float>(ofx);
+  3555:     float fy0 = v0.y - static_cast<float>(ofy);
+  3556:     float fx1 = v1.x - static_cast<float>(ofx);
+  3557:     float fy1 = v1.y - static_cast<float>(ofy);
+  3558:     float fx2 = v2.x - static_cast<float>(ofx);
+  3559:     float fy2 = v2.y - static_cast<float>(ofy);
+  3560: 
+  3561:     int minX = static_cast<int>(std::floor(std::min({fx0, fx1, fx2})));
+  3562:     int maxX = static_cast<int>(std::ceil(std::max({fx0, fx1, fx2})));
+  3563:     int minY = static_cast<int>(std::floor(std::min({fy0, fy1, fy2})));
+  3564:     int maxY = static_cast<int>(std::ceil(std::max({fy0, fy1, fy2})));
+  3565: 
+  3566:     minX = clampInt(minX, ctx.scissor.x0, ctx.scissor.x1);
+  3567:     maxX = clampInt(maxX, ctx.scissor.x0, ctx.scissor.x1);
+  3568:     minY = clampInt(minY, ctx.scissor.y0, ctx.scissor.y1);
+  3569:     maxY = clampInt(maxY, ctx.scissor.y0, ctx.scissor.y1);
+  3570:     if (raster.firstRow(minY) > raster.lastRow(maxY))
+  3571:         return;
+  3572:     const PixelPipeline pipe = MakePixelPipeline(state, raster);
+  3573:     const TextureSampler sampler = state.prim.tme ? MakeTextureSampler(state, *raster.cache, raster.clut) : TextureSampler{};
+  3574: 
+--- Lines 3708-3776 ---
+  3708:                 for (int i = 0; i < count; ++i)
+  3709:                 {
+  3710:                     raster.beginSample(y, xs[i]);
+  3711:                     texels[i] = SampleTextureAxes(sampler, axesU[i], axesV[i]);
+  3712:                     raster.sampled(y, xs[i]);
+  3713:                 }
+  3714:                 auto writeChunk = [&](auto frameFormat, auto depthFormat)
+  3715:                 {
+  3716:                 constexpr uint32_t kFrame = decltype(frameFormat)::value;
+  3717:                 constexpr uint32_t kDepth = decltype(depthFormat)::value;
+  3718:                 constexpr bool staged = kFrame != kAnyTarget && kDepth != kAnyTarget;
+  3719:                 SpanPixels span;
+  3720:                 span.count = 0;
+  3721:                 for (int i = 0; i < count; ++i)
+  3722:                 {
+  3723:                     const float w0 = w0s[i], w1 = w1s[i], w2 = w2s[i];
+  3724:                     const double z = v0.z * w0 + v1.z * w1 + v2.z * w2;
+  3725:                     uint8_t r, g, b, a;
+  3726:                     if (state.prim.iip)
+  3727:                     {
+  3728:                         r = clampU8(static_cast<int>(v0.r * w0 + v1.r * w1 + v2.r * w2));
+  3729:                         g = clampU8(static_cast<int>(v0.g * w0 + v1.g * w1 + v2.g * w2));
+  3730:                         b = clampU8(static_cast<int>(v0.b * w0 + v1.b * w1 + v2.b * w2));
+  3731:                         a = clampU8(static_cast<int>(v0.a * w0 + v1.a * w1 + v2.a * w2));
+  3732:                     }
+  3733:                     else
+  3734:                     {
+  3735:                         r = v2.r;
+  3736:                         g = v2.g;
+  3737:                         b = v2.b;
+  3738:                         a = v2.a;
+  3739:                     }
+  3740:                     const uint32_t texel = texels[i];
+  3741:                     const TextureCombineResult color = combineTexture(ctx.tex0, r, g, b, a,
+  3742:                                                                       static_cast<uint8_t>(texel & 0xFF), static_cast<uint8_t>((texel >> 8) & 0xFF),
+  3743:                                                                       static_cast<uint8_t>((texel >> 16) & 0xFF), static_cast<uint8_t>((texel >> 24) & 0xFF));
+  3744:                     const uint8_t fog = clampU8(static_cast<int>(v0.fog * w0 + v1.fog * w1 + v2.fog * w2));
+  3745:                     if constexpr (staged)
+  3746:                     {
+  3747:                         const int k = span.count++;
+  3748:                         span.x[k] = xs[i];
+  3749:                         span.z[k] = static_cast<int>(static_cast<u32>(z + 0.5));
+  3750:                         span.r[k] = color.r;
+  3751:                         span.g[k] = color.g;
+  3752:                         span.b[k] = color.b;
+  3753:                         span.a[k] = color.a;
+  3754:                         span.fog[k] = fog;
+  3755:                     }
+  3756:                     else
+  3757:                     {
+  3758:                         writtenPixels += WritePixelFor<kFrame, kDepth>(pipe, xs[i], y, static_cast<u32>(z + 0.5), color.r, color.g, color.b,
+  3759:                                                                        color.a, fog) ? 1u : 0u;
+  3760:                     }
+  3761:                 }
+  3762:                 if constexpr (staged)
+  3763:                     writtenPixels += WriteSpanFor<kFrame, kDepth>(pipe, y, span);
+  3764:                 };
+  3765:                 dispatchTargetFormats(pipe.fpsm, pipe.zpsm, writeChunk);
+  3766:             }
+  3767:             continue;
+  3768:         }
+  3769:         for (int x = spanX0; x <= spanX1; ++x)
+  3770:         {
+  3771:             float px = static_cast<float>(x) + 0.5f;
+  3772: 
+  3773:             float w0 = (((fy1 - fy2) * (px - fx2) + (fx2 - fx1) * (py - fy2)) * winding) * invAbsDenom;
+  3774:             float w1 = (((fy2 - fy0) * (px - fx2) + (fx0 - fx2) * (py - fy2)) * winding) * invAbsDenom;
+  3775:             float w2 = 1.0f - w0 - w1;
+  3776: 
