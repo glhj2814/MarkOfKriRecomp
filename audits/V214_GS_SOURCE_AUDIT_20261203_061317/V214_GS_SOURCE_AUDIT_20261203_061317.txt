@@ -1,0 +1,1207 @@
+MARK OF KRI — V214R READ-ONLY GS SOURCE AUDIT
+Timestamp: 2026-12-03 06:13:17
+Project root: D:\Games\MarkOfKriRecomp
+GS source directory: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs
+READ ONLY — NO SOURCE OR BUILD MODIFICATIONS
+NO RUNNER LAUNCH — NO PROCESS TERMINATION
+
+====================================================================================================
+1. GS SOURCE DIRECTORY INVENTORY
+====================================================================================================
+gs_cpu_backend.cpp | 193780 bytes | 700ED33C3CA8343143A30A1E9553E616E616698BE0726B1D3FBC048ED45EBC4C
+gs_frontend.cpp | 59256 bytes | 2E7DAB567E0BC715798F532F115861FD3FBFB07D861B71A0666C08E8D2038316
+ps2_gif_arbiter.cpp | 2269 bytes | 2335FE61B3C55EAC8263443DEFEA436F3BA1DE5F5927FC1331BB94CE41C88D72
+ps2_gs_memory.cpp | 24650 bytes | 7135D55BF84E4A50A8D686A459AAA98B52E6D041EBE5EDDE790AC2658F7EE308
+
+====================================================================================================
+2. CURRENT GS SOURCE EXCERPTS
+====================================================================================================
+
+SOURCE FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\gs_cpu_backend.cpp
+BYTES: 193780
+SHA256: 700ED33C3CA8343143A30A1E9553E616E616698BE0726B1D3FBC048ED45EBC4C
+TOTAL LINES: 4617
+MATCHING LINES: 270
+
+--- SOURCE LINES 208-299 ---
+   208: 
+   209:     uint32_t applyTexa(const GSTexaReg &texa, uint8_t psm, uint32_t texel)
+   210:     {
+   211:         if (psm == GS_PSM_CT32)
+   212:             return texel;
+   213: 
+   214:         const uint8_t r = static_cast<uint8_t>(texel & 0xFFu);
+   215:         const uint8_t g = static_cast<uint8_t>((texel >> 8) & 0xFFu);
+   216:         const uint8_t b = static_cast<uint8_t>((texel >> 16) & 0xFFu);
+   217:         const bool rgbZero = r == 0u && g == 0u && b == 0u;
+   218:         uint8_t a = static_cast<uint8_t>((texel >> 24) & 0xFFu);
+   219: 
+   220:         switch (psm)
+   221:         {
+   222:         case GS_PSM_CT24:
+   223:             a = (texa.aem && rgbZero) ? 0u : texa.ta0;
+   224:             break;
+   225:         case GS_PSM_CT16:
+   226:         case GS_PSM_CT16S:
+   227:             if ((a & 0x80u) != 0u)
+   228:                 a = texa.ta1;
+   229:             else
+   230:                 a = (texa.aem && rgbZero) ? 0u : texa.ta0;
+   231:             break;
+   232:         default:
+   233:             break;
+   234:         }
+   235: 
+   236:         return (texel & 0x00FFFFFFu) | (static_cast<uint32_t>(a) << 24);
+   237:     }
+   238: 
+   239:     uint32_t addrPSMCT16Family(uint32_t basePtr, uint32_t width, uint8_t psm, uint32_t x, uint32_t y)
+   240:     {
+   241:         switch (psm)
+   242:         {
+   243:         case GS_PSM_CT16:
+   244:             return GSPSMCT16::addrPSMCT16(basePtr, width, x, y);
+   245:         case GS_PSM_CT16S:
+   246:             return GSPSMCT16::addrPSMCT16S(basePtr, width, x, y);
+   247:         case GS_PSM_Z16:
+   248:             return GSPSMCT16::addrPSMZ16(basePtr, width, x, y);
+   249:         case GS_PSM_Z16S:
+   250:             return GSPSMCT16::addrPSMZ16S(basePtr, width, x, y);
+   251:         default:
+   252:             return 0u;
+   253:         }
+   254:     }
+   255: 
+   256: 
+   257:     // Conservative VRAM page sets, used to decide when the texture page cache must snapshot a page.
+   258:     constexpr uint32_t kVramPageCount = GSMem::MEMORY_SIZE / GSMem::TexturePageCache::kPageSize;
+   259: 
+   260:     struct PageSpan
+   261:     {
+   262:         uint32_t first = 0;
+   263:         uint32_t count = 0;
+   264:     };
+   265: 
+   266:     void psmPageShift(uint32_t psm, uint32_t &widthShift, uint32_t &heightShift)
+   267:     {
+   268:         switch (psm)
+   269:         {
+   270:         case GS_PSM_CT16:
+   271:         case GS_PSM_CT16S:
+   272:         case GS_PSM_Z16:
+   273:         case GS_PSM_Z16S:
+   274:             widthShift = 6u;
+   275:             heightShift = 6u;
+   276:             break;
+   277:         case GS_PSM_T8:
+   278:             widthShift = 7u;
+   279:             heightShift = 6u;
+   280:             break;
+   281:         case GS_PSM_T4:
+   282:             widthShift = 7u;
+   283:             heightShift = 7u;
+   284:             break;
+   285:         default:
+   286:             widthShift = 6u;
+   287:             heightShift = 5u;
+   288:             break;
+   289:         }
+   290:     }
+   291: 
+   292:     // Pages a buffer can touch for pixels in [x, maxX] x [y, maxY]. A base block that is not page aligned
+   293:     // spills its swizzled blocks into the following page, so that page is included too.
+   294:     PageSpan pageSpan(uint32_t baseBlock, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t maxX, uint32_t maxY)
+   295:     {
+   296:         uint32_t widthShift = 6u;
+   297:         uint32_t heightShift = 5u;
+   298:         psmPageShift(psm, widthShift, heightShift);
+   299:         const uint64_t stride = (bw * 64u) >> widthShift;
+
+--- SOURCE LINES 426-471 ---
+   426:         }
+   427:     }
+   428: 
+   429:     bool passesDestinationAlphaTest(uint64_t testReg, uint8_t framePsm, uint32_t rawFramebufferPixel)
+   430:     {
+   431:         const bool date = ((testReg >> 14) & 0x1u) != 0u;
+   432:         if (!date)
+   433:             return true;
+   434: 
+   435:         const bool datm = ((testReg >> 15) & 0x1u) != 0u;
+   436:         switch (framePsm)
+   437:         {
+   438:         case GS_PSM_CT32:
+   439:             return (((rawFramebufferPixel >> 31) & 0x1u) != 0u) == datm;
+   440:         case GS_PSM_CT16:
+   441:         case GS_PSM_CT16S:
+   442:             return (((rawFramebufferPixel >> 15) & 0x1u) != 0u) == datm;
+   443:         case GS_PSM_CT24:
+   444:             // RGB24 has no destination alpha, so DATE always passes.
+   445:             return true;
+   446:         default:
+   447:             return true;
+   448:         }
+   449:     }
+   450: 
+   451:     struct TextureCombineResult
+   452:     {
+   453:         uint8_t r;
+   454:         uint8_t g;
+   455:         uint8_t b;
+   456:         uint8_t a;
+   457:     };
+   458: 
+   459:     TextureCombineResult combineTexture(const GSTex0Reg &tex,
+   460:                                         uint8_t vr,
+   461:                                         uint8_t vg,
+   462:                                         uint8_t vb,
+   463:                                         uint8_t va,
+   464:                                         uint8_t tr,
+   465:                                         uint8_t tg,
+   466:                                         uint8_t tb,
+   467:                                         uint8_t ta)
+   468:     {
+   469:         const bool textureHasAlpha = tex.tcc != 0u;
+   470:         TextureCombineResult out{tr, tg, tb, textureHasAlpha ? ta : va};
+   471: 
+
+--- SOURCE LINES 552-683 ---
+   552:         return vget_lane_u32(vreinterpret_u32_u8(packed), 0);
+   553: #else
+   554:         uint32_t out = 0u;
+   555:         for (uint32_t shift = 0; shift < 32u; shift += 8u)
+   556:             out |= static_cast<uint32_t>(lerpChannel(static_cast<uint8_t>(c00 >> shift), static_cast<uint8_t>(c10 >> shift),
+   557:                                                      static_cast<uint8_t>(c01 >> shift), static_cast<uint8_t>(c11 >> shift), fx, fy))
+   558:                    << shift;
+   559:         return out;
+   560: #endif
+   561:     }
+   562: }
+   563: 
+   564: namespace
+   565: {
+   566:     static constexpr uint32_t kDefaultDisplayWidth = 640u;
+   567:     static constexpr uint32_t kDefaultDisplayHeight = 448u;
+   568:     static constexpr uint32_t kHostFrameWidth = 640u;
+   569:     static constexpr uint32_t kHostFrameHeight = 512u;
+   570: 
+   571:     uint16_t encodeFramePixelPSMCT16(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+   572:     {
+   573:         return static_cast<uint16_t>(((r >> 3) & 0x1Fu) |
+   574:                                      (((g >> 3) & 0x1Fu) << 5) |
+   575:                                      (((b >> 3) & 0x1Fu) << 10) |
+   576:                                      ((a >= 0x40u) ? 0x8000u : 0u));
+   577:     }
+   578: 
+   579:     void decodeDisplaySize(uint64_t display64, uint32_t &outWidth, uint32_t &outHeight)
+   580:     {
+   581:         const uint32_t dw = static_cast<uint32_t>((display64 >> 32) & 0x0FFFu);
+   582:         const uint32_t dh = static_cast<uint32_t>((display64 >> 44) & 0x07FFu);
+   583:         const uint32_t magh = static_cast<uint32_t>((display64 >> 23) & 0x0Fu);
+   584: 
+   585:         outWidth = (dw + 1u) / (magh + 1u);
+   586:         outHeight = dh + 1u;
+   587:         if (outWidth < 64u || outHeight < 64u)
+   588:         {
+   589:             outWidth = kDefaultDisplayWidth;
+   590:             outHeight = kDefaultDisplayHeight;
+   591:         }
+   592:         outWidth = std::min<uint32_t>(outWidth, kHostFrameWidth);
+   593:         outHeight = std::min<uint32_t>(outHeight, kHostFrameHeight);
+   594:     }
+   595: 
+   596:     GSFrameReg decodeDisplayFrame(uint64_t dispfb64)
+   597:     {
+   598:         GSFrameReg frame{};
+   599:         frame.fbp = static_cast<uint32_t>(dispfb64 & 0x1FFu);
+   600:         frame.fbw = static_cast<uint32_t>((dispfb64 >> 9) & 0x3Fu);
+   601:         frame.psm = static_cast<uint8_t>((dispfb64 >> 15) & 0x1Fu);
+   602:         return frame;
+   603:     }
+   604: 
+   605:     struct GSDisplayReadOrigin
+   606:     {
+   607:         uint32_t x = 0u;
+   608:         uint32_t y = 0u;
+   609:     };
+   610: 
+   611:     GSDisplayReadOrigin decodeDisplayReadOrigin(uint64_t dispfb64)
+   612:     {
+   613:         return {
+   614:             static_cast<uint32_t>((dispfb64 >> 32) & 0x7FFu),
+   615:             static_cast<uint32_t>((dispfb64 >> 43) & 0x7FFu)};
+   616:     }
+   617: 
+   618:     bool hasDisplaySetup(uint64_t display64, const GSFrameReg &frame)
+   619:     {
+   620:         const uint32_t dw = static_cast<uint32_t>((display64 >> 32) & 0x0FFFu);
+   621:         const uint32_t dh = static_cast<uint32_t>((display64 >> 44) & 0x07FFu);
+   622:         const uint32_t magh = static_cast<uint32_t>((display64 >> 23) & 0x0Fu);
+   623:         return frame.fbw != 0u || dw != 0u || dh != 0u || magh != 0u;
+   624:     }
+   625: 
+   626:     struct GSPmodeState
+   627:     {
+   628:         bool enableCrt1 = false;
+   629:         bool enableCrt2 = false;
+   630:         bool mmod = false;
+   631:         bool amod = false;
+   632:         bool slbg = false;
+   633:         uint8_t alp = 0u;
+   634:     };
+   635: 
+   636:     GSPmodeState decodePmode(uint64_t pmode64)
+   637:     {
+   638:         return {
+   639:             (pmode64 & 0x1ull) != 0ull,
+   640:             (pmode64 & 0x2ull) != 0ull,
+   641:             ((pmode64 >> 5) & 0x1ull) != 0ull,
+   642:             ((pmode64 >> 6) & 0x1ull) != 0ull,
+   643:             ((pmode64 >> 7) & 0x1ull) != 0ull,
+   644:             static_cast<uint8_t>((pmode64 >> 8) & 0xFFu)};
+   645:     }
+   646: 
+   647:     struct GSSmode2State
+   648:     {
+   649:         bool interlaced = false;
+   650:         bool frameMode = true;
+   651:     };
+   652: 
+   653:     GSSmode2State decodeSMode2(uint64_t smode2)
+   654:     {
+   655:         return {(smode2 & 0x1ull) != 0ull, ((smode2 >> 1) & 0x1ull) != 0ull};
+   656:     }
+   657: 
+   658:     void normalizePresentationAlpha(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height)
+   659:     {
+   660:         for (uint32_t y = 0; y < height; ++y)
+   661:         {
+   662:             uint8_t *row = pixels.data() + y * kHostFrameWidth * 4u;
+   663:             for (uint32_t x = 0; x < width; ++x)
+   664:                 row[x * 4u + 3u] = 255u;
+   665:         }
+   666:     }
+   667: 
+   668:     uint8_t blendPresentationChannel(uint8_t src, uint8_t dst, uint32_t factor)
+   669:     {
+   670:         const int delta = static_cast<int>(src) - static_cast<int>(dst);
+   671:         return GSInternal::clampU8(static_cast<int>(dst) + ((delta * static_cast<int>(factor)) / 255));
+   672:     }
+   673: 
+   674:     uint32_t countNonBlackPixels(const std::vector<uint8_t> &pixels, uint32_t width, uint32_t height)
+   675:     {
+   676:         uint32_t count = 0u;
+   677:         for (uint32_t y = 0; y < height; ++y)
+   678:         {
+   679:             const uint8_t *row = pixels.data() + y * kHostFrameWidth * 4u;
+   680:             for (uint32_t x = 0; x < width; ++x)
+   681:             {
+   682:                 if (row[x * 4u] != 0u || row[x * 4u + 1u] != 0u || row[x * 4u + 2u] != 0u)
+   683:                     ++count;
+
+--- SOURCE LINES 690-740 ---
+   690: GSCpuBackend::GSCpuBackend()
+   691: {
+   692:     using namespace GSMem;
+   693:     static std::once_flag lookupTablesOnce;
+   694:     std::call_once(lookupTablesOnce, []()
+   695:                    { InitLookupTables(); });
+   696:     for (size_t i = 0; i < kPsmHandlerCount; ++i)
+   697:     {
+   698:         switch (i)
+   699:         {
+   700:         case GS_PSM_CT32:
+   701:             m_readVramFuncs[i] = ReadCT32;
+   702:             m_writeVramFuncs[i] = WriteCT32;
+   703:             break;
+   704:         case GS_PSM_CT24:
+   705:             m_readVramFuncs[i] = ReadCT24;
+   706:             m_writeVramFuncs[i] = WriteCT24;
+   707:             break;
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+
+--- SOURCE LINES 891-933 ---
+   891:     constexpr uint32_t kBandsPerWorker = 32u;
+   892:     constexpr uint64_t kMaxPendingPixels = 1u << 22u;
+   893:     // Below this, waking the workers costs more than drawing the batch on the calling thread.
+   894:     constexpr uint64_t kMinParallelPixels = 16384u;
+   895: 
+   896:     // T8H/T4HL/T4HH texels are the top byte of 32-bit words, which RGB24/Z24 writes never change, so such a
+   897:     // texture can share pages with a 24-bit colour or depth buffer without depending on what is drawn.
+   898:     bool readsTopByteOnly(uint32_t psm)
+   899:     {
+   900:         return psm == GS_PSM_T8H || psm == GS_PSM_T4HL || psm == GS_PSM_T4HH;
+   901:     }
+   902: 
+   903:     bool keepsTopByte(uint32_t psm)
+   904:     {
+   905:         return psm == GS_PSM_CT24 || psm == GS_PSM_Z24;
+   906:     }
+   907: 
+   908:     // The pages of a span as a mask. Queueing tests and marks several spans of a whole frame per primitive,
+   909:     // which bit by bit cost the GS thread more than 5% of its time in 3D scenes.
+   910:     std::bitset<512> spanMask(const PageSpan &span)
+   911:     {
+   912:         std::bitset<512> mask;
+   913:         if (span.count == 0u)
+   914:             return mask;
+   915:         if (span.count >= 512u)
+   916:             return mask.set();
+   917:         mask.set();
+   918:         mask >>= 512u - span.count;
+   919:         if (span.first + span.count <= 512u)
+   920:             return mask << span.first;
+   921:         return (mask << span.first) | (mask >> (512u - span.first));
+   922:     }
+   923: 
+   924:     void markPages(std::bitset<512> &pages, const PageSpan &span)
+   925:     {
+   926:         pages |= spanMask(span);
+   927:     }
+   928: 
+   929:     bool anyPage(const std::bitset<512> &pages, const PageSpan &span)
+[EXCERPT LIMIT REACHED FOR THIS FILE]
+
+SOURCE FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\gs_frontend.cpp
+BYTES: 59256
+SHA256: 2E7DAB567E0BC715798F532F115861FD3FBFB07D861B71A0666C08E8D2038316
+TOTAL LINES: 1736
+MATCHING LINES: 55
+
+--- SOURCE LINES 145-285 ---
+   145:     m_prmodecont = true;
+   146:     m_pabe = false;
+   147:     m_scanmsk = 0u;
+   148:     m_dimx = 0u;
+   149:     m_dthe = 0u;
+   150:     m_colclamp = 0u;
+   151:     m_texa = {0u, false, 0u};
+   152:     m_texclut = {0u, 0u, 0u};
+   153:     m_bitbltbuf = {};
+   154:     m_trxpos = {};
+   155:     m_trxreg = {};
+   156:     m_trxdir = 3;
+   157:     m_vtxCount = 0;
+   158:     m_vtxIndex = 0;
+   159:     m_preferredDisplaySourceFrame = {};
+   160:     m_preferredDisplayDestFbp = 0;
+   161:     m_hasPreferredDisplaySource = false;
+   162:     if (m_backend)
+   163:     {
+   164:         m_backend->Flush();
+   165:         m_backend->Sync(GSSyncReason::Reset);
+   166:         m_backend->Reset();
+   167:     }
+   168:     {
+   169:         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+   170:         m_hostPresentationFrame.clear();
+   171:         m_hostPresentationWidth = 0u;
+   172:         m_hostPresentationHeight = 0u;
+   173:         m_hostPresentationDisplayFbp = 0u;
+   174:         m_hostPresentationSourceFbp = 0u;
+   175:         m_hostPresentationUsedPreferred = false;
+   176:         m_hasHostPresentationFrame = false;
+   177:     }
+   178: 
+   179:     m_debugHistoryWrite = 0;
+   180:     m_debugHistoryCount = 0;
+   181:     m_debugNextSeq = 1;
+   182:     m_debugFrameIndex = 0;
+   183:     m_debugLastVsyncTick = UINT64_MAX;
+   184: 
+   185:     for (int i = 0; i < 2; ++i)
+   186:     {
+   187:         m_ctx[i].frame.fbw = 10;
+   188:         m_ctx[i].scissor = {0, 639, 0, 447};
+   189:         m_ctx[i].xyoffset = {0, 0};
+   190:     }
+   191: }
+   192: 
+   193: GSContext &GS::activeContext()
+   194: {
+   195:     return m_ctx[m_prim.ctxt ? 1 : 0];
+   196: }
+   197: 
+   198: void GS::snapshotVRAM()
+   199: {
+   200:     // Presentation/debug snapshots run outside m_stateMutex so the EE can keep
+   201:     // feeding the GS while a backend performs host-side conversion. Keep the
+   202:     // selected backend alive and unswappable for the duration of the call.
+   203:     std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+   204:     if (!m_backend)
+   205:         return;
+   206:     std::vector<uint8_t> snapshot;
+   207:     m_backend->Sync(GSSyncReason::DebugReadback);
+   208:     m_backend->SnapshotVram(snapshot);
+   209:     std::lock_guard<std::mutex> lock(m_snapshotMutex);
+   210:     m_displaySnapshot.swap(snapshot);
+   211: }
+   212: 
+   213: const uint8_t *GS::lockDisplaySnapshot(uint32_t &outSize)
+   214: {
+   215:     m_snapshotMutex.lock();
+   216:     if (m_displaySnapshot.empty())
+   217:     {
+   218:         outSize = 0;
+   219:         return nullptr;
+   220:     }
+   221: 
+   222:     outSize = static_cast<uint32_t>(m_displaySnapshot.size());
+   223:     return m_displaySnapshot.data();
+   224: }
+   225: 
+   226: GSDebugSnapshot GS::getDebugSnapshot() const
+   227: {
+   228:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   229: 
+   230:     GSDebugSnapshot snapshot{};
+   231:     snapshot.ctx[0] = m_ctx[0];
+   232:     snapshot.ctx[1] = m_ctx[1];
+   233:     snapshot.prim = m_prim;
+   234:     snapshot.texa = m_texa;
+   235:     snapshot.texclut = m_texclut;
+   236:     snapshot.scanmsk = m_scanmsk;
+   237:     snapshot.dimx = m_dimx;
+   238:     snapshot.dthe = m_dthe;
+   239:     snapshot.colclamp = m_colclamp;
+   240:     snapshot.bitbltbuf = m_bitbltbuf;
+   241:     snapshot.trxpos = m_trxpos;
+   242:     snapshot.trxreg = m_trxreg;
+   243:     const GSTransferSnapshot transfer = m_backend ? m_backend->GetTransferSnapshot() : GSTransferSnapshot{};
+   244:     snapshot.trxdir = transfer.direction;
+   245:     snapshot.transferX = transfer.x;
+   246:     snapshot.transferY = transfer.y;
+   247:     snapshot.transferTotalPixels = transfer.totalPixels;
+   248:     snapshot.transferCopiedPixels = transfer.copiedPixels;
+   249:     snapshot.lastDisplayBaseBytes = m_lastDisplayBaseBytes;
+   250:     snapshot.preferredDisplaySourceFrame = m_preferredDisplaySourceFrame;
+   251:     snapshot.preferredDisplayDestFbp = m_preferredDisplayDestFbp;
+   252:     snapshot.hasPreferredDisplaySource = m_hasPreferredDisplaySource;
+   253:     {
+   254:         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+   255:         snapshot.hostPresentationWidth = m_hostPresentationWidth;
+   256:         snapshot.hostPresentationHeight = m_hostPresentationHeight;
+   257:         snapshot.hostPresentationDisplayFbp = m_hostPresentationDisplayFbp;
+   258:         snapshot.hostPresentationSourceFbp = m_hostPresentationSourceFbp;
+   259:         snapshot.hostPresentationUsedPreferred = m_hostPresentationUsedPreferred;
+   260:         snapshot.hasHostPresentationFrame = m_hasHostPresentationFrame;
+   261:     }
+   262:     snapshot.localToHostPendingBytes = transfer.localToHostPendingBytes;
+   263:     return snapshot;
+   264: }
+   265: 
+   266: std::vector<GSDebugHistoryEntry> GS::getDebugHistory() const
+   267: {
+   268:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   269: 
+   270:     std::vector<GSDebugHistoryEntry> out;
+   271:     out.reserve(m_debugHistoryCount);
+   272:     const size_t first = (m_debugHistoryWrite + kDebugHistoryCapacity - m_debugHistoryCount) % kDebugHistoryCapacity;
+   273:     for (size_t i = 0; i < m_debugHistoryCount; ++i)
+   274:     {
+   275:         out.push_back(m_debugHistory[(first + i) % kDebugHistoryCapacity]);
+   276:     }
+   277:     return out;
+   278: }
+   279: 
+   280: void GS::clearDebugHistory()
+   281: {
+   282:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   283:     m_debugHistoryWrite = 0;
+   284:     m_debugHistoryCount = 0;
+   285:     m_debugNextSeq = 1;
+
+--- SOURCE LINES 446-653 ---
+   446: }
+   447: 
+   448: void GS::recordTransferDebugEventUnlocked()
+   449: {
+   450:     if (m_debugHistoryPaused)
+   451:     {
+   452:         return;
+   453:     }
+   454: 
+   455:     GSDebugHistoryEntry entry = makeDebugEventUnlocked(GSDebugEventKind::Transfer);
+   456:     entry.transferPixels = m_backend ? m_backend->GetTransferSnapshot().totalPixels : 0u;
+   457:     recordDebugEventUnlocked(entry);
+   458: }
+   459: 
+   460: void GS::recordPresentDebugEventUnlocked(uint32_t displayFbp, uint32_t sourceFbp, uint32_t width, uint32_t height, bool usedPreferred)
+   461: {
+   462:     if (m_debugHistoryPaused)
+   463:     {
+   464:         return;
+   465:     }
+   466: 
+   467:     GSDebugHistoryEntry entry = makeDebugEventUnlocked(GSDebugEventKind::Present);
+   468:     entry.displayFbp = displayFbp;
+   469:     entry.sourceFbp = sourceFbp;
+   470:     entry.width = width;
+   471:     entry.height = height;
+   472:     entry.usedPreferred = usedPreferred;
+   473:     recordDebugEventUnlocked(entry);
+   474: }
+   475: 
+   476: bool GS::getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const
+   477: {
+   478:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   479:     if (!m_hasPreferredDisplaySource)
+   480:     {
+   481:         outSource = {};
+   482:         outDestFbp = 0u;
+   483:         return false;
+   484:     }
+   485: 
+   486:     outSource = m_preferredDisplaySourceFrame;
+   487:     outDestFbp = m_preferredDisplayDestFbp;
+   488:     return true;
+   489: }
+   490: 
+   491: void GS::unlockDisplaySnapshot()
+   492: {
+   493:     m_snapshotMutex.unlock();
+   494: }
+   495: 
+   496: uint32_t GS::getLastDisplayBaseBytes() const
+   497: {
+   498:     return m_lastDisplayBaseBytes;
+   499: }
+   500: 
+   501: void GS::refreshDisplaySnapshot()
+   502: {
+   503:     snapshotVRAM();
+   504: }
+   505: 
+   506: GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+   507: {
+   508:     GSPresentationRequest request{};
+   509:     if (!m_privRegs)
+   510:         return request;
+   511:     request.pmode = m_privRegs->pmode;
+   512:     request.smode2 = m_privRegs->smode2;
+   513:     request.dispfb1 = m_privRegs->dispfb1;
+   514:     request.display1 = m_privRegs->display1;
+   515:     request.dispfb2 = m_privRegs->dispfb2;
+   516:     request.display2 = m_privRegs->display2;
+   517:     request.bgcolor = m_privRegs->bgcolor;
+   518:     request.vsyncTick = m_privRegs->vsyncTick.load(std::memory_order_acquire);
+   519:     request.contextFrames[0] = m_ctx[0].frame;
+   520:     request.contextFrames[1] = m_ctx[1].frame;
+   521:     request.preferredSource = m_preferredDisplaySourceFrame;
+   522:     request.preferredDestFbp = m_preferredDisplayDestFbp;
+   523:     request.hasPreferredSource = m_hasPreferredDisplaySource;
+   524:     return request;
+   525: }
+   526: 
+   527: void GS::latchHostPresentationFrame()
+   528: {
+   529:     GSPresentationRequest request{};
+   530:     {
+   531:         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   532:         if (!m_backend || !m_privRegs)
+   533:         {
+   534:             std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+   535:             m_hostPresentationFrame.clear();
+   536:             m_hasHostPresentationFrame = false;
+   537:             m_hostPresentationWidth = m_hostPresentationHeight = 0u;
+   538:             return;
+   539:         }
+   540:         request = buildPresentationRequestUnlocked();
+   541:     }
+   542: 
+   543:     PresentationFrame frame{};
+   544:     {
+   545:         std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+   546:         if (m_backend)
+   547:         {
+   548:             m_backend->Flush();
+   549:             m_backend->Sync(GSSyncReason::Presentation);
+   550:             frame = m_backend->Present(request);
+   551:         }
+   552:     }
+   553: 
+   554:     const bool hasFrame = static_cast<bool>(frame);
+   555:     const uint32_t displayFbp = frame.displayFbp;
+   556:     const uint32_t sourceFbp = frame.sourceFbp;
+   557:     const uint32_t width = frame.width;
+   558:     const uint32_t height = frame.height;
+   559:     const bool usedPreferred = frame.usedPreferred;
+   560:     {
+   561:         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+   562:         m_hostPresentationFrame = std::move(frame.pixels);
+   563:         m_hostPresentationWidth = width;
+   564:         m_hostPresentationHeight = height;
+   565:         m_hostPresentationDisplayFbp = displayFbp;
+   566:         m_hostPresentationSourceFbp = sourceFbp;
+   567:         m_hostPresentationUsedPreferred = usedPreferred;
+   568:         m_hasHostPresentationFrame = hasFrame;
+   569:     }
+   570: 
+   571:     if (hasFrame)
+   572:     {
+   573:         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   574:         recordPresentDebugEventUnlocked(displayFbp, sourceFbp, width, height, usedPreferred);
+   575:     }
+   576: }
+   577: 
+   578: bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+   579:                                           uint32_t &outWidth,
+   580:                                           uint32_t &outHeight,
+   581:                                           uint32_t *outDisplayFbp,
+   582:                                           uint32_t *outSourceFbp,
+   583:                                           bool *outUsedPreferred) const
+   584: {
+   585:     std::lock_guard<std::mutex> lock(m_presentationMutex);
+   586:     if (!m_hasHostPresentationFrame || m_hostPresentationFrame.empty())
+   587:     {
+   588:         outPixels.clear();
+   589:         outWidth = 0u;
+   590:         outHeight = 0u;
+   591:         if (outDisplayFbp)
+   592:             *outDisplayFbp = 0u;
+   593:         if (outSourceFbp)
+   594:             *outSourceFbp = 0u;
+   595:         if (outUsedPreferred)
+   596:             *outUsedPreferred = false;
+   597:         return false;
+   598:     }
+   599: 
+   600:     outWidth = m_hostPresentationWidth;
+   601:     outHeight = m_hostPresentationHeight;
+   602:     if (outDisplayFbp)
+   603:         *outDisplayFbp = m_hostPresentationDisplayFbp;
+   604:     if (outSourceFbp)
+   605:         *outSourceFbp = m_hostPresentationSourceFbp;
+   606:     if (outUsedPreferred)
+   607:         *outUsedPreferred = m_hostPresentationUsedPreferred;
+   608: 
+   609:     const size_t packedRowBytes = static_cast<size_t>(outWidth) * 4u;
+   610:     outPixels.resize(packedRowBytes * static_cast<size_t>(outHeight));
+   611:     if (outWidth != 0u && outHeight != 0u)
+   612:     {
+   613:         const size_t sourceRowBytes = static_cast<size_t>(kHostFrameWidth) * 4u;
+   614:         for (uint32_t y = 0; y < outHeight; ++y)
+   615:         {
+   616:             const size_t srcOffset = static_cast<size_t>(y) * sourceRowBytes;
+   617:             const size_t dstOffset = static_cast<size_t>(y) * packedRowBytes;
+   618:             if (srcOffset + packedRowBytes > m_hostPresentationFrame.size() ||
+   619:                 dstOffset + packedRowBytes > outPixels.size())
+   620:             {
+   621:                 outPixels.clear();
+   622:                 outWidth = 0u;
+   623:                 outHeight = 0u;
+   624:                 if (outDisplayFbp)
+   625:                     *outDisplayFbp = 0u;
+   626:                 if (outSourceFbp)
+   627:                     *outSourceFbp = 0u;
+   628:                 if (outUsedPreferred)
+   629:                     *outUsedPreferred = false;
+   630:                 return false;
+   631:             }
+   632: 
+   633:             std::memcpy(outPixels.data() + dstOffset,
+   634:                         m_hostPresentationFrame.data() + srcOffset,
+   635:                         packedRowBytes);
+   636:         }
+   637:     }
+   638:     return true;
+   639: }
+   640: 
+   641: void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+   642: {
+   643:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   644:     if (!data || sizeBytes < 16 || !m_backend)
+   645:         return;
+   646: 
+   647:     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
+   648:         return;
+   649: 
+   650:     PS2_IF_AGRESSIVE_LOGS({
+   651:         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
+   652:         if (packetIndex < 48u)
+   653:         {
+
+--- SOURCE LINES 1489-1543 ---
+  1489:     case GS_REG_LABEL:
+  1490:     {
+  1491:         if (m_privRegs)
+  1492:         {
+  1493:             uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFF);
+  1494:             uint32_t mask = static_cast<uint32_t>(value >> 32);
+  1495:             uint32_t hi = static_cast<uint32_t>(m_privRegs->siglblid >> 32);
+  1496:             hi = (hi & ~mask) | (id & mask);
+  1497:             m_privRegs->siglblid = (static_cast<uint64_t>(hi) << 32) | (m_privRegs->siglblid & 0xFFFFFFFF);
+  1498:         }
+  1499:         break;
+[EXCERPT LIMIT REACHED FOR THIS FILE]
+
+SOURCE FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\ps2_gif_arbiter.cpp
+BYTES: 2269
+SHA256: 2335FE61B3C55EAC8263443DEFEA436F3BA1DE5F5927FC1331BB94CE41C88D72
+TOTAL LINES: 69
+MATCHING LINES: 0
+
+SOURCE FILE: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\ps2_gs_memory.cpp
+BYTES: 24650
+SHA256: 7135D55BF84E4A50A8D686A459AAA98B52E6D041EBE5EDDE790AC2658F7EE308
+TOTAL LINES: 584
+MATCHING LINES: 12
+
+--- SOURCE LINES 214-371 ---
+   214: 
+   215:         // 16 bit
+   216:         PixelStorageTraits<C16>::InitPageLookupTable(PageTableC16, BlockTableC16, ColumnTable16);
+   217:         PixelStorageTraits<C16S>::InitPageLookupTable(PageTableC16S, BlockTableC16S, ColumnTable16);
+   218:         PixelStorageTraits<Z16>::InitPageLookupTable(PageTableZ16, BlockTableZ16, ColumnTable16);
+   219:         PixelStorageTraits<Z16S>::InitPageLookupTable(PageTableZ16S, BlockTableZ16S, ColumnTable16);
+   220: 
+   221:         // 8 bit
+   222:         PixelStorageTraits<P8>::InitPageLookupTable(PageTableP8, BlockTableP8, ColumnTable8);
+   223: 
+   224:         // 4 bit
+   225:         PixelStorageTraits<P4>::InitPageLookupTable(PageTableP4, BlockTableP4, ColumnTable4);
+   226:     }
+   227: 
+   228:     u32 ReadTexture(TexturePageCache& cache, const u8* data, u32 psm, u32 bp, u32 bw, u32 x, u32 y)
+   229:     {
+   230:         switch (static_cast<PixelStorageMode>(psm & 0x3Fu))
+   231:         {
+   232:         case C32:
+   233:             return PixelStorageTraits<C32>::Read(PageTableC32, data, bp, bw, x, y, &cache);
+   234:         case C24:
+   235:             return PixelStorageTraits<C24>::Read(PageTableC32, data, bp, bw, x, y, &cache);
+   236:         case C16:
+   237:             return PixelStorageTraits<C16>::Read(PageTableC16, data, bp, bw, x, y, &cache);
+   238:         case C16S:
+   239:             return PixelStorageTraits<C16S>::Read(PageTableC16S, data, bp, bw, x, y, &cache);
+   240:         case P8:
+   241:             return PixelStorageTraits<P8>::Read(PageTableP8, data, bp, bw, x, y, &cache);
+   242:         case P4:
+   243:             return PixelStorageTraits<P4>::Read(PageTableP4, data, bp, bw, x, y, &cache);
+   244:         case P8H:
+   245:             return PixelStorageTraits<P8H>::Read(PageTableC32, data, bp, bw, x, y, &cache);
+   246:         case P4HL:
+   247:             return PixelStorageTraits<P4HL>::Read(PageTableC32, data, bp, bw, x, y, &cache);
+   248:         case P4HH:
+   249:             return PixelStorageTraits<P4HH>::Read(PageTableC32, data, bp, bw, x, y, &cache);
+   250:         case Z32:
+   251:             return PixelStorageTraits<Z32>::Read(PageTableZ32, data, bp, bw, x, y, &cache);
+   252:         case Z24:
+   253:             return PixelStorageTraits<Z24>::Read(PageTableZ32, data, bp, bw, x, y, &cache);
+   254:         case Z16:
+   255:             return PixelStorageTraits<Z16>::Read(PageTableZ16, data, bp, bw, x, y, &cache);
+   256:         case Z16S:
+   257:             return PixelStorageTraits<Z16S>::Read(PageTableZ16S, data, bp, bw, x, y, &cache);
+   258:         default:
+   259:             return 0u;
+   260:         }
+   261:     }
+   262: 
+   263:     namespace
+   264:     {
+   265:         template <PixelStorageMode psm, const auto& table>
+   266:         PS2_GS_FLATTEN u32 FetchTexel(TexturePageCache& cache, const u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   267:         {
+   268:             return PixelStorageTraits<psm>::Read(table, data, bp, bw, x, y, &cache);
+   269:         }
+   270: 
+   271:         // The address arithmetic of PixelStorageTraits::Read/Write, without the access.
+   272:         template <PixelStorageMode psm, const auto& table>
+   273:         u32 PixelOffset(u32 bp, u32 bw, u32 x, u32 y)
+   274:         {
+   275:             using Traits = PixelStorageTraits<psm>;
+   276:             const u32 pixel_addr = Traits::Address(table, bp, bw, x, y);
+   277:             const u32 bits = pixel_addr * UnpackedBitWidth(psm) + Traits::BitOffset();
+   278:             return (bits / 8) & (MEMORY_SIZE - sizeof(typename Traits::PackedT));
+   279:         }
+   280: 
+   281:         u32 FetchNothing(TexturePageCache&, const u8*, u32, u32, u32, u32)
+   282:         {
+   283:             return 0u;
+   284:         }
+   285: 
+   286:         template <PixelStorageMode psm, const auto& table>
+   287:         PS2_GS_FLATTEN void FetchQuad(TexturePageCache& cache, const u8* data, u32 bp, u32 bw, u32 u0, u32 u1, u32 v0, u32 v1, u32* out)
+   288:         {
+   289:             using Traits = PixelStorageTraits<psm>;
+   290:             constexpr Extent2D extent = Traits::PageExtent();
+   291:             const u32 x = u0 % extent.x;
+   292:             const u32 y = v0 % extent.y;
+   293:             if (u1 == u0 + 1u && v1 == v0 + 1u && x + 1u < extent.x && y + 1u < extent.y)
+   294:             {
+   295:                 // Neighbours within one page tile share the page lookup; a base pointer that is not page
+   296:                 // aligned can still spread them over two 8 KB pages, so check before resolving once.
+   297:                 const auto& block = table[bp % Traits::BlocksPerPage()];
+   298:                 const u32 page = static_cast<u32>(Traits::PageId(bp, bw, u0, v0)) * static_cast<u32>(Traits::PixelsPerPage());
+   299:                 const u32 addresses[4] = {page + block[y][x], page + block[y][x + 1u], page + block[y + 1u][x], page + block[y + 1u][x + 1u]};
+   300:                 u32 bits[4];
+   301:                 u32 bytes[4];
+   302:                 for (int i = 0; i < 4; ++i)
+   303:                 {
+   304:                     bits[i] = static_cast<u32>(addresses[i] * UnpackedBitWidth(psm) + Traits::BitOffset());
+   305:                     bytes[i] = (bits[i] / 8) & (MEMORY_SIZE - sizeof(typename Traits::PackedT));
+   306:                 }
+   307:                 const u32 page0 = bytes[0] / TexturePageCache::kPageSize;
+   308:                 if (bytes[1] / TexturePageCache::kPageSize == page0 && bytes[2] / TexturePageCache::kPageSize == page0 &&
+   309:                     bytes[3] / TexturePageCache::kPageSize == page0)
+   310:                 {
+   311:                     // The other three reads would hit the page without changing anything but the recorded reads.
+   312:                     const u8* pageBytes = cache.Resolve(data, bytes[0]) - (bytes[0] % TexturePageCache::kPageSize);
+   313:                     cache.ResolveAgain(3u);
+   314:                     for (int i = 0; i < 4; ++i)
+   315:                     {
+   316:                         typename Traits::PackedT v;
+   317:                         std::memcpy(&v, pageBytes + (bytes[i] % TexturePageCache::kPageSize), sizeof(v));
+   318:                         switch (psm)
+   319:                         {
+   320:                         case C24:
+   321:                         case Z24:
+   322:                             out[i] = v & 0x00FFFFFFu;
+   323:                             break;
+   324:                         case P4:
+   325:                         case P4HL:
+   326:                         case P4HH:
+   327:                             out[i] = (v >> (bits[i] % 8)) & 0x0Fu;
+   328:                             break;
+   329:                         default:
+   330:                             out[i] = v;
+   331:                             break;
+   332:                         }
+   333:                     }
+   334:                     return;
+   335:                 }
+   336:             }
+   337:             out[0] = Traits::Read(table, data, bp, bw, u0, v0, &cache);
+   338:             out[1] = Traits::Read(table, data, bp, bw, u1, v0, &cache);
+   339:             out[2] = Traits::Read(table, data, bp, bw, u0, v1, &cache);
+   340:             out[3] = Traits::Read(table, data, bp, bw, u1, v1, &cache);
+   341:         }
+   342: 
+   343:         void FetchNoQuad(TexturePageCache&, const u8*, u32, u32, u32, u32, u32, u32, u32* out)
+   344:         {
+   345:             out[0] = out[1] = out[2] = out[3] = 0u;
+   346:         }
+   347:     }
+   348: 
+   349:     TextureFetchFn TextureFetcher(u32 psm)
+   350:     {
+   351:         switch (static_cast<PixelStorageMode>(psm & 0x3Fu))
+   352:         {
+   353:         case C32:
+   354:             return FetchTexel<C32, PageTableC32>;
+   355:         case C24:
+   356:             return FetchTexel<C24, PageTableC32>;
+   357:         case C16:
+   358:             return FetchTexel<C16, PageTableC16>;
+   359:         case C16S:
+   360:             return FetchTexel<C16S, PageTableC16S>;
+   361:         case P8:
+   362:             return FetchTexel<P8, PageTableP8>;
+   363:         case P4:
+   364:             return FetchTexel<P4, PageTableP4>;
+   365:         case P8H:
+   366:             return FetchTexel<P8H, PageTableC32>;
+   367:         case P4HL:
+   368:             return FetchTexel<P4HL, PageTableC32>;
+   369:         case P4HH:
+   370:             return FetchTexel<P4HH, PageTableC32>;
+   371:         case Z32:
+
+--- SOURCE LINES 435-477 ---
+   435:         case Z16:
+   436:             return PixelOffset<Z16, PageTableZ16>;
+   437:         case Z16S:
+   438:             return PixelOffset<Z16S, PageTableZ16S>;
+   439:         default:
+   440:             return nullptr;
+   441:         }
+   442:     }
+   443: 
+   444:     void WriteCT32(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   445:     {
+   446:         PixelStorageTraits<C32>::Write(PageTableC32, data, bp, bw, x, y, value);
+   447:     }
+   448: 
+   449:     void WriteCT24(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   450:     {
+   451:         PixelStorageTraits<C24>::Write(PageTableC32, data, bp, bw, x, y, value);
+   452:     }
+   453: 
+   454:     void WriteZ32(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   455:     {
+   456:         PixelStorageTraits<Z32>::Write(PageTableZ32, data, bp, bw, x, y, value);
+   457:     }
+   458: 
+   459:     void WriteZ24(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   460:     {
+   461:         PixelStorageTraits<Z24>::Write(PageTableZ32, data, bp, bw, x, y, value);
+   462:     }
+   463: 
+   464:     void WriteCT16(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   465:     {
+   466:         PixelStorageTraits<C16>::Write(PageTableC16, data, bp, bw, x, y, value);
+   467:     }
+   468: 
+   469:     void WriteCT16S(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   470:     {
+   471:         PixelStorageTraits<C16S>::Write(PageTableC16S, data, bp, bw, x, y, value);
+   472:     }
+   473: 
+   474:     void WriteZ16(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   475:     {
+   476:         PixelStorageTraits<Z16>::Write(PageTableZ16, data, bp, bw, x, y, value);
+   477:     }
+
+--- SOURCE LINES 509-551 ---
+   509:     void WriteNull(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
+   510:     {
+   511:     }
+   512: 
+   513:     u32 ReadCT32(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   514:     {
+   515:         return PixelStorageTraits<C32>::Read(PageTableC32, data, bp, bw, x, y);
+   516:     }
+   517: 
+   518:     u32 ReadZ32(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   519:     {
+   520:         return PixelStorageTraits<Z32>::Read(PageTableZ32, data, bp, bw, x, y);
+   521:     }
+   522: 
+   523:     u32 ReadCT24(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   524:     {
+   525:         return PixelStorageTraits<C24>::Read(PageTableC32, data, bp, bw, x, y);
+   526:     }
+   527: 
+   528:     u32 ReadZ24(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   529:     {
+   530:         return PixelStorageTraits<Z24>::Read(PageTableZ32, data, bp, bw, x, y);
+   531:     }
+   532: 
+   533:     u32 ReadCT16(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   534:     {
+   535:         return PixelStorageTraits<C16>::Read(PageTableC16, data, bp, bw, x, y);
+   536:     }
+   537: 
+   538:     u32 ReadCT16S(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   539:     {
+   540:         return PixelStorageTraits<C16S>::Read(PageTableC16S, data, bp, bw, x, y);
+   541:     }
+   542: 
+   543:     u32 ReadZ16(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   544:     {
+   545:         return PixelStorageTraits<Z16>::Read(PageTableZ16, data, bp, bw, x, y);
+   546:     }
+   547: 
+   548:     u32 ReadZ16S(u8* data, u32 bp, u32 bw, u32 x, u32 y)
+   549:     {
+   550:         return PixelStorageTraits<Z16S>::Read(PageTableZ16S, data, bp, bw, x, y);
+   551:     }
+
+====================================================================================================
+3. RUNTIME PRESENTATION SOURCE
+====================================================================================================
+NOT FOUND: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\ps2_runtime.cpp
+NOT FOUND: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\System.cpp
+
+====================================================================================================
+4. V213 TRACE FILE IDENTITY
+====================================================================================================
+FOUND: D:\Downloads\MarkOfKri_Audits\V213_GS_CAPTURE_20261203_053707\GS_STDOUT_20261203_053707.log
+BYTES: 8382435
+SHA256: 948A0263872B3C970CC403658EFED448BF466BA4DA0414E97D61D89430A127D2
+FOUND: D:\Downloads\MarkOfKri_Audits\V213_GS_CAPTURE_20261203_053707\GS_STDERR_20261203_053707.log
+BYTES: 191107
+SHA256: F3FBA4B6AEAF7712B30AEE39BC62086D432C5DF81F165C61CCE081AD0B6BD8CA
+
+====================================================================================================
+5. V213 DRAW-STATE SIGNATURE COUNTS
+====================================================================================================
+GS primitive records: 16332
+  1914x type=6 tme=1 abe=1 ctxt=0 fbp=112 fbw=8 psm=0x1 tbw=8 tw=9 th=8 clamp=0x5 test=0x517db alpha=0x44
+  1912x type=6 tme=1 abe=1 ctxt=0 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=8 clamp=0x5 test=0x517db alpha=0x44
+  1800x type=6 tme=1 abe=1 ctxt=0 fbp=112 fbw=8 psm=0x1 tbw=8 tw=9 th=7 clamp=0x5 test=0x517db alpha=0x44
+  1799x type=6 tme=1 abe=1 ctxt=0 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=7 clamp=0x5 test=0x517db alpha=0x44
+  1392x type=4 tme=1 abe=1 ctxt=1 fbp=112 fbw=8 psm=0x1 tbw=8 tw=9 th=8 clamp=0x0 test=0x517db alpha=0x44
+  1389x type=4 tme=1 abe=1 ctxt=1 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=8 clamp=0x0 test=0x517db alpha=0x44
+   967x type=6 tme=1 abe=1 ctxt=0 fbp=112 fbw=8 psm=0x1 tbw=4 tw=8 th=7 clamp=0x5 test=0x517db alpha=0x48
+   967x type=6 tme=1 abe=1 ctxt=0 fbp=0 fbw=8 psm=0x1 tbw=4 tw=8 th=7 clamp=0x5 test=0x517db alpha=0x48
+   957x type=4 tme=1 abe=1 ctxt=1 fbp=112 fbw=8 psm=0x1 tbw=0 tw=5 th=5 clamp=0x0 test=0x517db alpha=0x44
+   957x type=4 tme=1 abe=1 ctxt=1 fbp=0 fbw=8 psm=0x1 tbw=0 tw=5 th=5 clamp=0x0 test=0x517db alpha=0x44
+   600x type=6 tme=1 abe=1 ctxt=0 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=6 clamp=0x5 test=0x517db alpha=0x44
+   600x type=6 tme=1 abe=1 ctxt=0 fbp=112 fbw=8 psm=0x1 tbw=8 tw=9 th=6 clamp=0x5 test=0x517db alpha=0x44
+   395x type=4 tme=1 abe=1 ctxt=1 fbp=112 fbw=8 psm=0x1 tbw=8 tw=9 th=7 clamp=0x0 test=0x30000 alpha=0x44
+   394x type=4 tme=1 abe=1 ctxt=1 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=7 clamp=0x0 test=0x30000 alpha=0x44
+   131x type=4 tme=1 abe=1 ctxt=1 fbp=112 fbw=8 psm=0x1 tbw=8 tw=9 th=6 clamp=0x0 test=0x30000 alpha=0x44
+   131x type=4 tme=1 abe=1 ctxt=1 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=6 clamp=0x0 test=0x30000 alpha=0x44
+    26x type=4 tme=1 abe=1 ctxt=0 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=9 clamp=0x0 test=0x517db alpha=0x44
+     1x type=6 tme=1 abe=1 ctxt=0 fbp=0 fbw=8 psm=0x1 tbw=8 tw=9 th=7 clamp=0xx1be test=0x alpha=0x44
+
+FIRST 80 PRIMITIVE RECORDS
+[gs:prim] idx=0 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1888) uv2=(0,0) stq2=(0,0.125,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=1 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1888) uv1=(0,0) stq1=(0,0.125,1) v2=(2304,1888) uv2=(0,0) stq2=(1,0.125,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=2 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,1888) uv0=(0,0) stq0=(0,0.125,1) v1=(2304,1888) uv1=(0,0) stq1=(1,0.125,1) v2=(1792,1888) uv2=(0,0) stq2=(0,0.125,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=3 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,1888) uv0=(0,0) stq0=(1,0.125,1) v1=(1792,1888) uv1=(0,0) stq1=(0,0.125,1) v2=(2304,1888) uv2=(0,0) stq2=(1,0.125,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=4 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,1888) uv0=(0,0) stq0=(0,0.125,1) v1=(2304,1888) uv1=(0,0) stq1=(1,0.125,1) v2=(1792,1952) uv2=(0,0) stq2=(0,0.25,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=5 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,1888) uv0=(0,0) stq0=(1,0.125,1) v1=(1792,1952) uv1=(0,0) stq1=(0,0.25,1) v2=(2304,1952) uv2=(0,0) stq2=(1,0.25,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=6 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,1952) uv0=(0,0) stq0=(0,0.25,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0.25,1) v2=(1792,1952) uv2=(0,0) stq2=(0,0.25,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=7 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,1952) uv0=(0,0) stq0=(1,0.25,1) v1=(1792,1952) uv1=(0,0) stq1=(0,0.25,1) v2=(2304,1952) uv2=(0,0) stq2=(1,0.25,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=8 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,1952) uv0=(0,0) stq0=(0,0.25,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0.25,1) v2=(1792,2016) uv2=(0,0) stq2=(0,0.375,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=9 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,1952) uv0=(0,0) stq0=(1,0.25,1) v1=(1792,2016) uv1=(0,0) stq1=(0,0.375,1) v2=(2304,2016) uv2=(0,0) stq2=(1,0.375,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=10 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2016) uv0=(0,0) stq0=(0,0.375,1) v1=(2304,2016) uv1=(0,0) stq1=(1,0.375,1) v2=(1792,2016) uv2=(0,0) stq2=(0,0.375,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=11 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2016) uv0=(0,0) stq0=(1,0.375,1) v1=(1792,2016) uv1=(0,0) stq1=(0,0.375,1) v2=(2304,2016) uv2=(0,0) stq2=(1,0.375,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=12 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2016) uv0=(0,0) stq0=(0,0.375,1) v1=(2304,2016) uv1=(0,0) stq1=(1,0.375,1) v2=(1792,2080) uv2=(0,0) stq2=(0,0.5,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=13 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2016) uv0=(0,0) stq0=(1,0.375,1) v1=(1792,2080) uv1=(0,0) stq1=(0,0.5,1) v2=(2304,2080) uv2=(0,0) stq2=(1,0.5,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=14 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2080) uv0=(0,0) stq0=(0,0.5,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0.5,1) v2=(1792,2080) uv2=(0,0) stq2=(0,0.5,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=15 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2080) uv0=(0,0) stq0=(1,0.5,1) v1=(1792,2080) uv1=(0,0) stq1=(0,0.5,1) v2=(2304,2080) uv2=(0,0) stq2=(1,0.5,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=16 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2080) uv0=(0,0) stq0=(0,0.5,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0.5,1) v2=(1792,2144) uv2=(0,0) stq2=(0,0.625,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=17 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2080) uv0=(0,0) stq0=(1,0.5,1) v1=(1792,2144) uv1=(0,0) stq1=(0,0.625,1) v2=(2304,2144) uv2=(0,0) stq2=(1,0.625,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=18 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2144) uv0=(0,0) stq0=(0,0.625,1) v1=(2304,2144) uv1=(0,0) stq1=(1,0.625,1) v2=(1792,2144) uv2=(0,0) stq2=(0,0.625,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=19 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2144) uv0=(0,0) stq0=(1,0.625,1) v1=(1792,2144) uv1=(0,0) stq1=(0,0.625,1) v2=(2304,2144) uv2=(0,0) stq2=(1,0.625,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=20 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2144) uv0=(0,0) stq0=(0,0.625,1) v1=(2304,2144) uv1=(0,0) stq1=(1,0.625,1) v2=(1792,2208) uv2=(0,0) stq2=(0,0.75,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=21 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2144) uv0=(0,0) stq0=(1,0.625,1) v1=(1792,2208) uv1=(0,0) stq1=(0,0.75,1) v2=(2304,2208) uv2=(0,0) stq2=(1,0.75,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=22 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2208) uv0=(0,0) stq0=(0,0.75,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0.75,1) v2=(1792,2208) uv2=(0,0) stq2=(0,0.75,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=23 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2208) uv0=(0,0) stq0=(1,0.75,1) v1=(1792,2208) uv1=(0,0) stq1=(0,0.75,1) v2=(2304,2208) uv2=(0,0) stq2=(1,0.75,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=24 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(1792,2208) uv0=(0,0) stq0=(0,0.75,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0.75,1) v2=(1792,2272) uv2=(0,0) stq2=(0,0.875,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=25 type=4 tme=1 abe=1 fst=0 ctxt=0 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=3584 tbw=8 psm=0x1 tw=9 th=9 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x517db alpha=0x44 tex1=0xffffffc400000001 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=0) v0=(2304,2208) uv0=(0,0) stq0=(1,0.75,1) v1=(1792,2272) uv1=(0,0) stq1=(0,0.875,1) v2=(2304,2272) uv2=(0,0) stq2=(1,0.875,1) rgba0=(128,128,128,128) rgba1=(128,128,128,128) rgba2=(128,128,128,128)
+[gs:prim] idx=26 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=27 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1952) uv1=(0,0) stq1=(0,1,1) v2=(2304,1952) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=28 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=29 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1952) uv1=(0,0) stq1=(0,1,1) v2=(2304,1952) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=30 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=31 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1952) uv0=(0,0) stq0=(1,0,1) v1=(1792,2080) uv1=(0,0) stq1=(0,1,1) v2=(2304,2080) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=32 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=33 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1952) uv0=(0,0) stq0=(1,0,1) v1=(1792,2080) uv1=(0,0) stq1=(0,1,1) v2=(2304,2080) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=34 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=35 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2080) uv0=(0,0) stq0=(1,0,1) v1=(1792,2208) uv1=(0,0) stq1=(0,1,1) v2=(2304,2208) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=36 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=37 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2080) uv0=(0,0) stq0=(1,0,1) v1=(1792,2208) uv1=(0,0) stq1=(0,1,1) v2=(2304,2208) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=38 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=39 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2208) uv0=(0,0) stq0=(1,0,1) v1=(1792,2272) uv1=(0,0) stq1=(0,1,1) v2=(2304,2272) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=40 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=41 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2208) uv0=(0,0) stq0=(1,0,1) v1=(1792,2272) uv1=(0,0) stq1=(0,1,1) v2=(2304,2272) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,0) rgba1=(128,128,128,0) rgba2=(128,128,128,0)
+[gs:prim] idx=42 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=43 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1952) uv1=(0,0) stq1=(0,1,1) v2=(2304,1952) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=44 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=45 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1952) uv1=(0,0) stq1=(0,1,1) v2=(2304,1952) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=46 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=47 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1952) uv0=(0,0) stq0=(1,0,1) v1=(1792,2080) uv1=(0,0) stq1=(0,1,1) v2=(2304,2080) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=48 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=49 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1952) uv0=(0,0) stq0=(1,0,1) v1=(1792,2080) uv1=(0,0) stq1=(0,1,1) v2=(2304,2080) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=50 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=51 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2080) uv0=(0,0) stq0=(1,0,1) v1=(1792,2208) uv1=(0,0) stq1=(0,1,1) v2=(2304,2208) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=52 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=53 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2080) uv0=(0,0) stq0=(1,0,1) v1=(1792,2208) uv1=(0,0) stq1=(0,1,1) v2=(2304,2208) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=54 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=55 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2208) uv0=(0,0) stq0=(1,0,1) v1=(1792,2272) uv1=(0,0) stq1=(0,1,1) v2=(2304,2272) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=56 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=57 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,2208) uv0=(0,0) stq0=(1,0,1) v1=(1792,2272) uv1=(0,0) stq1=(0,1,1) v2=(2304,2272) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,1) rgba1=(128,128,128,1) rgba2=(128,128,128,1)
+[gs:prim] idx=58 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=59 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1952) uv1=(0,0) stq1=(0,1,1) v2=(2304,1952) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=60 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=61 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1824) uv0=(0,0) stq0=(1,0,1) v1=(1792,1952) uv1=(0,0) stq1=(0,1,1) v2=(2304,1952) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=62 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=63 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(2304,1952) uv0=(0,0) stq0=(1,0,1) v1=(1792,2080) uv1=(0,0) stq1=(0,1,1) v2=(2304,2080) uv2=(0,0) stq2=(1,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=64 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=66 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=68 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=70 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=72 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,2) rgba1=(128,128,128,2) rgba2=(128,128,128,2)
+[gs:prim] idx=74 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=76 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=78 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=80 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=82 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=84 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2080) uv0=(0,0) stq0=(0,0,1) v1=(2304,2080) uv1=(0,0) stq1=(1,0,1) v2=(1792,2208) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=86 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=88 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=6 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,2208) uv0=(0,0) stq0=(0,0,1) v1=(2304,2208) uv1=(0,0) stq1=(1,0,1) v2=(1792,2272) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,3) rgba1=(128,128,128,3) rgba2=(128,128,128,3)
+[gs:prim] idx=90 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,4) rgba1=(128,128,128,4) rgba2=(128,128,128,4)
+[gs:prim] idx=92 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=0 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1824) uv0=(0,0) stq0=(0,0,1) v1=(2304,1824) uv1=(0,0) stq1=(1,0,1) v2=(1792,1952) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,4) rgba1=(128,128,128,4) rgba2=(128,128,128,4)
+[gs:prim] idx=94 type=4 tme=1 abe=1 fst=0 ctxt=1 fbp=112 fbw=8 psm=0x1 tex0=(tbp0=7168 tbw=8 psm=0x2 tw=9 th=7 tcc=1 tfx=0 cbp=0 cpsm=0x0 csm=0 csa=0) texclut=(cbw=0 cou=0 cov=0) ofx=1792 ofy=1824 scissor=(0,0)-(511,447) test=0x30000 alpha=0x44 tex1=0x0 clamp=0x0 zbuf=(zbp=224 psm=0x3a zmask=1) v0=(1792,1952) uv0=(0,0) stq0=(0,0,1) v1=(2304,1952) uv1=(0,0) stq1=(1,0,1) v2=(1792,2080) uv2=(0,0) stq2=(0,1,1) rgba0=(128,128,128,4) rgba1=(128,128,128,4) rgba2=(128,128,128,4)
+
+====================================================================================================
+6. V213 TEXTURE SAMPLE COMPARISON
+====================================================================================================
+TBP0=3584 samples=112 nonzeroRaw=44
+[gs:texsample] idx=68 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(256,0,0.000) v=(256,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=69 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(320,0,0.000) v=(256,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=70 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(384,0,0.000) v=(256,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=71 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(448,0,0.000) v=(256,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=72 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(0,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=73 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(64,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=74 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(128,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=75 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(192,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=76 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(256,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=77 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(320,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=78 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(384,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+[gs:texsample] idx=79 tbp0=3584 psm=0x1 tbw=8 linear=0 u=(448,0,0.000) v=(288,0,0.000) raw=0000ffff,00000000,00000000,00000000 live=0000ffff,00000000,00000000,00000000 rgba=8000ffff,00000000,00000000,00000000
+TBP0=7168 samples=256 nonzeroRaw=2
+[gs:texsample] idx=202 tbp0=7168 psm=0x2 tbw=8 linear=0 u=(128,0,0.000) v=(32,0,0.000) raw=00001084,00000000,00000000,00000000 live=00001084,00000000,00000000,00000000 rgba=80202020,00000000,00000000,00000000
+[gs:texsample] idx=218 tbp0=7168 psm=0x2 tbw=8 linear=0 u=(128,0,0.000) v=(32,0,0.000) raw=00001084,00000000,00000000,00000000 live=00001084,00000000,00000000,00000000 rgba=80202020,00000000,00000000,00000000
+TBP0=12129 samples=0 nonzeroRaw=0
+TBP0=12385 samples=0 nonzeroRaw=0
+TBP0=12641 samples=0 nonzeroRaw=0
+TBP0=12705 samples=256 nonzeroRaw=256
+[gs:texsample] idx=0 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(0,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=1 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(64,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=2 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(128,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=3 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(192,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=4 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(256,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=5 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(384,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=6 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(448,0,0.000) v=(0,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=7 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(0,0,0.000) v=(32,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=8 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(64,0,0.000) v=(32,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=9 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(128,0,0.000) v=(32,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=10 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(192,0,0.000) v=(32,0,0.000) raw=000000e6,00000000,00000000,00000000 live=000000e6,00000000,00000000,00000000 rgba=00000000,00000000,00000000,00000000
+[gs:texsample] idx=11 tbp0=12705 psm=0x13 tbw=8 linear=0 u=(256,0,0.000) v=(32,0,0.000) raw=000000ff,00000000,00000000,00000000 live=000000ff,00000000,00000000,00000000 rgba=80191919,00000000,00000000,00000000
+TBP0=12897 samples=0 nonzeroRaw=0
+TBP0=13233 samples=0 nonzeroRaw=0
+TBP0=10240 samples=256 nonzeroRaw=0
+
+====================================================================================================
+7. AUDIT LIMITATIONS
+====================================================================================================
+This report records current source text and existing V213 traces only.
+No code has been changed, built, or executed.
+A matching raw/live sample does not prove every cache path is correct.
+Texture dumps and draw-state records do not by themselves prove the game-side intended texture contents.
+The next decision requires matching exact texture bases and framebuffer write addresses to the current source implementation.
+
+====================================================================================================
+8. COMPLETION
+====================================================================================================
+Report path: D:\Games\MarkOfKriRecomp\audits\V214_GS_SOURCE_AUDIT_20261203_061317\V214_GS_SOURCE_AUDIT_20261203_061317.txt
+Source/build changes: none
+Runner launches: zero
+Processes terminated: zero
