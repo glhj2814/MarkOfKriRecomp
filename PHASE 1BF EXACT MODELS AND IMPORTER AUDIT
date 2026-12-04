@@ -1,0 +1,1364 @@
+========== PHASE 1BF EXACT MODELS AND IMPORTER AUDIT ==========
+STARTED: 12/04/2026 07:29:21
+MODE: READ_ONLY_BOUNDED_SOURCE_REVIEW
+SOURCE_EXECUTION: NONE
+PROCESS_LAUNCHES: NONE
+SOURCE_MODIFICATIONS: NONE
+ACL_CHANGES: NONE
+ACCOUNT_CHANGES: NONE
+CONFIG_SECRET_VALUES: NEVER_PRINTED
+RUNTIME: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0
+ESTIMATED_DURATION: 1-4 minutes
+
+========== UI SERVER AUTHORIZATION AND ROUTING ==========
+
+========== ui\server.py : LINES 120-139 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  120:     def _local_ok(self, post):
+  121:         """/agents only for this page: its own Host and Origin (no DNS rebinding, no other site),
+  122:         and on a POST a header of its own, which a page elsewhere cannot send without a CORS
+  123:         preflight this server never grants. The caller must also be on this machine: those
+  124:         headers are the caller's to write, so once the server listens beyond loopback a remote
+  125:         client sends them too (--allow-remote-ui lifts this, for a UI reached through Docker's
+  126:         port mapping or a reverse proxy, where the peer is not loopback)"""
+  127:         if not (self.allow_remote or self._peer_local()):
+  128:             self.log_error("page-only route refused for %s: this server answers only a caller on this machine "
+  129:                            "(--allow-remote-ui, or COLI_UI_ALLOW_REMOTE=1, lifts it)", self.client_address[0])
+  130:             return False
+  131:         hosts = {"127.0.0.1:%d" % self.port, "localhost:%d" % self.port}
+  132:         if self.headers.get("Host") not in hosts:
+  133:             return False
+  134:         origin = self.headers.get("Origin")
+  135:         if origin is not None and origin not in {"http://" + h for h in hosts}:
+  136:             return False
+  137:         if post and (self.headers.get("X-Colibri-UI") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+  138:             return False
+  139:         return True
+
+========== ui\server.py : LINES 180-210 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  180:     def _agents(self, path):
+  181:         post = self.command == "POST"
+  182:         if not self._local_ok(post):
+  183:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  184:         if path == "/agents" and not post:
+  185:             return self._json(200, agents.detect())
+  186:         if path == "/agents/refresh" and post:
+  187:             return self._json(200, agents.detect(force=True))
+  188:         if path == "/agents/launch" and post:
+  189:             n = int(self.headers.get("Content-Length") or 0)
+  190:             if n <= 0 or n > 4096:
+  191:                 return self._json(400, {"ok": False, "message": "richiesta non valida"})
+  192:             try:
+  193:                 req = json.loads(self.rfile.read(n))
+  194:                 assert isinstance(req, dict)
+  195:             except (ValueError, AssertionError):
+  196:                 return self._json(400, {"ok": False, "message": "richiesta non valida"})
+  197:             backend = "%s://%s" % (self.backend.scheme, self.backend.netloc)
+  198:             ok, msg = agents.launch(req.get("agent"), req.get("model"), req.get("folder"), req.get("key") or "",
+  199:                                     backend, "http://127.0.0.1:%d" % self.port)
+  200:             return self._json(200 if ok else 400, {"ok": ok, "message": msg})
+  201:         return self._json(404, {"error": "no such route"})
+  202: 
+  203:     def log_message(self, fmt, *args):
+  204:         sys.stderr.write("[ui] %s - %s\n" % (self.address_string(), fmt % args))
+  205: 
+  206:     def _static(self):
+  207:         path = urllib.parse.urlparse(self.path).path
+  208:         name = "index.html" if path in ("/", "/index.html") else None
+  209:         if name is None:
+  210:             self.send_error(404)
+
+========== ui\server.py : LINES 225-240 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  225:     def _proxy(self, u=None):
+  226:         is_gateway = u is None
+  227:         u = u or self.backend
+  228:         length = int(self.headers.get("Content-Length") or 0)
+  229:         body = self.rfile.read(length) if length else None
+  230:         headers = {k: v for k, v in self.headers.items()
+  231:                    if k.lower() not in HOP and k.lower() not in ("origin", "cookie")}
+  232:         if is_gateway:
+  233:             auth = self._session_auth_header()
+  234:             if auth:
+  235:                 headers["Authorization"] = auth
+  236:         conn = responses_shim.gateway_connection(u)
+  237: 
+  238:         def unavailable(error):
+  239:             msg = ('{"error":{"message":"colibri non risponde su %s: %s"}}' % (u.netloc, error)).encode()
+  240:             self.send_response(502)
+
+========== ui\server.py : LINES 300-315 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  300:     def _models(self):
+  301:         """the Models page: only for this page, like /agents (it downloads and restarts the server)"""
+  302:         post = self.command == "POST"
+  303:         if not self._local_ok(post):
+  304:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  305:         if self.models_backend is not None:
+  306:             return self._proxy(self.models_backend)
+  307:         if self.models is None:
+  308:             return self._json(404, {"error": {"message": "no models service on this server (--models-backend)"}})
+  309:         n = int(self.headers.get("Content-Length") or 0)
+  310:         if n > 65536:
+  311:             return self._json(413, {"error": "richiesta troppo grande"})
+  312:         u = urllib.parse.urlparse(self.path)
+  313:         code, obj = self.models.handle(self.command, u.path, u.query, self.rfile.read(n) if n else b"")
+  314:         return self._json(code, obj)
+  315: 
+
+========== ui\server.py : LINES 334-360 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  334:     def _route(self):
+  335:         path = urllib.parse.urlparse(self.path).path
+  336:         if (path.startswith(PROXIED) or path == "/v1/responses") and not self._api_host_ok():
+  337:             return self._host_refused()
+  338:         if ((path.startswith(PROXIED) or path == "/v1/responses") and self.command not in ("GET", "HEAD")
+  339:                 and not self._origin_ok()):
+  340:             return self._origin_refused()
+  341:         if path == "/doc/extract" and self.command == "POST":
+  342:             self._doc()
+  343:         elif path.startswith("/web/") and self.command == "GET":
+  344:             self._web(path)
+  345:         elif path == "/v1/responses" and self.command == "POST":
+  346:             responses_shim.serve(self, self.backend, auth=self._session_auth_header())   # Codex: the Responses API over colibri's chat API
+  347:         elif path == "/agents" or path.startswith("/agents/"):
+  348:             self._agents(path)
+  349:         elif path.startswith(PROXIED):
+  350:             self._proxy()
+  351:         elif path.startswith(MODELS):
+  352:             self._models()
+  353:         elif self.command == "GET":
+  354:             self._static()
+  355:         else:
+  356:             self.send_error(405)
+  357: 
+  358:     do_GET = do_POST = do_DELETE = do_PUT = _route
+  359: 
+  360:     def do_OPTIONS(self):
+
+========== ui\server.py : LINES 420-508 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  420:     k32.CloseHandle(h)
+  421:     return bool(ok) and code.value == 259   # STILL_ACTIVE
+  422: 
+  423: 
+  424: def main():
+  425:     ap = argparse.ArgumentParser()
+  426:     ap.add_argument("--port", type=int, default=8790)
+  427:     ap.add_argument("--host", default="127.0.0.1")
+  428:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+  429:                     help="the colibri gateway (coli serve)")
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  431:                     help="the models service on the engine's machine (python3 ui/models.py there), "
+  432:                          "when the gateway is elsewhere")
+  433:     ap.add_argument("--models-dir", action="append", default=[],
+  434:                     help="where models are, for the Models page (default: colibri's own folder)")
+  435:     ap.add_argument("--searx", default=os.environ.get("COLIBRI_SEARX", ""),
+  436:                     help="a SearXNG instance for web search (default: DuckDuckGo's HTML results)")
+  437:     ap.add_argument("--allowed-host", action="append",
+  438:                     default=[h.strip() for h in os.environ.get("COLI_ALLOWED_HOSTS", "").split(",") if h.strip()],
+  439:                     help="a Host name the gateway's API paths accept besides loopback, for a UI reached through a "
+  440:                          "reverse proxy or a tunnel name (repeatable; or COLI_ALLOWED_HOSTS; '*' accepts any)")
+  441:     ap.add_argument("--allow-remote-ui", action="store_true",
+  442:                     default=os.environ.get("COLI_UI_ALLOW_REMOTE") == "1",
+  443:                     help="let a caller on another machine use the page-only routes (/agents, /models, /web, "
+  444:                          "/doc/extract): they download and switch models and open agents, and are answered "
+  445:                          "only to this machine unless this is set (or COLI_UI_ALLOW_REMOTE=1)")
+  446:     ap.add_argument("--exit-with-parent", type=int, default=0, metavar="PID",
+  447:                     help="exit when the process PID (`coli web`, this UI's parent) ends, however it ends "
+  448:                          "(coli stop, Ctrl-C, a crash)")
+  449:     ap.add_argument("--exit-with-stdin", action="store_true",
+  450:                     help="exit when stdin closes (an older `coli web`; on Windows: when the parent ends)")
+  451:     a = ap.parse_args()
+  452:     if a.exit_with_parent or a.exit_with_stdin:
+  453:         import threading
+  454:         if a.exit_with_parent or os.name == "nt":
+  455:             # No read of stdin: on Windows a read that waits on the pipe holds it, and what else
+  456:             # touches that pipe waits with it, a child process that inherits it among them.
+  457:             gone = _parent_watch(a.exit_with_parent or os.getppid())
+  458:         else:
+  459:             def gone():
+  460:                 try:
+  461:                     while sys.stdin.read(4096):
+  462:                         pass
+  463:                 except (OSError, ValueError):
+  464:                     pass
+  465: 
+  466:         def watch():
+  467:             gone()
+  468:             # `coli web` is gone. The Models page may have stopped it to start the gateway on
+  469:             # another model (models.LIFE): then this UI follows the new gateway's process instead
+  470:             life = getattr(Handler.models, "LIFE", None) or {}
+  471:             while life.get("switching") or life.get("pid"):
+  472:                 if not life.get("switching") and not _alive(life["pid"]):
+  473:                     break
+  474:                 time.sleep(1)
+  475:             os._exit(0)
+  476:         threading.Thread(target=watch, daemon=True).start()
+  477:     web.SEARX = a.searx
+  478:     Handler.backend = urllib.parse.urlparse(a.backend)
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  480:     Handler.port = a.port
+  481:     Handler.bind_host = a.host
+  482:     Handler.allowed_hosts = tuple(h.strip().lower() for h in a.allowed_host if h and h.strip())
+  483:     if "*" in Handler.allowed_hosts:
+  484:         print("WARNING: --allowed-host '*' accepts ANY Host header (DNS-rebinding guard disabled)", file=sys.stderr)
+  485:     Handler.allow_remote = a.allow_remote_ui
+  486:     Handler.api_key = os.environ.get("COLI_API_KEY") or ""
+  487:     Handler.session_token = secrets.token_urlsafe(32)
+  488:     if a.allow_remote_ui and a.host.strip("[]").lower() not in LOOPBACK:
+  489:         print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+  490:               "open agents here, with no key" % (a.host, a.port), file=sys.stderr)
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+  492:         try:   # the gateway is on this machine: the Models page is served from here
+  493:             import models
+  494:             models.start(a.backend, a.models_dir)
+  495:             Handler.models = models
+  496:         except Exception as e:   # noqa: BLE001 - a tree without colibri's setup modules: no Models page
+  497:             print("colibri UI: no Models page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+  498:     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+  499:     srv.daemon_threads = True
+  500:     print("colibri UI: http://%s:%d  (the gateway: %s)" % (a.host, a.port, a.backend), flush=True)
+  501:     try:
+  502:         srv.serve_forever()
+  503:     except KeyboardInterrupt:
+  504:         pass
+  505: 
+  506: 
+  507: if __name__ == "__main__":
+  508:     main()
+
+========== MODELS SERVICE JOB AND PROCESS PATHS ==========
+
+========== ui\models.py : LINES 1086-1205 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1086: # ------------------------------------------------------------------ jobs: download, import, switch
+ 1087: JOBS = {}
+ 1088: _jlock = threading.Lock()
+ 1089: 
+ 1090: 
+ 1091: class Cancelled(BaseException):
+ 1092:     pass
+ 1093: 
+ 1094: 
+ 1095: def new_job(kind, title, **kw):
+ 1096:     jid = uuid.uuid4().hex
+ 1097:     job = {"id": jid, "kind": kind, "title": title, "state": "queued", "done": 0, "total": 0, "rate": 0, "eta": None,
+ 1098:            "msg": "", "started": time.time(), "cancel": False, **kw}
+ 1099:     with _jlock:
+ 1100:         JOBS[jid] = job
+ 1101:     return job
+ 1102: 
+ 1103: 
+ 1104: def job_view(j):
+ 1105:     return {k: v for k, v in j.items() if k != "cancel"}
+ 1106: 
+ 1107: 
+ 1108: def slug(text):
+ 1109:     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")[:80]
+ 1110: 
+ 1111: 
+ 1112: def run_download(job, repo, revision, files, dest, after=None):
+ 1113:     try:
+ 1114:         os.makedirs(dest, exist_ok=True)
+ 1115:         total = sum(int(f["size"]) for f in files)
+ 1116:         need = total * 1.02 + 2 * GB - setup_download.bytes_present(dest, files)
+ 1117:         free = shutil.disk_usage(dest).free
+ 1118:         if free < need:
+ 1119:             raise RuntimeError("spazio insufficiente: servono %.0f GB, liberi %.0f GB" % (need / GB, free / GB))
+ 1120:         job.update(state="downloading", total=total)
+ 1121:         mark = [time.time(), 0]
+ 1122: 
+ 1123:         def progress(ev):
+ 1124:             if job["cancel"]:
+ 1125:                 raise Cancelled()
+ 1126:             now = time.time()
+ 1127:             job["done"], job["file"] = ev["done"], ev["file"]
+ 1128:             # `done` includes bytes already on disk. `fresh` is this run only,
+ 1129:             # so a resume does not report the whole model as one second of speed.
+ 1130:             fresh = ev.get("fresh", ev["done"])
+ 1131:             if now - mark[0] >= 1.0:
+ 1132:                 gained = max(0, fresh - mark[1])
+ 1133:                 rate = gained / (now - mark[0])
+ 1134:                 job["rate"] = rate if not job["rate"] else 0.7 * job["rate"] + 0.3 * rate
+ 1135:                 job["eta"] = (total - ev["done"]) / job["rate"] if job["rate"] > 0 else None
+ 1136:                 mark[0], mark[1] = now, fresh
+ 1137:         setup_download.download_repo(repo, revision, dest, files, token=setup_download.hf_token(), progress=progress)
+ 1138:         job["done"] = total
+ 1139:         if after:
+ 1140:             job["state"] = "installing"
+ 1141:             after(job)
+ 1142:         job.update(state="done", msg=job.get("msg") or "pronto")
+ 1143:         _inst["at"] = 0
+ 1144:     except Cancelled:
+ 1145:         job.update(state="cancelled", msg="annullato: i file parziali restano e il download riprende da lì")
+ 1146:     except Exception as e:   # noqa: BLE001 - said on the page
+ 1147:         job.update(state="error", msg=str(e)[:400])
+ 1148: 
+ 1149: 
+ 1150: def start_catalog_download(model_id):
+ 1151:     e = setup_catalog.by_id(model_id)
+ 1152:     dest = os.path.join(roots()[0], e.id)
+ 1153:     job = new_job("download", e.name, repo=e.repo, dest=dest)
+ 1154: 
+ 1155:     def go():
+ 1156:         try:
+ 1157:             files = setup_download.list_repo_files(e.repo, e.revision, include=e.include, exclude=e.exclude,
+ 1158:                                                    token=setup_download.hf_token())
+ 1159:         except Exception as err:   # noqa: BLE001
+ 1160:             job.update(state="error", msg=str(err)[:400])
+ 1161:             return
+ 1162: 
+ 1163:         def after(j):
+ 1164:             for tool, creates in e.post_install:
+ 1165:                 if os.path.exists(os.path.join(dest, creates)):
+ 1166:                     continue
+ 1167:                 r = subprocess.run([sys.executable, os.path.join(COLI_DIR, "tools", tool + ".py"), dest],
+ 1168:                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1169:                 if r.returncode:
+ 1170:                     raise RuntimeError("tools/%s.py: %s" % (tool, (r.stderr or r.stdout)[-300:]))
+ 1171:         run_download(job, e.repo, e.revision, files, dest, after)
+ 1172:     threading.Thread(target=go, daemon=True).start()
+ 1173:     return job
+ 1174: 
+ 1175: 
+ 1176: def start_gguf_download(repo, stem):
+ 1177:     variants, mtp = gguf_variants(repo)
+ 1178:     v = next((x for x in variants if x["stem"] == stem), None)
+ 1179:     if not v:
+ 1180:         raise ValueError("%s: no variant %s" % (repo, stem))
+ 1181:     files = list(v["files"])
+ 1182:     # Qwen3.8: the MTP head ships as its own GGUF; the importer finds it next to the model
+ 1183:     extra = [m for m in mtp if v["quant"] in m["stem"].upper()] or mtp[:1]
+ 1184:     for m in extra[:1]:
+ 1185:         files += m["files"]
+ 1186:     name = slug(re.sub(r"-gguf$", "", repo.split("/")[-1], flags=re.I) + "-" + v["quant"])
+ 1187:     root = roots()[0]
+ 1188:     dest, out = os.path.join(root, "gguf", name), os.path.join(root, name)
+ 1189:     job = new_job("download", "%s %s" % (repo.split("/")[-1], v["quant"]), repo=repo, dest=out)
+ 1190: 
+ 1191:     def after(j):
+ 1192:         r = subprocess.run([sys.executable, COLI, "import", os.path.join(dest, v["files"][0]["path"]),
+ 1193:                             "--out", out, "--mode", "link"], capture_output=True, text=True, cwd=COLI_DIR,
+ 1194:                            stdin=subprocess.DEVNULL)
+ 1195:         if r.returncode:
+ 1196:             raise RuntimeError("coli import: %s" % (r.stderr or r.stdout)[-400:])
+ 1197:         j["msg"] = "importato in %s" % out
+ 1198:     threading.Thread(target=run_download, args=(job, repo, "main", files, dest, after), daemon=True).start()
+ 1199:     return job
+ 1200: 
+ 1201: 
+ 1202: def proc_children(pid):
+ 1203:     out = []
+ 1204:     for p in os.listdir("/proc"):
+ 1205:         if p.isdigit():
+
+========== ui\models.py : LINES 1202-1245 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1202: def proc_children(pid):
+ 1203:     out = []
+ 1204:     for p in os.listdir("/proc"):
+ 1205:         if p.isdigit():
+ 1206:             try:
+ 1207:                 with open("/proc/%s/stat" % p) as f:
+ 1208:                     if int(f.read().rsplit(")", 1)[1].split()[1]) == pid:
+ 1209:                         out.append(int(p))
+ 1210:             except (OSError, ValueError, IndexError):
+ 1211:                 pass
+ 1212:     return out
+ 1213: 
+ 1214: 
+ 1215: def stop_gateway(p, job):
+ 1216:     kids = [k for k in proc_children(p["pid"]) if k != os.getpid()]   # under `coli web` this UI is one
+ 1217:     job.update(state="stopping", msg="fermo il server attuale")
+ 1218:     os.kill(p["pid"], signal.SIGTERM)
+ 1219:     for _ in range(60):
+ 1220:         try:
+ 1221:             reaped, _ = os.waitpid(p["pid"], os.WNOHANG)
+ 1222:         except ChildProcessError:
+ 1223:             reaped = 0
+ 1224:         if reaped == p["pid"] or not os.path.exists("/proc/%d" % p["pid"]):
+ 1225:             break
+ 1226:         time.sleep(1)
+ 1227:     else:
+ 1228:         os.kill(p["pid"], signal.SIGKILL)
+ 1229:     for k in kids:                     # the engine, if the gateway left it behind
+ 1230:         if os.path.exists("/proc/%d" % k):
+ 1231:             os.kill(k, signal.SIGTERM)
+ 1232:     _gw["at"] = 0
+ 1233: 
+ 1234: 
+ 1235: def launch(argv, cwd, env, log):
+ 1236:     if os.path.exists(log):
+ 1237:         os.replace(log, log + ".prev")
+ 1238:     out = open(log, "wb")
+ 1239:     kw = {"start_new_session": True} if os.name == "posix" else \
+ 1240:         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+ 1241:     # its own session: it outlives this service, as a `coli serve` started by hand would
+ 1242:     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+ 1243: 
+ 1244: 
+ 1245: def wait_up(proc, log, job, limit_s=1800):
+
+========== ui\models.py : LINES 1264-1378 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1264: _switching = threading.Lock()
+ 1265: 
+ 1266: 
+ 1267: def switch_model(path, force=False, tier=None):
+ 1268:     """Restart the gateway on another model of this disk, the way it was started (its command,
+ 1269:     folder and environment) with --model changed; `tier` ram or gpu also turns the GPU off or
+ 1270:     on. A model that does not start brings the previous one back."""
+ 1271:     path = os.path.realpath(path)
+ 1272:     if not os.path.isdir(path):
+ 1273:         raise ValueError("cartella del modello non valida")
+ 1274:     if not _switching.acquire(blocking=False):
+ 1275:         raise RuntimeError("sto già cambiando modello: aspetta che finisca")
+ 1276:     try:
+ 1277:         # The current gateway and its health must belong to this admitted
+ 1278:         # operation, not a snapshot from before another switch completed.
+ 1279:         if not under_roots(path):
+ 1280:             raise ValueError("cartella del modello non valida")
+ 1281:         old = gateway_proc()
+ 1282:         answering = False
+ 1283:         try:
+ 1284:             gw_json("/health", timeout=3)
+ 1285:             answering = True
+ 1286:         except urllib.error.HTTPError:
+ 1287:             answering = True
+ 1288:         except (OSError, ValueError):
+ 1289:             pass
+ 1290:         if answering and old and not old["coli"]:
+ 1291:             raise RuntimeError("la porta %d è di un altro processo (%d): non lo tocco" % (CFG.port, old["pid"]))
+ 1292:         if answering and not old:
+ 1293:             raise RuntimeError("non trovo il processo di coli serve sulla porta %d su questa macchina: fermalo e "
+ 1294:                                "riavvialo con coli serve --model %s" % (CFG.port, path))
+ 1295:         if answering and not force and not gw_idle():
+ 1296:             raise RuntimeError("il motore sta rispondendo a una richiesta: riprova quando ha finito")
+ 1297:         job = new_job("switch", os.path.basename(path), dest=path)
+ 1298:     except BaseException:
+ 1299:         _switching.release()
+ 1300:         raise
+ 1301: 
+ 1302:     def go():
+ 1303:         try:
+ 1304:             import family_registry
+ 1305:             # what can fail before the old server stops: the user keeps a working model
+ 1306:             d = family_registry.resolve_model(path).descriptor
+ 1307:             binary = os.path.join(COLI_DIR, d.engine_artifact)
+ 1308:             if not os.path.exists(binary) and not os.path.exists(binary + ".exe"):
+ 1309:                 if not (os.path.exists(os.path.join(COLI_DIR, "Makefile")) and shutil.which("make")):
+ 1310:                     raise RuntimeError("manca il motore %s in %s" % (d.engine_artifact, COLI_DIR))
+ 1311:                 job.update(state="building", msg="compilo il motore %s (una volta sola)" % d.build_target)
+ 1312:                 r = subprocess.run(["make", "-j%d" % max(1, (os.cpu_count() or 2) // 2), d.build_target],
+ 1313:                                    cwd=COLI_DIR, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1314:                 if r.returncode or not os.path.exists(binary):
+ 1315:                     raise RuntimeError("make %s non riuscito: %s" % (d.build_target, (r.stderr or r.stdout)[-300:]))
+ 1316:             if old and old["coli"]:
+ 1317:                 argv, cwd, env = serve_argv(old["argv"]), old["cwd"], dict(old["env"])
+ 1318:                 at = argv.index("serve") + 1
+ 1319:                 argv = argv[:at] + ["--model", path] + _without(argv[at:], ("--model",))
+ 1320:             else:
+ 1321:                 argv = [sys.executable, COLI, "serve", "--model", path,
+ 1322:                         "--host", CFG.host, "--port", str(CFG.port)]
+ 1323:                 cwd, env = COLI_DIR, dict(os.environ)
+ 1324:             if tier == "ram":
+ 1325:                 argv = _without(argv, ("--gpu", "--vram")) + ["--gpu", "none"]
+ 1326:                 env["COLI_VULKAN"] = "0"
+ 1327:             elif tier == "gpu":
+ 1328:                 argv = _without(argv, ("--gpu",)) if _argval(argv, "--gpu") == "none" else argv
+ 1329:                 for k in ("COLI_CUDA", "COLI_VULKAN"):
+ 1330:                     if env.get(k) == "0":
+ 1331:                         env.pop(k)
+ 1332:                 nvidia = any(x.get("vendor") == "NVIDIA" for x in MACHINE.get("gpus") or [])
+ 1333:                 if nvidia and env.get("COLI_CUDA") != "1" and not _argval(argv, "--gpu"):
+ 1334:                     argv += ["--gpu", "auto"]
+ 1335:             if old and old["coli"]:
+ 1336:                 if old["pid"] == os.getppid():
+ 1337:                     LIFE["switching"] = True   # `coli web` started this UI: it stays while that stops
+ 1338:                 stop_gateway(old, job)
+ 1339:             log = spath("serve.log")
+ 1340:             job.update(state="starting", msg="avvio il nuovo modello")
+ 1341:             proc = launch(argv, cwd, env, log)
+ 1342:             if LIFE["switching"]:
+ 1343:                 LIFE["pid"] = proc.pid
+ 1344:             try:
+ 1345:                 wait_up(proc, log, job)
+ 1346:             except RuntimeError as e:
+ 1347:                 if proc.poll() is None:
+ 1348:                     proc.terminate()
+ 1349:                 if not (old and old["coli"]):
+ 1350:                     raise
+ 1351:                 job.update(state="starting", msg=str(e)[:400], note="non parte: riavvio il modello di prima")
+ 1352:                 back = launch(serve_argv(old["argv"]), old["cwd"], old["env"], spath("serve-previous.log"))
+ 1353:                 if LIFE["switching"]:
+ 1354:                     LIFE["pid"] = back.pid
+ 1355:                 try:
+ 1356:                     wait_up(back, spath("serve-previous.log"), job)
+ 1357:                     job["note"] = "riavviato il modello di prima"
+ 1358:                 except RuntimeError as e2:
+ 1359:                     job["note"] = "e il modello di prima non riparte: %s" % str(e2)[:300]
+ 1360:                 raise
+ 1361:             job.update(state="done", msg="in uso")
+ 1362:             _inst["at"] = 0
+ 1363:             _gw["at"] = 0
+ 1364:         except Exception as e:   # noqa: BLE001 - said on the page
+ 1365:             job.update(state="error", msg=str(e)[:400])
+ 1366:         finally:
+ 1367:             LIFE["switching"] = False
+ 1368:             _switching.release()
+ 1369:     try:
+ 1370:         threading.Thread(target=go, daemon=True).start()
+ 1371:     except BaseException as error:
+ 1372:         job.update(state="error", msg=str(error)[:400])
+ 1373:         _switching.release()
+ 1374:         raise
+ 1375:     return job
+ 1376: 
+ 1377: 
+ 1378: # ------------------------------------------------------------------ the API
+
+========== ui\models.py : LINES 1378-1450 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1378: # ------------------------------------------------------------------ the API
+ 1379: def get(path, q):
+ 1380:     """(status, body) for GET /models/..."""
+ 1381:     if path == "/models/machine":
+ 1382:         return 200, MACHINE or refresh_machine()
+ 1383:     if path == "/models/catalog":
+ 1384:         inst = installed_rows()           # first: it calibrates the estimates
+ 1385:         rows = catalog_rows()
+ 1386:         return 200, {"machine": MACHINE, "eta": CAL["eta"], "cal": CAL, "catalog": rows, "installed": inst,
+ 1387:                      "best": best_per_tier(rows + [r for r in inst if r.get("tiers")]),
+ 1388:                      "in_use": gateway_model_dir(), "in_use_tier": gateway_tier(), "roots": roots(),
+ 1389:                      "can_switch": LINUX, "gguf_arches": sorted(gguf_arches())}
+ 1390:     if path == "/models/search":
+ 1391:         return 200, {"q": q.get("q", ""), "results": hf_search(q.get("q", ""))}
+ 1392:     if path == "/models/files":
+ 1393:         if not CAL["from"]:
+ 1394:             installed_rows()
+ 1395:         return 200, gguf_files(q["repo"])
+ 1396:     if path == "/models/jobs":
+ 1397:         with _jlock:
+ 1398:             return 200, {"jobs": [job_view(j) for j in sorted(JOBS.values(), key=lambda j: -j["started"])]}
+ 1399:     return 404, {"error": "not found"}
+ 1400: 
+ 1401: 
+ 1402: def post(path, b):
+ 1403:     """(status, body) for POST /models/..."""
+ 1404:     if path == "/models/machine/measure":
+ 1405:         if not gw_idle():
+ 1406:             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
+ 1407:         return 200, refresh_machine(measure=True)
+ 1408:     if path == "/models/download":
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1410:     if path == "/models/use":
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1412:     m = re.fullmatch(r"/models/jobs/([0-9a-f]+)/cancel", path)
+ 1413:     if m and m.group(1) in JOBS:
+ 1414:         JOBS[m.group(1)]["cancel"] = True
+ 1415:         return 200, {"ok": True}
+ 1416:     return 404, {"error": "not found"}
+ 1417: 
+ 1418: 
+ 1419: def handle(method, path, query, body):
+ 1420:     """one request, its errors as a status the page shows"""
+ 1421:     try:
+ 1422:         if method == "GET":
+ 1423:             return get(path, dict(urllib.parse.parse_qsl(query)))
+ 1424:         b = json.loads(body or b"{}")
+ 1425:         if not isinstance(b, dict):
+ 1426:             raise ValueError("a JSON object")
+ 1427:         return post(path, b)
+ 1428:     except (KeyError, ValueError) as e:
+ 1429:         return 400, {"error": str(e)[:400]}
+ 1430:     except RuntimeError as e:
+ 1431:         return 409, {"error": str(e)[:400]}
+ 1432:     except Exception as e:   # noqa: BLE001 - the network's, the disk's: said to the page
+ 1433:         return 502, {"error": "%s: %s" % (type(e).__name__, str(e)[:400])}
+ 1434: 
+ 1435: 
+ 1436: # ------------------------------------------------------------------ in the background
+ 1437: def warm_geometry():
+ 1438:     for r in installed():
+ 1439:         try:
+ 1440:             local_geometry(r["path"])
+ 1441:         except Exception:   # noqa: BLE001
+ 1442:             pass
+ 1443:     for e in setup_catalog.catalog():          # bytes per token for every catalog model, once
+ 1444:         if e.modality == "text":
+ 1445:             try:
+ 1446:                 catalog_geometry(e)
+ 1447:             except Exception:   # noqa: BLE001 - offline: the catalog's own sizes
+ 1448:                 pass
+ 1449: 
+ 1450: 
+
+========== ui\models.py : LINES 1482-1530 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1482: class Handler(BaseHTTPRequestHandler):
+ 1483:     """alone on the engine's machine, for `coli ui --models-backend`: 127.0.0.1 only, a loopback
+ 1484:     Host, and on a POST the page's own header (no other site, no DNS rebinding)"""
+ 1485:     server_version = "colibri-models/1"
+ 1486: 
+ 1487:     def log_message(self, *a):
+ 1488:         pass
+ 1489: 
+ 1490:     def _send(self, code, obj):
+ 1491:         data = json.dumps(obj, ensure_ascii=False).encode()
+ 1492:         self.send_response(code)
+ 1493:         self.send_header("Content-Type", "application/json; charset=utf-8")
+ 1494:         self.send_header("Content-Length", str(len(data)))
+ 1495:         self.send_header("Cache-Control", "no-store")
+ 1496:         self.end_headers()
+ 1497:         self.wfile.write(data)
+ 1498: 
+ 1499:     def _go(self):
+ 1500:         u = urllib.parse.urlsplit(self.path)
+ 1501:         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]   # any port: an ssh tunnel moves it
+ 1502:         post = self.command == "POST"
+ 1503:         if host not in ("127.0.0.1", "localhost") or (post and self.headers.get("X-Colibri-UI") != "1"):
+ 1504:             return self._send(403, {"error": "solo dalla pagina di colibri"})
+ 1505:         n = int(self.headers.get("Content-Length") or 0)
+ 1506:         if n > 65536:
+ 1507:             return self._send(413, {"error": "too large"})
+ 1508:         self._send(*handle(self.command, u.path, u.query, self.rfile.read(n) if n else b""))
+ 1509: 
+ 1510:     do_GET = do_POST = _go
+ 1511: 
+ 1512: 
+ 1513: def main():
+ 1514:     ap = argparse.ArgumentParser(description="the Models page's service, alone on the engine's machine")
+ 1515:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+ 1516:                     help="the colibri gateway (coli serve) on this machine")
+ 1517:     ap.add_argument("--models-dir", action="append", default=[], help="where models are (default: colibri's own folder)")
+ 1518:     ap.add_argument("--port", type=int, default=8791)
+ 1519:     a = ap.parse_args()
+ 1520:     start(a.backend, a.models_dir)
+ 1521:     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+ 1522:     srv.daemon_threads = True
+ 1523:     print("colibri models service on 127.0.0.1:%d (the gateway: %s)" % (a.port, CFG.gateway), flush=True)
+ 1524:     try:
+ 1525:         srv.serve_forever()
+ 1526:     except KeyboardInterrupt:
+ 1527:         pass
+ 1528: 
+ 1529: 
+ 1530: if __name__ == "__main__":
+
+========== IMPORTER OUTPUT AND ENTRY POINT ==========
+
+========== tools\gguf_import.py : LINES 1525-1565 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\tools\gguf_import.py
+SIZE: 122638
+TOTAL_LINES: 1985
+SHA256: DC07ED2C20371E252244982203893E8854E662B10B9D649D1C682077A3DCFF84
+ 1525: 
+ 1526:     # pad the header with a string key so the data section starts on a 4 KiB
+ 1527:     # boundary: every tensor offset is a multiple of 4 KiB, so every expert
+ 1528:     # slot is 4 KiB-aligned in the FILE, not only relative to the data start
+ 1529:     base = 24 + len(kv) + sum(len(e) for e in extra) + len(info_bytes())
+ 1530:     pad_key = b"colibri.pad"
+ 1531:     fixed = 8 + len(pad_key) + 4 + 8
+ 1532:     padlen = (-(base + fixed)) % ALIGN
+ 1533:     extra.append(kv_str("colibri.pad", " " * padlen))
+ 1534:     header = b"GGUF" + struct.pack("<IQQ", 3, len(infos), n_kv + len(extra)) + kv + b"".join(extra) + info_bytes()
+ 1535:     assert len(header) % ALIGN == 0, len(header)
+ 1536: 
+ 1537:     tmp = Path(str(out_path) + ".tmp")
+ 1538:     with open(tmp, "wb") as out:
+ 1539:         out.write(header)
+ 1540:         data0 = len(header)
+ 1541:         fds = [open(p, "rb") for p in parts]
+ 1542:         def copy(part, src, n, dst):
+ 1543:             out.seek(dst); f = fds[part]; f.seek(src)
+ 1544:             while n:
+ 1545:                 chunk = f.read(min(n, 64 << 20))
+ 1546:                 if not chunk:
+ 1547:                     sys.exit("source GGUF ended early")
+ 1548:                 out.write(chunk); n -= len(chunk)
+ 1549:         done = 0
+ 1550:         for t, o in zip(dense, offsets):
+ 1551:             copy(t["part"], t["abs_offset"], t["nbytes"], data0 + o)
+ 1552:         for j, (L, (ts, eb, stride)) in enumerate(packed):
+ 1553:             o = offsets[len(dense) + j]
+ 1554:             for e in range(n_exp):
+ 1555:                 slot = data0 + o + e * stride; inner = 0
+ 1556:                 for t, b in zip(ts, eb):
+ 1557:                     copy(t["part"], t["abs_offset"] + e * b, b, slot + inner); inner += b
+ 1558:             done += 1
+ 1559:             print(f"\r  experts repacked: layer {done}/{len(packed)}", end="", flush=True)
+ 1560:         out.truncate(data0 + total)
+ 1561:         for f in fds: f.close()
+ 1562:     print()
+ 1563:     os.replace(tmp, out_path)
+ 1564:     return data0 + total
+ 1565: 
+
+========== tools\gguf_import.py : LINES 1740-1835 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\tools\gguf_import.py
+SIZE: 122638
+TOTAL_LINES: 1985
+SHA256: DC07ED2C20371E252244982203893E8854E662B10B9D649D1C682077A3DCFF84
+ 1740:     try:
+ 1741:         idx = json.loads((p / "model_index.json").read_text(encoding="utf-8"))
+ 1742:     except (OSError, ValueError):
+ 1743:         return None
+ 1744:     return p if isinstance(idx, dict) and idx.get("_class_name") == "QwenImage21Pipeline" and not (p / "gguf.json").exists() else None
+ 1745: 
+ 1746: 
+ 1747: def import_qwen_image(args, src, parts, tensors):
+ 1748:     layers = qwen_image_blocks(tensors)
+ 1749:     dit = qwen_image_dit_config(tensors)
+ 1750:     variant = args.variant if args.variant != "auto" else ("turbo" if "turbo" in src.name.lower() else "base")
+ 1751:     out = args.out
+ 1752:     if args.mode == "copy":
+ 1753:         sys.exit("--mode copy: the image engine reads its GGUFs in place; --mode link (lossless, no copy) is the way")
+ 1754:     for sub in ("transformer", "scheduler"):
+ 1755:         (out / sub).mkdir(parents=True, exist_ok=True)
+ 1756:     index = dict(QIMG_PIPELINE)
+ 1757:     parts_map, notes = {}, {}
+ 1758:     # the text encoder: a Qwen3-VL GGUF (given, or found next to the denoiser), or an official folder
+ 1759:     te = args.text_encoder
+ 1760:     official = None
+ 1761:     if te is None:
+ 1762:         te = next(iter(qwen_image_te_candidates(src)), None)
+ 1763:     if te is not None and Path(te).is_dir():
+ 1764:         official = qwen_image_official(te) or qwen_image_official(Path(te).parent)
+ 1765:         if not official:
+ 1766:             sys.exit(f"--text-encoder {te}: a folder must be an official Qwen-Image-2.1 checkpoint "
+ 1767:                      f"(model_index.json, text_encoder/, processor/)")
+ 1768:         parts_map["text_encoder"] = str((official / "text_encoder").resolve())
+ 1769:         tok_dir = official / "processor" if (official / "processor" / "tokenizer.json").is_file() else official / "tokenizer"
+ 1770:         parts_map["processor"] = str(tok_dir.resolve())
+ 1771:         notes["text_encoder"] = str(official.resolve())
+ 1772:     elif te is not None:
+ 1773:         cfg, tok, tcfg = qwen3vl_text_encoder(te, dit["context_in_dim"])
+ 1774:         (out / "text_encoder").mkdir(exist_ok=True)
+ 1775:         (out / "processor").mkdir(exist_ok=True)
+ 1776:         (out / "text_encoder" / "config.json").write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+ 1777:         (out / "text_encoder" / "gguf.json").write_text(json.dumps(
+ 1778:             {"format": "colibri-gguf-v1", "gguf": str(Path(te).resolve()), "mode": "link", "arch": "qwen3vl", "parts": 1,
+ 1779:              "size": Path(te).stat().st_size}, indent=1), encoding="utf-8")
+ 1780:         (out / "processor" / "tokenizer.json").write_text(json.dumps(tok, ensure_ascii=False), encoding="utf-8")
+ 1781:         (out / "processor" / "tokenizer_config.json").write_text(json.dumps(tcfg, ensure_ascii=False, indent=1), encoding="utf-8")
+ 1782:         notes["text_encoder"] = str(Path(te).resolve())
+ 1783:     else:
+ 1784:         sys.exit("no text encoder: pass --text-encoder with a Qwen3-VL-8B-Instruct GGUF (unsloth/Qwen3-VL-8B-Instruct-GGUF, "
+ 1785:                  "the denoiser's README names Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf) or an official Qwen-Image-2.1 folder; "
+ 1786:                  "one next to the denoiser is found by itself")
+ 1787:     # the VAE: a safetensors file (copied: 0.7 GB), or an official folder's vae/
+ 1788:     vae = args.vae
+ 1789:     if vae is None and official:
+ 1790:         vae = official
+ 1791:     if vae is None:
+ 1792:         for cand in qwen_image_vae_candidates(src):
+ 1793:             if not qwen_image_vae_file(cand):
+ 1794:                 vae = cand; break
+ 1795:     if vae is not None and Path(vae).is_dir():
+ 1796:         o = qwen_image_official(vae)
+ 1797:         vd = (o / "vae") if o else Path(vae)
+ 1798:         if not (vd / "config.json").is_file():
+ 1799:             sys.exit(f"--vae {vae}: no vae/config.json (an official Qwen-Image-2.1 folder, or its vae/)")
+ 1800:         parts_map["vae"] = str(vd.resolve())
+ 1801:         notes["vae"] = str(vd.resolve())
+ 1802:     elif vae is not None:
+ 1803:         why = qwen_image_vae_file(vae)
+ 1804:         if why:
+ 1805:             sys.exit(f"--vae {vae}: {why}")
+ 1806:         (out / "vae").mkdir(exist_ok=True)
+ 1807:         dst = out / "vae" / "diffusion_pytorch_model.safetensors"
+ 1808:         if dst.exists() or dst.is_symlink():
+ 1809:             dst.unlink()
+ 1810:         try:
+ 1811:             os.link(vae, dst)   # the same drive: no copy
+ 1812:         except OSError:
+ 1813:             import shutil
+ 1814:             shutil.copyfile(vae, dst)
+ 1815:         (out / "vae" / "config.json").write_text(json.dumps(QIMG_VAE, indent=1), encoding="utf-8")
+ 1816:         notes["vae"] = str(Path(vae).resolve())
+ 1817:     else:
+ 1818:         sys.exit("no VAE: pass --vae with vae/qwen_image_2.1_vae_bf16.safetensors from unsloth/Qwen-Image-2.1-FP8 "
+ 1819:                  "(the denoiser's README) or an official Qwen-Image-2.1 folder; one next to the denoiser is found by itself")
+ 1820:     (out / "transformer" / "config.json").write_text(json.dumps(dit, indent=1), encoding="utf-8")
+ 1821:     (out / "transformer" / "gguf.json").write_text(json.dumps(
+ 1822:         {"format": "colibri-gguf-v1", "gguf": str(src), "mode": "link", "arch": "qwen_image", "parts": len(parts),
+ 1823:          "size": sum(p.stat().st_size for p in parts)}, indent=1), encoding="utf-8")
+ 1824:     (out / "scheduler" / "scheduler_config.json").write_text(
+ 1825:         json.dumps(QIMG_SCHED_TURBO if variant == "turbo" else QIMG_SCHED, indent=1), encoding="utf-8")
+ 1826:     if variant == "turbo":
+ 1827:         index["sample_sigmas"] = QIMG_TURBO_SIGMAS
+ 1828:     if parts_map:
+ 1829:         index["colibri_parts"] = parts_map
+ 1830:     index["colibri_gguf"] = {"arch": "qwen_image", "mode": "link", "source": str(src), "variant": variant,
+ 1831:                              "name": "Qwen-Image-2.1" + ("-Turbo" if variant == "turbo" else ""),
+ 1832:                              "license": "Qwen Research License: non-commercial use", **notes}
+ 1833:     (out / "model_index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+ 1834:     types = sorted({tensors[n]["type_name"] for n in tensors})
+ 1835:     print(f"colibri model directory ready: {out}  (Qwen-Image-2.1{' Turbo' if variant == 'turbo' else ''}, "
+
+========== tools\gguf_import.py : LINES 1860-1985 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\tools\gguf_import.py
+SIZE: 122638
+TOTAL_LINES: 1985
+SHA256: DC07ED2C20371E252244982203893E8854E662B10B9D649D1C682077A3DCFF84
+ 1860: def main():
+ 1861:     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ 1862:     ap.add_argument("gguf", type=Path)
+ 1863:     ap.add_argument("out", type=Path)
+ 1864:     ap.add_argument("--mode", choices=("link", "copy"), default="link")
+ 1865:     ap.add_argument("--mtp", type=Path, default=None,
+ 1866:                     help="qwen4exp: the MTP head's GGUF (mtp-*.gguf), unset one next to the model (its folder, "
+ 1867:                          "the parent, an MTP/ folder in either; shared-Q8_0 first); deepseek41: the DSpark head's "
+ 1868:                          "(dspark-*.gguf, arch dflash), which drafts only when named")
+ 1869:     ap.add_argument("--no-mtp", action="store_true", help="qwen4exp, deepseek41: no draft head, plain decoding")
+ 1870:     ap.add_argument("--mmproj", type=Path, default=None,
+ 1871:                     help="lfm3, mistral-large4, inkling2: the vision tower's GGUF (mmproj-*.gguf), unset one next to the model (its folder, "
+ 1872:                          "then the parent; BF16 and F16 first)")
+ 1873:     ap.add_argument("--no-mmproj", action="store_true", help="lfm3, mistral-large4, inkling2: text only, no vision tower linked")
+ 1874:     ap.add_argument("--text-encoder", type=Path, default=None,
+ 1875:                     help="Qwen-Image: the text encoder, a Qwen3-VL-8B-Instruct GGUF or an official Qwen-Image-2.1 folder; "
+ 1876:                          "unset, a Qwen3-VL-8B GGUF next to the denoiser (its folder, then the parent; UD-Q4_K_XL first)")
+ 1877:     ap.add_argument("--vae", type=Path, default=None,
+ 1878:                     help="Qwen-Image: the VAE, qwen_image_2.1_vae_bf16.safetensors (unsloth/Qwen-Image-2.1-FP8) or an "
+ 1879:                          "official Qwen-Image-2.1 folder; unset, one next to the denoiser")
+ 1880:     ap.add_argument("--variant", choices=("auto", "base", "turbo"), default="auto",
+ 1881:                     help="Qwen-Image: the denoiser's schedule; auto reads the file name (turbo: Qwen-Image-2.1-Turbo's 8 steps)")
+ 1882:     ap.add_argument("--indexer-compress-ratio", type=int, default=0,
+ 1883:                     help="qwen4exp: when the GGUF's attention.compress_ratios are all 0 (a converter "
+ 1884:                          "that read the layers as qwen_sparse_attention)")
+ 1885:     args = ap.parse_args()
+ 1886:     src = args.gguf.resolve()
+ 1887:     # GGUF_CHECK=1: the file is a header fetched by tools/gguf_header.py, the folder is for the
+ 1888:     # engine's check of it (no tensor is read)
+ 1889:     parts, readers, meta, tensors = open_model(src, header_only=bool(os.environ.get("GGUF_CHECK")))
+ 1890:     arch = meta.get("general.architecture")
+ 1891:     if arch in (None, "qwen_image") and qwen_image_blocks(tensors):
+ 1892:         for r in readers:
+ 1893:             r.close()
+ 1894:         args.out = args.out.resolve()
+ 1895:         return import_qwen_image(args, src, parts, tensors)
+ 1896:     if arch == "qwen3vl":
+ 1897:         sys.exit("qwen3vl: Qwen3-VL's language model is read here as Qwen-Image-2.1's text encoder: import the "
+ 1898:                  "Qwen-Image denoiser GGUF with --text-encoder pointing at this file")
+ 1899:     if arch not in ARCHES:
+ 1900:         sys.exit(f"architecture {arch!r} is not supported yet (supported: {', '.join(ARCHES)})")
+ 1901:     if args.mode == "copy" and arch in COPY_UNREAD:
+ 1902:         sys.exit(f"--mode copy: the {arch} engine reads its GGUF in place only; --mode link (lossless, no copy) is the way")
+ 1903:     cfg, layers = ARCHES[arch](meta, tensors, {"indexer_compress_ratio": args.indexer_compress_ratio,
+ 1904:                                                "readers": None if os.environ.get("GGUF_CHECK") else readers})
+ 1905:     mtp_file, mtp_where = None, None
+ 1906:     if arch in ("qwen4exp", "qwen35", "qwen35moe") and not args.no_mtp:
+ 1907:         if f"blk.{layers}.nextn.eh_proj.weight" in tensors:
+ 1908:             mtp_where = "in the model's GGUF"
+ 1909:         else:
+ 1910:             for cand in ([args.mtp] if args.mtp else mtp_candidates(src)):
+ 1911:                 why = mtp_head_ok(cand, meta, layers)
+ 1912:                 if not why:
+ 1913:                     mtp_file = cand.resolve(); mtp_where = str(mtp_file); break
+ 1914:                 if args.mtp:
+ 1915:                     sys.exit(f"--mtp {cand}: {why}")
+ 1916:                 print(f"  {cand.name}: not this model's MTP head ({why})")
+ 1917:         if mtp_where and arch == "qwen4exp":   # the head drafts; the engine reads the rest of it from the GGUF
+ 1918:             cfg["mtp_num_hidden_layers"] = 1
+ 1919:             cfg["mtp"] = {"layer_types": ["full_attention"], "rope_theta": cfg["rope_parameters"]["rope_theta"]}
+ 1920:             cfg["mtp_use_dedicated_embeddings"] = False
+ 1921:     # DeepSeek V4.1's DSpark head drafts only when --mtp names it: on UD-IQ1_S with the Q8_0
+ 1922:     # head (an RTX PRO 4000, 62 GB of RAM) 22-33% of the drafts were accepted and decode
+ 1923:     # went from 5.0-5.3 tok/s to 4.3-4.6 (docs/gguf.md). A head next to the model is named.
+ 1924:     dspark_file = None
+ 1925:     if arch == "deepseek41" and not args.no_mtp and not any(n.startswith("mtp.") for n in tensors):
+ 1926:         text = cfg.get("text_config", cfg)
+ 1927:         if args.mtp:
+ 1928:             keys, why = dspark_head(args.mtp, meta)
+ 1929:             if not keys:
+ 1930:                 sys.exit(f"--mtp {args.mtp}: {why}")
+ 1931:             dspark_file = args.mtp.resolve(); mtp_where = str(dspark_file)
+ 1932:             text.update(keys)
+ 1933:         else:
+ 1934:             mtp_where = next((f"none linked; {c} is this model's, --mtp links it (measured slower on "
+ 1935:                               f"UD-IQ1_S, docs/gguf.md)" for c in dspark_candidates(src) if dspark_head(c, meta)[0]), None)
+ 1936:     tok, tcfg, gen = tokenizer_files(meta)
+ 1937:     args.out.mkdir(parents=True, exist_ok=True)
+ 1938:     cfg["colibri_gguf"] = {"arch": arch, "mode": args.mode, "source": str(src), **model_name(meta)}
+ 1939:     for name, obj in (("config.json", cfg), ("tokenizer.json", tok), ("tokenizer_config.json", tcfg),
+ 1940:                       ("generation_config.json", gen)):
+ 1941:         (args.out / name).write_text(json.dumps(obj, ensure_ascii=False, indent=1 if name != "tokenizer.json" else None),
+ 1942:                                      encoding="utf-8")
+ 1943:     if arch == "deepseek41" and (engram := deepseek41_engram(meta, cfg)):
+ 1944:         (args.out / "dsv41_engram.json").write_text(json.dumps(engram), encoding="utf-8")
+ 1945:     target = src
+ 1946:     if args.mode == "copy":
+ 1947:         target = args.out / "model.colibri.gguf"
+ 1948:         size = write_packed(parts, readers, meta, tensors, layers, target)
+ 1949:         print(f"  wrote {target} ({size / 1e9:.2f} GB, experts packed one per {ALIGN}-byte-aligned slot)")
+ 1950:     link = {"format": "colibri-gguf-v1", "gguf": str(target) if args.mode == "link" else target.name,
+ 1951:             "mode": args.mode, "arch": arch, "parts": len(parts),
+ 1952:             "size": sum(p.stat().st_size for p in parts) if args.mode == "link" else target.stat().st_size}
+ 1953:     if mtp_file:
+ 1954:         link["mtp"] = str(mtp_file)
+ 1955:     if dspark_file:
+ 1956:         link["dspark"] = str(dspark_file)
+ 1957:     if arch in MMPROJ_PROJECTORS and not args.no_mmproj:   # a vision tower of its own file
+ 1958:         if args.mmproj:
+ 1959:             ok, why = mmproj_of(args.mmproj, arch)
+ 1960:             if not ok:
+ 1961:                 sys.exit(f"--mmproj {args.mmproj}: {why}")
+ 1962:             link["mmproj"] = str(args.mmproj.resolve())
+ 1963:         else:
+ 1964:             link_to = next((c for c in mmproj_candidates(src) if mmproj_of(c, arch)[0]), None)
+ 1965:             if link_to:
+ 1966:                 link["mmproj"] = str(link_to.resolve())
+ 1967:         print(f"  vision tower: {link.get('mmproj', 'none found next to the model (--mmproj names one): text only')}")
+ 1968:         if link.get("mmproj") and MMPROJ_PROJECTORS[arch] == "pixtral":
+ 1969:             write_pixtral_preprocessor(args.out, link["mmproj"])
+ 1970:         if link.get("mmproj") and arch in ("inkling2", "inkling2_loop"):
+ 1971:             write_inkling2_vision_config(args.out, link["mmproj"])
+ 1972:     (args.out / "gguf.json").write_text(json.dumps(link, indent=1), encoding="utf-8")
+ 1973:     for r in readers:
+ 1974:         r.close()
+ 1975:     print(f"colibri model directory ready: {args.out}  ({arch}, {layers} layers, mode {args.mode})")
+ 1976:     if arch in ("qwen4exp", "qwen35", "qwen35moe", "deepseek41"):
+ 1977:         head = "DSpark head" if arch == "deepseek41" else "MTP head"
+ 1978:         print(f"  {head}: {mtp_where or ('off (--no-mtp)' if args.no_mtp else 'none found: decoding without drafts (--mtp names one)')}")
+ 1979: 
+ 1980: 
+ 1981: if __name__ == "__main__":
+ 1982:     try:
+ 1983:         main()
+ 1984:     except GGUFError as e:
+ 1985:         sys.exit(f"GGUF: {e}")
+
+========== SETUP POST-INSTALL AND DOWNLOAD CALLERS ==========
+
+========== setup_flow.py : LINES 1960-1980 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py
+SIZE: 123785
+TOTAL_LINES: 2554
+SHA256: B6A4F93465D4BA99BAA8E63E7B823C9579FD7F5600EC3785FCBDCFDEFBB40AAC
+ 1960:                "63 KB/s against 3.3 MB/s from Windows).")
+ 1961:         if ui.confirm("  Download through Windows (curl.exe) into the same folder?", True):
+ 1962:             return curl
+ 1963:     return None
+ 1964: 
+ 1965: 
+ 1966: def run_post_install(entry, launcher_dir, model_dir, ui):
+ 1967:     """The catalog's post-download steps: (tool under tools/, file it creates).
+ 1968:     A step whose file is already there is done."""
+ 1969:     for tool, creates in (entry.post_install if entry else ()):
+ 1970:         if os.path.exists(os.path.join(model_dir, creates)):
+ 1971:             continue
+ 1972:         script = os.path.join(launcher_dir, "tools", f"{tool}.py")
+ 1973:         ui.say(f"  writing {creates} (tools/{tool}.py)")
+ 1974:         result = subprocess.run([sys.executable, script, model_dir], capture_output=True,
+ 1975:                                 encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+ 1976:         if result.returncode != 0 or not os.path.exists(os.path.join(model_dir, creates)):
+ 1977:             raise SetupError(f"tools/{tool}.py failed: {(result.stderr or result.stdout).strip()[-400:]}")
+ 1978: 
+ 1979: 
+ 1980: def plan_summary(model_dir, ctx=0):
+
+========== setup_flow.py : LINES 2300-2355 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py
+SIZE: 123785
+TOTAL_LINES: 2554
+SHA256: B6A4F93465D4BA99BAA8E63E7B823C9579FD7F5600EC3785FCBDCFDEFBB40AAC
+ 2300:     if failed:
+ 2301:         decision["reason"] = (f"the {BACKEND_NAME[failed[-1]]} build failed in the last run "
+ 2302:                               f"(log: {log_path(build_log_name(failed[-1]))}): "
+ 2303:                               f"using {USING[decision['backend']]}")
+ 2304:     ui.say(f"\nEngine: {family.engine_artifact} with {decision['backend'].upper()} "
+ 2305:            f"({decision['reason']})")
+ 2306:     for kind, hint in decision["missing"]:
+ 2307:         ui.say(f"  to use the GPU through {kind.upper()}, first run:  {hint}")
+ 2308:     if decision["missing"] and ui.interactive and decision["backend"] == "cpu":
+ 2309:         if not ui.confirm("  Continue on the CPU for now (rerun after installing to switch)?", True):
+ 2310:             raise SetupError("stopped so you can install the GPU packages; rerun afterwards")
+ 2311:     elif decision.get("gpu_unused") and ui.interactive and decision["backend"] == "cpu":
+ 2312:         # nothing to install would change it: ask before the download, not after (#2846)
+ 2313:         if not ui.confirm(f"  Continue with {family.display_name} on the CPU?", True):
+ 2314:             raise SetupError("stopped before the download; `coli setup --reconfigure` "
+ 2315:                              "picks another model")
+ 2316:     engine_info, decision, failed = resolve_with_fallback(ui, family, entry, decision, tc, hw,
+ 2317:                                                           requested, failed)
+ 2318:     if failed:
+ 2319:         current = load_config()
+ 2320:         if current:
+ 2321:             save_config(dict(current, failed_builds=failed))
+ 2322:     engine_info["gpu"] = decision.get("gpu") if engine_info["backend"] != "cpu" else None
+ 2323:     ui.say(f"  engine ready: {engine_info['engine']} ({engine_info['backend']}, {engine_info['source']})")
+ 2324: 
+ 2325:     if entry is not None:
+ 2326:         extra = extra_shard_dirs(family.id, (resume or {}).get("env"))
+ 2327:         if setup_download.is_complete(model_dir, extra):
+ 2328:             ui.say("\nDownload: already complete")
+ 2329:         else:
+ 2330:             ui.say(f"\nDownload: {entry.repo} ({human_size(entry.disk_gb * GB)}); safe to "
+ 2331:                    "interrupt, rerun to continue")
+ 2332:             download_model(ui, entry, model_dir, via_windows=a.via_windows, verify=not a.no_verify,
+ 2333:                            extra_dirs=extra)
+ 2334:         run_post_install(entry, engine_info["launcher_dir"], model_dir, ui)
+ 2335:         seed_expert_profile(entry, model_dir, out=ui.say)
+ 2336: 
+ 2337:     line, warnings = plan_summary(model_dir, ctx)
+ 2338:     ui.say(f"\nPlan: {line}")
+ 2339:     for warning in warnings:
+ 2340:         ui.say(f"  plan warning: {warning}")
+ 2341: 
+ 2342:     cfg = make_config(model_dir=model_dir, family=family, entry=entry, engine_info=engine_info,
+ 2343:                       hw=hw, host=host, port=port, ctx=ctx)
+ 2344:     cfg["requested_backend"] = requested
+ 2345:     # A GPU this setup found but could not build for: a rerun checks whether
+ 2346:     # the packages arrived and rebuilds (gpu_now_buildable).
+ 2347:     cfg["gpu_pending"] = ([kind for kind, _hint in decision["missing"]]
+ 2348:                           if engine_info["backend"] == "cpu" and requested == "auto" else [])
+ 2349:     # The cards a pending CUDA build has to serve: a rerun checks the toolkit
+ 2350:     # against them without probing the hardware again.
+ 2351:     cfg["nvidia"] = [{"name": card.get("name"), "compute_cap": card.get("compute_cap")}
+ 2352:                      for card in (hw.get("gpu") or {}).get("nvidia") or []]
+ 2353:     cfg["failed_builds"] = failed
+ 2354:     # the shard folders of a split model: the last run's, unless this environment names others
+ 2355:     split = split_dirs_name(family.id)
+
+========== CATALOG HELPER DEFINITIONS ==========
+
+========== setup_catalog.py : LINES 45-60 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_catalog.py
+SIZE: 29150
+TOTAL_LINES: 471
+SHA256: 9F4F021A449CC58433F82D927C423F875CB04BB0031F26D0885E5E6987B20538
+   45:     ram_good_gb: float
+   46:     dense_gb: float             # always-resident part, for the "what fits" line
+   47:     rank: int                   # higher = more capable
+   48:     size_class: str             # "small": fits in RAM on a normal PC; "large": streams from the SSD
+   49:     summary: str
+   50:     revision: str = "main"
+   51:     include: tuple = ()
+   52:     exclude: tuple = ()
+   53:     modality: str = "text"
+   54:     license_note: str = ""
+   55:     # (tool under tools/ run with the model folder, the file it creates)
+   56:     post_install: tuple = ()
+   57:     # The first published release whose prebuilt engines run this checkpoint.
+   58:     # Older release archives predate the engine support; build from source then.
+   59:     prebuilt_since: str = "1.12.1"
+   60:     doc: str = ""
+
+========== setup_catalog.py : LINES 80-315 ==========
+PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_catalog.py
+SIZE: 29150
+TOTAL_LINES: 471
+SHA256: 9F4F021A449CC58433F82D927C423F875CB04BB0031F26D0885E5E6987B20538
+   80:     default_pick: bool = True
+   81: 
+   82: 
+   83: CATALOG = (
+   84:     CatalogModel(
+   85:         id="qwen36-35b", family="qwen36", name="Qwen3.6-35B-A3B",
+   86:         repo="Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64", disk_gb=23.1,
+   87:         # docs/qwen36.md: peak RSS 17 GB with every expert cached (cap 256);
+   88:         # the minimum follows the same engine's measured 6.5 GB at 32 experts/layer.
+   89:         ram_min_gb=10, ram_good_gb=20, dense_gb=3.5, rank=30, size_class="small",
+   90:         summary="general chat with thinking and tools; int4-gs64 container",
+   91:         doc="docs/qwen36.md",
+   92:         resident_gb=2.96, experts_gb=18.12, dense_read_gb=1.94, active_gb=2.51, layers=40),
+   93:     CatalogModel(
+   94:         id="qwen3-coder", family="qwen36", name="Qwen3-Coder-30B-A3B UD-Q4_K_XL",
+   95:         repo="unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+   96:         include=("Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf",), disk_gb=17.67,
+   97:         # docs/qwen36.md#qwen3-coder-30b-a3b: 48 layers, 128 experts, 8 a token; the dense part 1.0 GB. Every expert
+   98:         # on a 24 GB card: 111-117 tok/s with CUDA, 106-107 with Vulkan (RTX PRO 4000)
+   99:         ram_min_gb=8, ram_good_gb=18, dense_gb=1.0, rank=20, size_class="small",
+  100:         summary="coding model with tool calls, no thinking; unsloth's GGUF",
+  101:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#qwen3-coder-30b-a3b",
+  102:         resident_gb=1.02, experts_gb=16.63, dense_read_gb=0.85, active_gb=1.89, layers=48),
+  103:     CatalogModel(
+  104:         id="qwen3-coder-q3", family="qwen36", name="Qwen3-Coder-30B-A3B UD-Q3_K_XL",
+  105:         repo="unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+  106:         include=("Qwen3-Coder-30B-A3B-Instruct-UD-Q3_K_XL.gguf",), disk_gb=13.81,
+  107:         ram_min_gb=7, ram_good_gb=15, dense_gb=1.0, rank=18, size_class="small",
+  108:         summary="Qwen3-Coder with 3-bit experts, for 16 GB of RAM or a 16 GB card; unsloth's GGUF",
+  109:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#qwen3-coder-30b-a3b",
+  110:         resident_gb=1.02, experts_gb=12.78, dense_read_gb=0.85, active_gb=1.65, layers=48),
+  111:     CatalogModel(
+  112:         id="qwen3-coder-30b", family="qwen36", name="Qwen3-Coder-30B-A3B int4",
+  113:         repo="Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4", disk_gb=19.4,
+  114:         # docs/qwen36.md: 6.5 GB resident at 32 experts/layer, 15.2 GB with all 128. The GGUF above (qwen3-coder) is
+  115:         # the setup's choice now; this id keeps the container for the folders that hold it
+  116:         ram_min_gb=8, ram_good_gb=18, dense_gb=3.6, rank=20, size_class="small",
+  117:         summary="coding model with tool calls, no thinking; int4-gs64 container",
+  118:         prebuilt_since="2.0.0", doc="docs/qwen36.md#qwen3-coder-30b-a3b",
+  119:         resident_gb=1.85, experts_gb=16.31, dense_read_gb=1.23, active_gb=2.25, layers=48, default_pick=False),
+  120:     CatalogModel(
+  121:         id="qwen38-27b", family="qwen36", name="Qwen3.8-27B UD-Q4_K_XL",
+  122:         repo="unsloth/Qwen3.8-27B-GGUF",
+  123:         include=("Qwen3.8-27B-UD-Q4_K_XL.gguf",), disk_gb=17.66,
+  124:         # docs/qwen38.md: dense, 64 layers; its MTP head inside the file drafts by itself (Q36_MTP unset), about two
+  125:         # tokens a forward (1.6 to 3.6 measured); all of it read a token but the embedding and the head's layer
+  126:         ram_min_gb=20, ram_good_gb=24, dense_gb=17.0, rank=38, size_class="small",
+  127:         summary="dense 27B with thinking, tools and its MTP head; unsloth's GGUF",
+  128:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#the-dense-27b",
+  129:         resident_gb=17.66, experts_gb=0.0, dense_read_gb=16.6, active_gb=16.6, layers=64, tpf=2.0),
+  130:     CatalogModel(
+  131:         id="qwen38-27b-iq2", family="qwen36", name="Qwen3.8-27B UD-IQ2_XXS",
+  132:         repo="unsloth/Qwen3.8-27B-GGUF",
+  133:         include=("Qwen3.8-27B-UD-IQ2_XXS.gguf", "MTP/mtp-Qwen3.8-27B-Q4_0.gguf"), disk_gb=8.58,
+  134:         # the 27B whole on an 8 to 12 GB card (18 tok/s with Vulkan at 8 GB, 43 to 72 with CUDA and the MTP head,
+  135:         # against 3.3 and 6 for UD-Q4_K_XL there); its MTP head the separate Q4_0 file
+  136:         ram_min_gb=10, ram_good_gb=12, dense_gb=7.2, rank=30, size_class="small",
+  137:         summary="the dense 27B in 2-bit weights with its MTP head, for 8 to 12 GB cards; unsloth's GGUF",
+  138:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#the-dense-27b",
+  139:         resident_gb=8.58, experts_gb=0.0, dense_read_gb=6.88, active_gb=6.88, layers=64, tpf=2.0),
+  140:     CatalogModel(
+  141:         id="flint", family="qwen36", name="Flint UD-Q4_K_XL",
+  142:         repo="unsloth/flint-GGUF",
+  143:         include=("flint-UD-Q4_K_XL.gguf",), disk_gb=25.05,
+  144:         # docs/qwen36.md#flint: 40B, 2.5B active (256 experts, 6 a token), 49 layers; the dense part 1.9 GB
+  145:         ram_min_gb=8, ram_good_gb=28, dense_gb=1.9, rank=29, size_class="small",
+  146:         summary="40B MoE, 2.5B active, text and tools, Apache 2.0; unsloth's GGUF",
+  147:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#flint",
+  148:         resident_gb=1.9, experts_gb=23.15, dense_read_gb=1.6, active_gb=2.14, layers=49),
+  149:     CatalogModel(
+  150:         id="flint-q3", family="qwen36", name="Flint UD-Q3_K_XL",
+  151:         repo="unsloth/flint-GGUF",
+  152:         include=("flint-UD-Q3_K_XL.gguf",), disk_gb=18.49,
+  153:         ram_min_gb=7, ram_good_gb=21, dense_gb=1.9, rank=27, size_class="small",
+  154:         summary="Flint with 3-bit experts, for 16 to 24 GB of RAM; unsloth's GGUF",
+  155:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#flint",
+  156:         resident_gb=1.95, experts_gb=16.54, dense_read_gb=1.62, active_gb=2.01, layers=49),
+  157:     CatalogModel(
+  158:         id="bonsai-27b", family="qwen36", name="Ternary-Bonsai-2.5-27B Q2_0",
+  159:         repo="prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+  160:         include=("Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf",), disk_gb=7.91,
+  161:         # docs/gguf.md: every weight -1, 0 or +1 (7.9 GB with the MTP head), all of it read a token
+  162:         ram_min_gb=10, ram_good_gb=12, dense_gb=7.9, rank=35, size_class="small",
+  163:         summary="Qwen3.8-27B in ternary weights (Prism ML, Apache 2.0) with its MTP head; dense, thinking and tools",
+  164:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/gguf.md#prism-mls-ternary-files-prismhadamard",
+  165:         license_note="Apache 2.0; Prism ML asks for \"Created using Bonsai by Prism ML\" where it is deployed",
+  166:         resident_gb=7.91, experts_gb=0.0, dense_read_gb=7.55, active_gb=7.55, layers=64, backends=("cuda", "vulkan", "cpu")),
+  167:     CatalogModel(
+  168:         id="bonsai-9b", family="qwen36", name="Ternary-Bonsai-2-9B Q2_0",
+  169:         repo="prism-ml/Ternary-Bonsai-2-9B-gguf",
+  170:         include=("Ternary-Bonsai-2-9B-Q2_0.gguf",), disk_gb=2.56,
+  171:         ram_min_gb=4, ram_good_gb=6, dense_gb=2.6, rank=18, size_class="small",
+  172:         summary="Qwen3.8-9B in ternary weights (Prism ML, Apache 2.0), for 4 to 8 GB of RAM",
+  173:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/gguf.md#prism-mls-ternary-files-prismhadamard",
+  174:         license_note="Apache 2.0; Prism ML asks for \"Created using Bonsai by Prism ML\" where it is deployed",
+  175:         resident_gb=2.56, experts_gb=0.0, dense_read_gb=2.27, active_gb=2.27, layers=32, backends=("cuda", "vulkan", "cpu"), default_pick=False),
+  176:     CatalogModel(
+  177:         id="bonsai-4b", family="qwen36", name="Ternary-Bonsai-2-4B Q2_0",
+  178:         repo="prism-ml/Ternary-Bonsai-2-4B-gguf",
+  179:         include=("Ternary-Bonsai-2-4B-Q2_0.gguf",), disk_gb=1.21,
+  180:         ram_min_gb=3, ram_good_gb=4, dense_gb=1.2, rank=12, size_class="small",
+  181:         summary="Qwen3.8-4B in ternary weights (Prism ML, Apache 2.0), for the smallest machines",
+  182:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/gguf.md#prism-mls-ternary-files-prismhadamard",
+  183:         license_note="Apache 2.0; Prism ML asks for \"Created using Bonsai by Prism ML\" where it is deployed",
+  184:         resident_gb=1.21, experts_gb=0.0, dense_read_gb=1.21, active_gb=1.21, layers=32, backends=("cuda", "vulkan", "cpu"), default_pick=False),
+  185:     CatalogModel(
+  186:         id="inkling2-mini", family="inkling", name="Inkling-2-Mini UD-Q4_K_XL",
+  187:         repo="unsloth/Inkling-2-Mini-GGUF",
+  188:         include=("Inkling-2-Mini-UD-Q4_K_XL.gguf", "mmproj-F16.gguf"), disk_gb=18.3,
+  189:         # docs/inkling.md: the dense part and the vision tower 2.5 GB, every expert 15.8 GB
+  190:         ram_min_gb=6, ram_good_gb=21, dense_gb=2.5, rank=30, size_class="small",
+  191:         summary="26.4B with pictures and tools, its middle layers run three passes; unsloth's GGUF",
+  192:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+  193:         doc="docs/inkling.md#inkling-2-mini",
+  194:         resident_gb=2.46, experts_gb=15.8, dense_read_gb=1.33, active_gb=2.32, layers=48, cost="inkling2"),
+  195:     CatalogModel(
+  196:         id="inkling2-mini-iq2", family="inkling", name="Inkling-2-Mini UD-IQ2_XXS",
+  197:         repo="unsloth/Inkling-2-Mini-GGUF",
+  198:         include=("Inkling-2-Mini-UD-IQ2_XXS.gguf", "mmproj-F16.gguf"), disk_gb=9.1,
+  199:         ram_min_gb=4, ram_good_gb=12, dense_gb=1.9, rank=25, size_class="small",
+  200:         summary="Inkling-2-Mini with 2-bit experts, for 8 to 16 GB of RAM; unsloth's GGUF",
+  201:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+  202:         doc="docs/inkling.md#inkling-2-mini",
+  203:         resident_gb=1.86, experts_gb=7.25, dense_read_gb=0.98, active_gb=1.43, layers=48, cost="inkling2"),
+  204:     CatalogModel(
+  205:         id="deepseek-v4-flash-reap", family="deepseek_v4", name="DeepSeek V4 Flash REAP 150B",
+  206:         repo="puwaer/DeepSeek-V4-Flash-0731-reap-150b", disk_gb=84.7,
+  207:         ram_min_gb=16, ram_good_gb=32, dense_gb=7.9, rank=40, size_class="large",
+  208:         summary="pruned DeepSeek V4 Flash (132 of 256 experts), official fp4/fp8 weights",
+  209:         doc="docs/deepseek-v4.md",
+  210:         resident_gb=7.74, experts_gb=75.88, dense_read_gb=7.74, active_gb=11.19, layers=43),
+  211:     CatalogModel(
+  212:         id="deepseek-v4-flash", family="deepseek_v4", name="DeepSeek V4 Flash",
+  213:         repo="deepseek-ai/DeepSeek-V4-Flash-0731", disk_gb=166.9,
+  214:         ram_min_gb=16, ram_good_gb=32, dense_gb=7.9, rank=50, size_class="large",
+  215:         summary="284B, official checkpoint, no conversion",
+  216:         doc="docs/deepseek-v4.md",
+  217:         resident_gb=18.65, experts_gb=147.17, dense_read_gb=7.79, active_gb=11.24, layers=43),
+  218:     CatalogModel(
+  219:         id="qwen38-flash-next", family="qwen38", name="Qwen3.8-Flash-Next",
+  220:         repo="Qwen/Qwen3.8-Flash-Next-FP8", revision="bcd9f01ddc9cff2316eb84281bebcd5b058bddce",
+  221:         disk_gb=185.6, ram_min_gb=24, ram_good_gb=32, dense_gb=8.0, rank=50, size_class="large",
+  222:         summary="125B + 51B n-gram, official FP8 checkpoint (pinned revision)",
+  223:         doc="docs/qwen38.md",
+  224:         resident_gb=13.49, experts_gb=120.81, dense_read_gb=8.62, active_gb=10.98, layers=48),
+  225:     CatalogModel(
+  226:         id="qwen38-flash-next-iq2xs", family="qwen38", name="Qwen3.8-Flash-Next UD-IQ2_XS",
+  227:         repo="unsloth/Qwen3.8-Flash-Next-GGUF",
+  228:         include=("UD-IQ2_XS/*", "mtp-Qwen3.8-Flash-Next-Q8_0.gguf"), disk_gb=80.0,
+  229:         # the dense part and the MTP head 8.9 GB, the experts 42.3 GB; the 28.8 GB of n-gram
+  230:         # tables are read a few rows a token from the file
+  231:         ram_min_gb=16, ram_good_gb=54, dense_gb=8.9, rank=44, size_class="large",
+  232:         summary="Qwen3.8-Flash-Next with 2-bit experts and its MTP head; unsloth's GGUF",
+  233:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0", doc="docs/qwen38.md",
+  234:         resident_gb=8.88, experts_gb=42.28, dense_read_gb=4.4, active_gb=5.23, layers=48),
+  235:     CatalogModel(
+  236:         id="qwen38-flash-next-iq3", family="qwen38", name="Qwen3.8-Flash-Next UD-IQ3_XXS",
+  237:         repo="unsloth/Qwen3.8-Flash-Next-GGUF",
+  238:         include=("UD-IQ3_XXS/*", "mtp-Qwen3.8-Flash-Next-Q8_0.gguf"), disk_gb=87.8,
+  239:         ram_min_gb=16, ram_good_gb=62, dense_gb=8.7, rank=47, size_class="large",
+  240:         summary="Qwen3.8-Flash-Next with 3-bit experts and its MTP head; unsloth's GGUF",
+  241:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0", doc="docs/qwen38.md",
+  242:         resident_gb=8.66, experts_gb=50.29, dense_read_gb=4.0, active_gb=4.98, layers=48),
+  243:     CatalogModel(
+  244:         id="mimo-v2.6-flash", family="mimo", name="MiMo-V2.6 Flash",
+  245:         repo="XiaomiMiMo/MiMo-V2.6-Flash-MOPD", disk_gb=171.8,
+  246:         # docs/mimo.md: 30.1 GB resident with 32 experts cached per layer, 49.8 GB with 64.
+  247:         ram_min_gb=32, ram_good_gb=52, dense_gb=24.0, rank=60, size_class="large",
+  248:         summary="309B with vision and tools, official checkpoint",
+  249:         # The engine never loads these three (docs/mimo.md, measured on Pro,
+  250:         # the same engine and layout).
+  251:         exclude=("dflash/*", "audio_tokenizer/*", "model_mtp.safetensors"),
+  252:         prebuilt_since="2.0.0", doc="docs/mimo.md",
+  253:         resident_gb=10.82, experts_gb=160.86, dense_read_gb=8.11, active_gb=13.14, layers=48),
+  254:     CatalogModel(
+  255:         id="glm-5.2", family="glm", name="GLM-5.2",
+  256:         repo="mastouri/GLM-5.2-colibri-int4-g64-with-int8-mtp", disk_gb=429.3,
+  257:         ram_min_gb=16, ram_good_gb=24, dense_gb=9.9, rank=80, size_class="large",
+  258:         summary="744B, the reference model; int4-gs64 with the int8 MTP head",
+  259:         doc="README.md#2-get-the-model",
+  260:         resident_gb=11.88, experts_gb=417.36, dense_read_gb=10.93, active_gb=23.97, layers=78),
+  261:     CatalogModel(
+  262:         id="glm-5.3", family="glm", name="GLM-5.3",
+  263:         repo="Justvugg/GLM-5.3-colibri-int4-g64", disk_gb=419.3,
+  264:         ram_min_gb=16, ram_good_gb=24, dense_gb=9.9, rank=80, size_class="large",
+  265:         summary="744B, int4-gs64, no MTP head (no speculative decoding)",
+  266:         doc="README.md#2-get-the-model",
+  267:         resident_gb=11.6, experts_gb=407.69, dense_read_gb=10.64, active_gb=23.38, layers=78),
+  268:     CatalogModel(
+  269:         id="mimo-v2.6-pro", family="mimo", name="MiMo-V2.6 Pro",
+  270:         repo="XiaomiMiMo/MiMo-V2.6-Pro-MOPD", disk_gb=563.6,
+  271:         ram_min_gb=54, ram_good_gb=64, dense_gb=32.4, rank=90, size_class="large",
+  272:         summary="1.02T with vision and tools, official checkpoint",
+  273:         exclude=("dflash/*", "audio_tokenizer/*", "model_mtp.safetensors"),
+  274:         prebuilt_since="2.0.0", doc="docs/mimo.md#pro",
+  275:         resident_gb=32.16, experts_gb=531.35, dense_read_gb=28.81, active_gb=39.88, layers=70),
+  276:     CatalogModel(
+  277:         id="inkling", family="inkling", name="Inkling",
+  278:         repo="nbeerbower/Inkling-colibri-int4", disk_gb=514.1,
+  279:         # README: ~120 GB of RAM as downloaded (bf16 dense, 49.4 GB resident);
+  280:         # the 25 GB path needs docs/inkling.md's dense conversion first.
+  281:         ram_min_gb=120, ram_good_gb=128, dense_gb=49.4, rank=90, size_class="large",
+  282:         summary="975B, int4 experts with bf16 dense weights",
+  283:         doc="docs/inkling.md",
+  284:         resident_gb=49.36, experts_gb=464.66, dense_read_gb=36.37, active_gb=47.26, layers=66),
+  285:     CatalogModel(
+  286:         id="kimi-k3", family="kimi", name="Kimi K3",
+  287:         repo="moonshotai/Kimi-K3", disk_gb=1561.0,
+  288:         ram_min_gb=32, ram_good_gb=64, dense_gb=20.0, rank=100, size_class="large",
+  289:         summary="2.8T, original checkpoint with native MXFP4 experts",
+  290:         # The repo ships tiktoken.model only; the engines read tokenizer.json.
+  291:         post_install=(("k3_tokenizer", "tokenizer.json"),),
+  292:         doc="docs/kimi_k3.md",
+  293:         resident_gb=114.4, experts_gb=1446.46, dense_read_gb=111.16, active_gb=136.99, layers=93),
+  294:     CatalogModel(
+  295:         id="kimi-k3.1-pro", family="kimi", name="Kimi K3.1 Pro",
+  296:         repo="moonshotai/Kimi-K3.1-Pro", disk_gb=1561.3,
+  297:         # K3's weights plus the DSA indexer (120 BF16 tensors, 0.36 GB)
+  298:         ram_min_gb=32, ram_good_gb=64, dense_gb=20.2, rank=110, size_class="large",
+  299:         summary="2.8T, K3 with sparse attention past 2048 tokens, native MXFP4 experts",
+  300:         # the same tiktoken.model as K3 (one sha256): the same tokenizer.json
+  301:         post_install=(("k3_tokenizer", "tokenizer.json"),),
+  302:         prebuilt_since="2.1.1", doc="docs/kimi_k3.md#kimi-k31-pro",
+  303:         resident_gb=114.76, experts_gb=1446.46, dense_read_gb=111.52, active_gb=137.35, layers=93),
+  304:     CatalogModel(
+  305:         id="qwen-image-2.1", family="qwen_image", name="Qwen-Image-2.1",
+  306:         repo="Qwen/Qwen-Image-2.1", disk_gb=33.1,
+  307:         # docs/qwen-image.md: 9.0 GB peak for one 768x512 image with the text
+  308:         # encoder loaded per prompt, 16.0 GB with everything resident.
+  309:         ram_min_gb=12, ram_good_gb=18, dense_gb=8.5, rank=10, size_class="small",
+  310:         modality="image", summary="text to image (pictures, not chat)",
+  311:         license_note="Qwen Research License: non-commercial use only",
+  312:         prebuilt_since="2.0.0", doc="docs/qwen-image.md"),
+  313:     CatalogModel(
+  314:         id="qwen-image-2.1-turbo", family="qwen_image", name="Qwen-Image-2.1-Turbo",
+  315:         repo="Qwen/Qwen-Image-2.1-Turbo", disk_gb=32.5,
+
+========== CONFIGURATION SAFE SUMMARY ==========
+CONFIG_PATH: C:\Users\iotab\AppData\Local\colibri\setup.json
+TOP_LEVEL_KEYS: status, model, model_dir, family, launcher, engine, engine_source, backend, gpu, env, args, ctx, host, port, urls, requested_backend, gpu_pending, nvidia, failed_builds, version, updated
+host: 127.0.0.1
+port: 8000
+backend: cuda
+status: ready
+family: inkling
+CONFIG_ARGUMENT_FLAGS_ONLY: --model, --host, --port, --gpu, --auto-tier
+CONFIG_ARGUMENT_VALUES: NOT_PRINTED
+MODELS_BACKEND_CONFIG: NO_TOP_LEVEL_KEY
+
+========== EFFECTIVE PROCESS ENVIRONMENT PRESENCE ==========
+COLI_UI_ALLOW_REMOTE: NOT_SET
+COLI_ALLOWED_HOSTS: NOT_SET
+COLIBRI_MODELS_BACKEND: NOT_SET
+COLIBRI_BACKEND: NOT_SET
+COLI_API_KEY: NOT_SET
+
+========== PHASE 1BF REVIEW QUESTIONS ==========
+1. Does the standalone Models Handler enforce Host and X-Colibri-UI checks on every mutating route?
+2. Does the UI proxy preserve or remove the UI marker header?
+3. Does the Models proxy forward any credentials or authorization headers?
+4. Which API routes can start download workers or post-install helpers?
+5. Which API routes can invoke direct GGUF import?
+6. Which routes can invoke model switching, builds, or detached gateway launches?
+7. Does the importer write only beneath its supplied output directory?
+8. Can the importer remove or replace pre-existing files?
+9. Are all catalog helper IDs accounted for?
+10. Which launch paths still bypass the proposed sandbox launcher?
+
+========== PRELIMINARY STATUS ==========
+MODELS_ROUTE_AUTHORIZATION: EXACT_SOURCE_REVIEW
+MODELS_PROCESS_CREATION: EXACT_SOURCE_REVIEW
+IMPORTER_WRITE_BOUNDARY: EXACT_SOURCE_REVIEW
+CATALOG_HELPER_MAPPING: EXACT_SOURCE_REVIEW
+PROCESS_CONTAINMENT: NOT_IMPLEMENTED
+AGENT_LAUNCH_AUTHORIZATION: NOT_GRANTED
+MODEL_DOWNLOAD_IMPORT_BUILD_AUTHORIZATION: NOT_GRANTED
+
+ACTUAL_DURATION_SECONDS: 0.07
+REPORT_PATH: D:\Games\MarkOfKriRecomp\audits\ColibriWorkflow\runs\20261204_072921_PHASE1BF\PHASE1BF_REPORT.txt
