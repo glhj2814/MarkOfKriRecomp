@@ -1,0 +1,1327 @@
+========== PHASE 1BH EFFECTIVE HANDLER AND PATH CONFINEMENT AUDIT ==========
+STARTED: 2026-12-04 07:37:16
+MODE: READ_ONLY_BOUNDED_SOURCE_AND_PROCESS_INSPECTION
+SOURCE_EXECUTION: NONE
+PROCESS_LAUNCHES: NONE
+SOURCE_MODIFICATIONS: NONE
+ACL_CHANGES: NONE
+ACCOUNT_CHANGES: NONE
+CREDENTIAL_VALUES: REDACTED
+RUNTIME: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0
+ESTIMATED_DURATION: 1-4 minutes
+
+========== SOURCE RANGE: ui\models.py : 1472-1531 ==========
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1472: _started = []
+ 1473: 
+ 1474: 
+ 1475: def start(backend, models_dirs=(), state=None):
+ 1476:     if not _started:
+ 1477:         configure(backend, models_dirs, state)
+ 1478:         threading.Thread(target=background, daemon=True).start()
+ 1479:         _started.append(True)
+ 1480: 
+ 1481: 
+ 1482: class Handler(BaseHTTPRequestHandler):
+ 1483:     """alone on the engine's machine, for `coli ui --models-backend`: 127.0.0.1 only, a loopback
+ 1484:     Host, and on a POST the page's own header (no other site, no DNS rebinding)"""
+ 1485:     server_version = "colibri-models/1"
+ 1486: 
+ 1487:     def log_message(self, *a):
+ 1488:         pass
+ 1489: 
+ 1490:     def _send(self, code, obj):
+ 1491:         data = json.dumps(obj, ensure_ascii=False).encode()
+ 1492:         self.send_response(code)
+ 1493:         self.send_header("Content-Type", "application/json; charset=utf-8")
+ 1494:         self.send_header("Content-Length", str(len(data)))
+ 1495:         self.send_header("Cache-Control", "no-store")
+ 1496:         self.end_headers()
+ 1497:         self.wfile.write(data)
+ 1498: 
+ 1499:     def _go(self):
+ 1500:         u = urllib.parse.urlsplit(self.path)
+ 1501:         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]   # any port: an ssh tunnel moves it
+ 1502:         post = self.command == "POST"
+ 1503:         if host not in ("127.0.0.1", "localhost") or (post and self.headers.get("X-Colibri-UI") != "1"):
+ 1504:             return self._send(403, {"error": "solo dalla pagina di colibri"})
+ 1505:         n = int(self.headers.get("Content-Length") or 0)
+ 1506:         if n > 65536:
+ 1507:             return self._send(413, {"error": "too large"})
+ 1508:         self._send(*handle(self.command, u.path, u.query, self.rfile.read(n) if n else b""))
+ 1509: 
+ 1510:     do_GET = do_POST = _go
+ 1511: 
+ 1512: 
+ 1513: def main():
+ 1514:     ap = argparse.ArgumentParser(description="the Models page's service, alone on the engine's machine")
+ 1515:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+ 1516:                     help="the colibri gateway (coli serve) on this machine")
+ 1517:     ap.add_argument("--models-dir", action="append", default=[], help="where models are (default: colibri's own folder)")
+ 1518:     ap.add_argument("--port", type=int, default=8791)
+ 1519:     a = ap.parse_args()
+ 1520:     start(a.backend, a.models_dir)
+ 1521:     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+ 1522:     srv.daemon_threads = True
+ 1523:     print("colibri models service on 127.0.0.1:%d (the gateway: %s)" % (a.port, CFG.gateway), flush=True)
+ 1524:     try:
+ 1525:         srv.serve_forever()
+ 1526:     except KeyboardInterrupt:
+ 1527:         pass
+ 1528: 
+ 1529: 
+ 1530: if __name__ == "__main__":
+ 1531:     main()
+
+========== SOURCE RANGE: ui\models.py : 1380-1445 ==========
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+ 1380:     """(status, body) for GET /models/..."""
+ 1381:     if path == "/models/machine":
+ 1382:         return 200, MACHINE or refresh_machine()
+ 1383:     if path == "/models/catalog":
+ 1384:         inst = installed_rows()           # first: it calibrates the estimates
+ 1385:         rows = catalog_rows()
+ 1386:         return 200, {"machine": MACHINE, "eta": CAL["eta"], "cal": CAL, "catalog": rows, "installed": inst,
+ 1387:                      "best": best_per_tier(rows + [r for r in inst if r.get("tiers")]),
+ 1388:                      "in_use": gateway_model_dir(), "in_use_tier": gateway_tier(), "roots": roots(),
+ 1389:                      "can_switch": LINUX, "gguf_arches": sorted(gguf_arches())}
+ 1390:     if path == "/models/search":
+ 1391:         return 200, {"q": q.get("q", ""), "results": hf_search(q.get("q", ""))}
+ 1392:     if path == "/models/files":
+ 1393:         if not CAL["from"]:
+ 1394:             installed_rows()
+ 1395:         return 200, gguf_files(q["repo"])
+ 1396:     if path == "/models/jobs":
+ 1397:         with _jlock:
+ 1398:             return 200, {"jobs": [job_view(j) for j in sorted(JOBS.values(), key=lambda j: -j["started"])]}
+ 1399:     return 404, {"error": "not found"}
+ 1400: 
+ 1401: 
+ 1402: def post(path, b):
+ 1403:     """(status, body) for POST /models/..."""
+ 1404:     if path == "/models/machine/measure":
+ 1405:         if not gw_idle():
+ 1406:             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
+ 1407:         return 200, refresh_machine(measure=True)
+ 1408:     if path == "/models/download":
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1410:     if path == "/models/use":
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1412:     m = re.fullmatch(r"/models/jobs/([0-9a-f]+)/cancel", path)
+ 1413:     if m and m.group(1) in JOBS:
+ 1414:         JOBS[m.group(1)]["cancel"] = True
+ 1415:         return 200, {"ok": True}
+ 1416:     return 404, {"error": "not found"}
+ 1417: 
+ 1418: 
+ 1419: def handle(method, path, query, body):
+ 1420:     """one request, its errors as a status the page shows"""
+ 1421:     try:
+ 1422:         if method == "GET":
+ 1423:             return get(path, dict(urllib.parse.parse_qsl(query)))
+ 1424:         b = json.loads(body or b"{}")
+ 1425:         if not isinstance(b, dict):
+ 1426:             raise ValueError("a JSON object")
+ 1427:         return post(path, b)
+ 1428:     except (KeyError, ValueError) as e:
+ 1429:         return 400, {"error": str(e)[:400]}
+ 1430:     except RuntimeError as e:
+ 1431:         return 409, {"error": str(e)[:400]}
+ 1432:     except Exception as e:   # noqa: BLE001 - the network's, the disk's: said to the page
+ 1433:         return 502, {"error": "%s: %s" % (type(e).__name__, str(e)[:400])}
+ 1434: 
+ 1435: 
+ 1436: # ------------------------------------------------------------------ in the background
+ 1437: def warm_geometry():
+ 1438:     for r in installed():
+ 1439:         try:
+ 1440:             local_geometry(r["path"])
+ 1441:         except Exception:   # noqa: BLE001
+ 1442:             pass
+ 1443:     for e in setup_catalog.catalog():          # bytes per token for every catalog model, once
+ 1444:         if e.modality == "text":
+ 1445:             try:
+
+========== SOURCE RANGE: ui\server.py : 120-360 ==========
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  120:     def _local_ok(self, post):
+  121:         """/agents only for this page: its own Host and Origin (no DNS rebinding, no other site),
+  122:         and on a POST a header of its own, which a page elsewhere cannot send without a CORS
+  123:         preflight this server never grants. The caller must also be on this machine: those
+  124:         headers are the caller's to write, so once the server listens beyond loopback a remote
+  125:         client sends them too (--allow-remote-ui lifts this, for a UI reached through Docker's
+  126:         port mapping or a reverse proxy, where the peer is not loopback)"""
+  127:         if not (self.allow_remote or self._peer_local()):
+  128:             self.log_error("page-only route refused for %s: this server answers only a caller on this machine "
+  129:                            "(--allow-remote-ui, or COLI_UI_ALLOW_REMOTE=1, lifts it)", self.client_address[0])
+  130:             return False
+  131:         hosts = {"127.0.0.1:%d" % self.port, "localhost:%d" % self.port}
+  132:         if self.headers.get("Host") not in hosts:
+  133:             return False
+  134:         origin = self.headers.get("Origin")
+  135:         if origin is not None and origin not in {"http://" + h for h in hosts}:
+  136:             return False
+  137:         if post and (self.headers.get("X-Colibri-UI") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+  138:             return False
+  139:         return True
+  140: 
+  141:     def _api_host_ok(self):
+  142:         """DNS-rebinding guard for the paths this server passes on to the gateway. The gateway
+  143:         refuses a Host that is not loopback, but it sees only the Host this proxy writes (the
+  144:         client's is dropped, see HOP), so without this a page on another site that re-points its
+  145:         name at 127.0.0.1 reaches the gateway through the UI port. Applies only to a server bound
+  146:         to this machine: once it listens on 0.0.0.0 or a LAN address the exposure is already
+  147:         chosen, as in the gateway's own guard."""
+  148:         if (self.bind_host or "").strip("[]").lower() not in LOOPBACK:
+  149:             return True
+  150:         name = host_name(self.headers.get("Host"))
+  151:         return name in LOOPBACK or name in self.allowed_hosts or "*" in self.allowed_hosts
+  152: 
+  153:     def _origin_ok(self):
+  154:         """A page on another site can POST to the API paths without a preflight, and this proxy drops
+  155:         the Origin before the gateway could look at it. So a request that names an Origin runs only
+  156:         for this machine's names, this request's own Host or one added with --allowed-host."""
+  157:         origin = self.headers.get("Origin")
+  158:         if origin is None:
+  159:             return True
+  160:         try:
+  161:             name = (urllib.parse.urlparse(origin).hostname or "").lower()
+  162:         except ValueError:
+  163:             return False
+  164:         return bool(name) and (name == host_name(self.headers.get("Host")) or name in LOOPBACK
+  165:                                or name in self.allowed_hosts or "*" in self.allowed_hosts)
+  166: 
+  167:     def _origin_refused(self):
+  168:         origin = self.headers.get("Origin")
+  169:         self.close_connection = True   # a body may be unread
+  170:         self._json(403, {"error": "Origin %r not allowed. Add its host with --allowed-host (or COLI_ALLOWED_HOSTS) "
+  171:                                   "if a page there should call this server." % origin})
+  172: 
+  173:     def _host_refused(self):
+  174:         name = host_name(self.headers.get("Host"))
+  175:         self.close_connection = True   # a body may be unread
+  176:         self._json(403, {"error": "Host header %r not allowed. Add it with --allowed-host %s (or COLI_ALLOWED_HOSTS), "
+  177:                                   "or --allowed-host '*' to accept any host when the UI is reached by a name it "
+  178:                                   "cannot predict." % (name, name)})
+  179: 
+  180:     def _agents(self, path):
+  181:         post = self.command == "POST"
+  182:         if not self._local_ok(post):
+  183:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  184:         if path == "/agents" and not post:
+  185:             return self._json(200, agents.detect())
+  186:         if path == "/agents/refresh" and post:
+  187:             return self._json(200, agents.detect(force=True))
+  188:         if path == "/agents/launch" and post:
+  189:             n = int(self.headers.get("Content-Length") or 0)
+  190:             if n <= 0 or n > 4096:
+  191:                 return self._json(400, {"ok": False, "message": "richiesta non valida"})
+  192:             try:
+  193:                 req = json.loads(self.rfile.read(n))
+  194:                 assert isinstance(req, dict)
+  195:             except (ValueError, AssertionError):
+  196:                 return self._json(400, {"ok": False, "message": "richiesta non valida"})
+  197:             backend = "%s://%s" % (self.backend.scheme, self.backend.netloc)
+  198:             ok, msg = agents.launch(req.get("agent"), req.get("model"), req.get("folder"), req.get("key") or "",
+  199:                                     backend, "http://127.0.0.1:%d" % self.port)
+  200:             return self._json(200 if ok else 400, {"ok": ok, "message": msg})
+  201:         return self._json(404, {"error": "no such route"})
+  202: 
+  203:     def log_message(self, fmt, *args):
+  204:         sys.stderr.write("[ui] %s - %s\n" % (self.address_string(), fmt % args))
+  205: 
+  206:     def _static(self):
+  207:         path = urllib.parse.urlparse(self.path).path
+  208:         name = "index.html" if path in ("/", "/index.html") else None
+  209:         if name is None:
+  210:             self.send_error(404)
+  211:             return
+  212:         with open(os.path.join(HERE, name), "rb") as f:
+  213:             body = f.read()
+  214:         self.send_response(200)
+  215:         self.send_header("Content-Type", "text/html; charset=utf-8")
+  216:         self.send_header("Content-Length", str(len(body)))
+  217:         self.send_header("Cache-Control", "no-store")
+  218:         if (self._peer_local() and host_name(self.headers.get("Host")) in LOOPBACK
+  219:                 and self.session_token and self._gateway_key()):
+  220:             self.send_header("Set-Cookie",
+  221:                              "%s=%s; HttpOnly; SameSite=Strict; Path=/" % (SESSION_COOKIE, self.session_token))
+  222:         self.end_headers()
+  223:         self.wfile.write(body)
+  224: 
+  225:     def _proxy(self, u=None):
+  226:         is_gateway = u is None
+  227:         u = u or self.backend
+  228:         length = int(self.headers.get("Content-Length") or 0)
+  229:         body = self.rfile.read(length) if length else None
+  230:         headers = {k: v for k, v in self.headers.items()
+  231:                    if k.lower() not in HOP and k.lower() not in ("origin", "cookie")}
+  232:         if is_gateway:
+  233:             auth = self._session_auth_header()
+  234:             if auth:
+  235:                 headers["Authorization"] = auth
+  236:         conn = responses_shim.gateway_connection(u)
+  237: 
+  238:         def unavailable(error):
+  239:             msg = ('{"error":{"message":"colibri non risponde su %s: %s"}}' % (u.netloc, error)).encode()
+  240:             self.send_response(502)
+  241:             self.send_header("Content-Type", "application/json")
+  242:             self.send_header("Content-Length", str(len(msg)))
+  243:             self.end_headers()
+  244:             self.wfile.write(msg)
+  245: 
+  246:         try:
+  247:             conn.request(self.command, self.path, body=body, headers=headers)
+  248:         except OSError as error:
+  249:             conn.close()
+  250:             return unavailable(error)
+  251:         with responses_shim._cancel_on_disconnect(self, conn) as disconnected:
+  252:             try:
+  253:                 resp = conn.getresponse()
+  254:             except OSError as error:
+  255:                 if disconnected.is_set():
+  256:                     self.close_connection = True
+  257:                     return
+  258:                 return unavailable(error)
+  259:             try:
+  260:                 self.send_response(resp.status, resp.reason)
+  261:                 for k, v in resp.getheaders():
+  262:                     if k.lower() not in HOP:
+  263:                         self.send_header(k, v)
+  264:                 self.send_header("Transfer-Encoding", "chunked")
+  265:                 self.send_header("Cache-Control", "no-store")
+  266:                 self.end_headers()
+  267:                 while True:
+  268:                     chunk = resp.read1(65536)
+  269:                     if not chunk:
+  270:                         break
+  271:                     self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+  272:                     self.wfile.flush()
+  273:                 self.wfile.write(b"0\r\n\r\n")
+  274:                 self.wfile.flush()
+  275:             except (BrokenPipeError, ConnectionResetError):
+  276:                 self.close_connection = True
+  277:             finally:
+  278:                 resp.close()
+  279:         if disconnected.is_set():
+  280:             self.close_connection = True
+  281: 
+  282:     def _web(self, path):
+  283:         """the chat's web search: /web/status, /web/search?q=&n=, /web/page?url=&max="""
+  284:         if not self._local_ok(False):
+  285:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  286:         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+  287:         try:
+  288:             if path == "/web/status":
+  289:                 return self._json(200, web.status())
+  290:             if path == "/web/search":
+  291:                 return self._json(200, web.search(q.get("q", ""), int(q.get("n", 6))))
+  292:             if path == "/web/page":
+  293:                 return self._json(200, web.page(q.get("url", ""), int(q.get("max", 5000))))
+  294:         except ValueError as e:
+  295:             return self._json(400, {"error": str(e)})
+  296:         except Exception as e:   # noqa: BLE001 - the network's errors, said to the page
+  297:             return self._json(502, {"error": "%s: %s" % (type(e).__name__, e)})
+  298:         return self._json(404, {"error": "no such route"})
+  299: 
+  300:     def _models(self):
+  301:         """the Models page: only for this page, like /agents (it downloads and restarts the server)"""
+  302:         post = self.command == "POST"
+  303:         if not self._local_ok(post):
+  304:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  305:         if self.models_backend is not None:
+  306:             return self._proxy(self.models_backend)
+  307:         if self.models is None:
+  308:             return self._json(404, {"error": {"message": "no models service on this server (--models-backend)"}})
+  309:         n = int(self.headers.get("Content-Length") or 0)
+  310:         if n > 65536:
+  311:             return self._json(413, {"error": "richiesta troppo grande"})
+  312:         u = urllib.parse.urlparse(self.path)
+  313:         code, obj = self.models.handle(self.command, u.path, u.query, self.rfile.read(n) if n else b"")
+  314:         return self._json(code, obj)
+  315: 
+  316:     def _doc(self):
+  317:         """a document's text for the chat (docs.py): only this page, which sends X-Colibri-UI (a
+  318:         page elsewhere cannot without a CORS preflight this server never grants)"""
+  319:         if not self._local_ok(False) or self.headers.get("X-Colibri-UI") != "1":
+  320:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  321:         n = int(self.headers.get("Content-Length") or 0)
+  322:         if n <= 0:
+  323:             return self._json(400, {"error": "file vuoto"})
+  324:         if n > docs.MAX_BYTES:
+  325:             self.close_connection = True   # the body stays unread
+  326:             return self._json(413, {"error": "file troppo grande (al massimo %d MB)" % (docs.MAX_BYTES >> 20)})
+  327:         data = self.rfile.read(n)
+  328:         name = urllib.parse.unquote(self.headers.get("X-File-Name") or "documento")
+  329:         try:
+  330:             return self._json(200, docs.extract(name, data))
+  331:         except Exception as e:   # noqa: BLE001 - a file it cannot read, said to the page
+  332:             return self._json(400, {"error": str(e) or type(e).__name__})
+  333: 
+  334:     def _route(self):
+  335:         path = urllib.parse.urlparse(self.path).path
+  336:         if (path.startswith(PROXIED) or path == "/v1/responses") and not self._api_host_ok():
+  337:             return self._host_refused()
+  338:         if ((path.startswith(PROXIED) or path == "/v1/responses") and self.command not in ("GET", "HEAD")
+  339:                 and not self._origin_ok()):
+  340:             return self._origin_refused()
+  341:         if path == "/doc/extract" and self.command == "POST":
+  342:             self._doc()
+  343:         elif path.startswith("/web/") and self.command == "GET":
+  344:             self._web(path)
+  345:         elif path == "/v1/responses" and self.command == "POST":
+  346:             responses_shim.serve(self, self.backend, auth=self._session_auth_header())   # Codex: the Responses API over colibri's chat API
+  347:         elif path == "/agents" or path.startswith("/agents/"):
+  348:             self._agents(path)
+  349:         elif path.startswith(PROXIED):
+  350:             self._proxy()
+  351:         elif path.startswith(MODELS):
+  352:             self._models()
+  353:         elif self.command == "GET":
+  354:             self._static()
+  355:         else:
+  356:             self.send_error(405)
+  357: 
+  358:     do_GET = do_POST = do_DELETE = do_PUT = _route
+  359: 
+  360:     def do_OPTIONS(self):
+
+========== SOURCE RANGE: ui\server.py : 424-508 ==========
+SIZE: 26075
+TOTAL_LINES: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+  424: def main():
+  425:     ap = argparse.ArgumentParser()
+  426:     ap.add_argument("--port", type=int, default=8790)
+  427:     ap.add_argument("--host", default="127.0.0.1")
+  428:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+  429:                     help="the colibri gateway (coli serve)")
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  431:                     help="the models service on the engine's machine (python3 ui/models.py there), "
+  432:                          "when the gateway is elsewhere")
+  433:     ap.add_argument("--models-dir", action="append", default=[],
+  434:                     help="where models are, for the Models page (default: colibri's own folder)")
+  435:     ap.add_argument("--searx", default=os.environ.get("COLIBRI_SEARX", ""),
+  436:                     help="a SearXNG instance for web search (default: DuckDuckGo's HTML results)")
+  437:     ap.add_argument("--allowed-host", action="append",
+  438:                     default=[h.strip() for h in os.environ.get("COLI_ALLOWED_HOSTS", "").split(",") if h.strip()],
+  439:                     help="a Host name the gateway's API paths accept besides loopback, for a UI reached through a "
+  440:                          "reverse proxy or a tunnel name (repeatable; or COLI_ALLOWED_HOSTS; '*' accepts any)")
+  441:     ap.add_argument("--allow-remote-ui", action="store_true",
+  442:                     default=os.environ.get("COLI_UI_ALLOW_REMOTE") == "1",
+  443:                     help="let a caller on another machine use the page-only routes (/agents, /models, /web, "
+  444:                          "/doc/extract): they download and switch models and open agents, and are answered "
+  445:                          "only to this machine unless this is set (or COLI_UI_ALLOW_REMOTE=1)")
+  446:     ap.add_argument("--exit-with-parent", type=int, default=0, metavar="PID",
+  447:                     help="exit when the process PID (`coli web`, this UI's parent) ends, however it ends "
+  448:                          "(coli stop, Ctrl-C, a crash)")
+  449:     ap.add_argument("--exit-with-stdin", action="store_true",
+  450:                     help="exit when stdin closes (an older `coli web`; on Windows: when the parent ends)")
+  451:     a = ap.parse_args()
+  452:     if a.exit_with_parent or a.exit_with_stdin:
+  453:         import threading
+  454:         if a.exit_with_parent or os.name == "nt":
+  455:             # No read of stdin: on Windows a read that waits on the pipe holds it, and what else
+  456:             # touches that pipe waits with it, a child process that inherits it among them.
+  457:             gone = _parent_watch(a.exit_with_parent or os.getppid())
+  458:         else:
+  459:             def gone():
+  460:                 try:
+  461:                     while sys.stdin.read(4096):
+  462:                         pass
+  463:                 except (OSError, ValueError):
+  464:                     pass
+  465: 
+  466:         def watch():
+  467:             gone()
+  468:             # `coli web` is gone. The Models page may have stopped it to start the gateway on
+  469:             # another model (models.LIFE): then this UI follows the new gateway's process instead
+  470:             life = getattr(Handler.models, "LIFE", None) or {}
+  471:             while life.get("switching") or life.get("pid"):
+  472:                 if not life.get("switching") and not _alive(life["pid"]):
+  473:                     break
+  474:                 time.sleep(1)
+  475:             os._exit(0)
+  476:         threading.Thread(target=watch, daemon=True).start()
+  477:     web.SEARX = a.searx
+  478:     Handler.backend = urllib.parse.urlparse(a.backend)
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  480:     Handler.port = a.port
+  481:     Handler.bind_host = a.host
+  482:     Handler.allowed_hosts = tuple(h.strip().lower() for h in a.allowed_host if h and h.strip())
+  483:     if "*" in Handler.allowed_hosts:
+  484:         print("WARNING: --allowed-host '*' accepts ANY Host header (DNS-rebinding guard disabled)", file=sys.stderr)
+  485:     Handler.allow_remote = a.allow_remote_ui
+  486:     Handler.api_key = os.environ.get("COLI_API_KEY") or ""
+  487:     Handler.session_token = secrets.token_urlsafe(32)
+  488:     if a.allow_remote_ui and a.host.strip("[]").lower() not in LOOPBACK:
+  489:         print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+  490:               "open agents here, with no key" % (a.host, a.port), file=sys.stderr)
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+  492:         try:   # the gateway is on this machine: the Models page is served from here
+  493:             import models
+  494:             models.start(a.backend, a.models_dir)
+  495:             Handler.models = models
+  496:         except Exception as e:   # noqa: BLE001 - a tree without colibri's setup modules: no Models page
+  497:             print("colibri UI: no Models page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+  498:     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+  499:     srv.daemon_threads = True
+  500:     print("colibri UI: http://%s:%d  (the gateway: %s)" % (a.host, a.port, a.backend), flush=True)
+  501:     try:
+  502:         srv.serve_forever()
+  503:     except KeyboardInterrupt:
+  504:         pass
+  505: 
+  506: 
+  507: if __name__ == "__main__":
+  508:     main()
+
+========== SOURCE RANGE: tools\gguf_import.py : 1855-1985 ==========
+SIZE: 122638
+TOTAL_LINES: 1985
+SHA256: DC07ED2C20371E252244982203893E8854E662B10B9D649D1C682077A3DCFF84
+ 1855:     if isinstance(meta.get("general.size_label"), str):
+ 1856:         out["size"] = meta["general.size_label"]
+ 1857:     return out
+ 1858: 
+ 1859: 
+ 1860: def main():
+ 1861:     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ 1862:     ap.add_argument("gguf", type=Path)
+ 1863:     ap.add_argument("out", type=Path)
+ 1864:     ap.add_argument("--mode", choices=("link", "copy"), default="link")
+ 1865:     ap.add_argument("--mtp", type=Path, default=None,
+ 1866:                     help="qwen4exp: the MTP head's GGUF (mtp-*.gguf), unset one next to the model (its folder, "
+ 1867:                          "the parent, an MTP/ folder in either; shared-Q8_0 first); deepseek41: the DSpark head's "
+ 1868:                          "(dspark-*.gguf, arch dflash), which drafts only when named")
+ 1869:     ap.add_argument("--no-mtp", action="store_true", help="qwen4exp, deepseek41: no draft head, plain decoding")
+ 1870:     ap.add_argument("--mmproj", type=Path, default=None,
+ 1871:                     help="lfm3, mistral-large4, inkling2: the vision tower's GGUF (mmproj-*.gguf), unset one next to the model (its folder, "
+ 1872:                          "then the parent; BF16 and F16 first)")
+ 1873:     ap.add_argument("--no-mmproj", action="store_true", help="lfm3, mistral-large4, inkling2: text only, no vision tower linked")
+ 1874:     ap.add_argument("--text-encoder", type=Path, default=None,
+ 1875:                     help="Qwen-Image: the text encoder, a Qwen3-VL-8B-Instruct GGUF or an official Qwen-Image-2.1 folder; "
+ 1876:                          "unset, a Qwen3-VL-8B GGUF next to the denoiser (its folder, then the parent; UD-Q4_K_XL first)")
+ 1877:     ap.add_argument("--vae", type=Path, default=None,
+ 1878:                     help="Qwen-Image: the VAE, qwen_image_2.1_vae_bf16.safetensors (unsloth/Qwen-Image-2.1-FP8) or an "
+ 1879:                          "official Qwen-Image-2.1 folder; unset, one next to the denoiser")
+ 1880:     ap.add_argument("--variant", choices=("auto", "base", "turbo"), default="auto",
+ 1881:                     help="Qwen-Image: the denoiser's schedule; auto reads the file name (turbo: Qwen-Image-2.1-Turbo's 8 steps)")
+ 1882:     ap.add_argument("--indexer-compress-ratio", type=int, default=0,
+ 1883:                     help="qwen4exp: when the GGUF's attention.compress_ratios are all 0 (a converter "
+ 1884:                          "that read the layers as qwen_sparse_attention)")
+ 1885:     args = ap.parse_args()
+ 1886:     src = args.gguf.resolve()
+ 1887:     # GGUF_CHECK=1: the file is a header fetched by tools/gguf_header.py, the folder is for the
+ 1888:     # engine's check of it (no tensor is read)
+ 1889:     parts, readers, meta, tensors = open_model(src, header_only=bool(os.environ.get("GGUF_CHECK")))
+ 1890:     arch = meta.get("general.architecture")
+ 1891:     if arch in (None, "qwen_image") and qwen_image_blocks(tensors):
+ 1892:         for r in readers:
+ 1893:             r.close()
+ 1894:         args.out = args.out.resolve()
+ 1895:         return import_qwen_image(args, src, parts, tensors)
+ 1896:     if arch == "qwen3vl":
+ 1897:         sys.exit("qwen3vl: Qwen3-VL's language model is read here as Qwen-Image-2.1's text encoder: import the "
+ 1898:                  "Qwen-Image denoiser GGUF with --text-encoder pointing at this file")
+ 1899:     if arch not in ARCHES:
+ 1900:         sys.exit(f"architecture {arch!r} is not supported yet (supported: {', '.join(ARCHES)})")
+ 1901:     if args.mode == "copy" and arch in COPY_UNREAD:
+ 1902:         sys.exit(f"--mode copy: the {arch} engine reads its GGUF in place only; --mode link (lossless, no copy) is the way")
+ 1903:     cfg, layers = ARCHES[arch](meta, tensors, {"indexer_compress_ratio": args.indexer_compress_ratio,
+ 1904:                                                "readers": None if os.environ.get("GGUF_CHECK") else readers})
+ 1905:     mtp_file, mtp_where = None, None
+ 1906:     if arch in ("qwen4exp", "qwen35", "qwen35moe") and not args.no_mtp:
+ 1907:         if f"blk.{layers}.nextn.eh_proj.weight" in tensors:
+ 1908:             mtp_where = "in the model's GGUF"
+ 1909:         else:
+ 1910:             for cand in ([args.mtp] if args.mtp else mtp_candidates(src)):
+ 1911:                 why = mtp_head_ok(cand, meta, layers)
+ 1912:                 if not why:
+ 1913:                     mtp_file = cand.resolve(); mtp_where = str(mtp_file); break
+ 1914:                 if args.mtp:
+ 1915:                     sys.exit(f"--mtp {cand}: {why}")
+ 1916:                 print(f"  {cand.name}: not this model's MTP head ({why})")
+ 1917:         if mtp_where and arch == "qwen4exp":   # the head drafts; the engine reads the rest of it from the GGUF
+ 1918:             cfg["mtp_num_hidden_layers"] = 1
+ 1919:             cfg["mtp"] = {"layer_types": ["full_attention"], "rope_theta": cfg["rope_parameters"]["rope_theta"]}
+ 1920:             cfg["mtp_use_dedicated_embeddings"] = False
+ 1921:     # DeepSeek V4.1's DSpark head drafts only when --mtp names it: on UD-IQ1_S with the Q8_0
+ 1922:     # head (an RTX PRO 4000, 62 GB of RAM) 22-33% of the drafts were accepted and decode
+ 1923:     # went from 5.0-5.3 tok/s to 4.3-4.6 (docs/gguf.md). A head next to the model is named.
+ 1924:     dspark_file = None
+ 1925:     if arch == "deepseek41" and not args.no_mtp and not any(n.startswith("mtp.") for n in tensors):
+ 1926:         text = cfg.get("text_config", cfg)
+ 1927:         if args.mtp:
+ 1928:             keys, why = dspark_head(args.mtp, meta)
+ 1929:             if not keys:
+ 1930:                 sys.exit(f"--mtp {args.mtp}: {why}")
+ 1931:             dspark_file = args.mtp.resolve(); mtp_where = str(dspark_file)
+ 1932:             text.update(keys)
+ 1933:         else:
+ 1934:             mtp_where = next((f"none linked; {c} is this model's, --mtp links it (measured slower on "
+ 1935:                               f"UD-IQ1_S, docs/gguf.md)" for c in dspark_candidates(src) if dspark_head(c, meta)[0]), None)
+ 1936:     tok, tcfg, gen = tokenizer_files(meta)
+ 1937:     args.out.mkdir(parents=True, exist_ok=True)
+ 1938:     cfg["colibri_gguf"] = {"arch": arch, "mode": args.mode, "source": str(src), **model_name(meta)}
+ 1939:     for name, obj in (("config.json", cfg), ("tokenizer.json", tok), ("tokenizer_config.json", tcfg),
+ 1940:                       ("generation_config.json", gen)):
+ 1941:         (args.out / name).write_text(json.dumps(obj, ensure_ascii=False, indent=1 if name != "tokenizer.json" else None),
+ 1942:                                      encoding="utf-8")
+ 1943:     if arch == "deepseek41" and (engram := deepseek41_engram(meta, cfg)):
+ 1944:         (args.out / "dsv41_engram.json").write_text(json.dumps(engram), encoding="utf-8")
+ 1945:     target = src
+ 1946:     if args.mode == "copy":
+ 1947:         target = args.out / "model.colibri.gguf"
+ 1948:         size = write_packed(parts, readers, meta, tensors, layers, target)
+ 1949:         print(f"  wrote {target} ({size / 1e9:.2f} GB, experts packed one per {ALIGN}-byte-aligned slot)")
+ 1950:     link = {"format": "colibri-gguf-v1", "gguf": str(target) if args.mode == "link" else target.name,
+ 1951:             "mode": args.mode, "arch": arch, "parts": len(parts),
+ 1952:             "size": sum(p.stat().st_size for p in parts) if args.mode == "link" else target.stat().st_size}
+ 1953:     if mtp_file:
+ 1954:         link["mtp"] = str(mtp_file)
+ 1955:     if dspark_file:
+ 1956:         link["dspark"] = str(dspark_file)
+ 1957:     if arch in MMPROJ_PROJECTORS and not args.no_mmproj:   # a vision tower of its own file
+ 1958:         if args.mmproj:
+ 1959:             ok, why = mmproj_of(args.mmproj, arch)
+ 1960:             if not ok:
+ 1961:                 sys.exit(f"--mmproj {args.mmproj}: {why}")
+ 1962:             link["mmproj"] = str(args.mmproj.resolve())
+ 1963:         else:
+ 1964:             link_to = next((c for c in mmproj_candidates(src) if mmproj_of(c, arch)[0]), None)
+ 1965:             if link_to:
+ 1966:                 link["mmproj"] = str(link_to.resolve())
+ 1967:         print(f"  vision tower: {link.get('mmproj', 'none found next to the model (--mmproj names one): text only')}")
+ 1968:         if link.get("mmproj") and MMPROJ_PROJECTORS[arch] == "pixtral":
+ 1969:             write_pixtral_preprocessor(args.out, link["mmproj"])
+ 1970:         if link.get("mmproj") and arch in ("inkling2", "inkling2_loop"):
+ 1971:             write_inkling2_vision_config(args.out, link["mmproj"])
+ 1972:     (args.out / "gguf.json").write_text(json.dumps(link, indent=1), encoding="utf-8")
+ 1973:     for r in readers:
+ 1974:         r.close()
+ 1975:     print(f"colibri model directory ready: {args.out}  ({arch}, {layers} layers, mode {args.mode})")
+ 1976:     if arch in ("qwen4exp", "qwen35", "qwen35moe", "deepseek41"):
+ 1977:         head = "DSpark head" if arch == "deepseek41" else "MTP head"
+ 1978:         print(f"  {head}: {mtp_where or ('off (--no-mtp)' if args.no_mtp else 'none found: decoding without drafts (--mtp names one)')}")
+ 1979: 
+ 1980: 
+ 1981: if __name__ == "__main__":
+ 1982:     try:
+ 1983:         main()
+ 1984:     except GGUFError as e:
+ 1985:         sys.exit(f"GGUF: {e}")
+
+========== SOURCE RANGE: tools\gguf_import.py : 1560-1855 ==========
+SIZE: 122638
+TOTAL_LINES: 1985
+SHA256: DC07ED2C20371E252244982203893E8854E662B10B9D649D1C682077A3DCFF84
+ 1560:         out.truncate(data0 + total)
+ 1561:         for f in fds: f.close()
+ 1562:     print()
+ 1563:     os.replace(tmp, out_path)
+ 1564:     return data0 + total
+ 1565: 
+ 1566: 
+ 1567: # ------------------------------------------------------------- Qwen-Image-2.1
+ 1568: # unsloth's Qwen-Image-2.1 denoisers (unsloth/Qwen-Image-2.1-GGUF and its Turbo) carry no
+ 1569: # metadata at all: the file is recognized by its tensors (the checkpoint's names under
+ 1570: # "model.diffusion_model.", each block's gate and proj fused in one img_mlp.gate_up). The
+ 1571: # folder written around it is the diffusers pipeline's (model_index.json, each part's config),
+ 1572: # the denoiser read from the GGUF in place (transformer/gguf.json, st_gguf.h's qwen_image map),
+ 1573: # the text encoder from a Qwen3-VL-8B-Instruct GGUF (text_encoder/gguf.json, the qwen3vl map;
+ 1574: # its language model is Qwen-Image-2.1's text encoder byte for byte) or from an official
+ 1575: # checkpoint's folder, the VAE copied from its safetensors file or read from an official folder.
+ 1576: QIMG_PREFIX = "model.diffusion_model."
+ 1577: # Qwen/Qwen-Image-2.1-Turbo's model_index.json: the eight sigmas it was distilled on
+ 1578: QIMG_TURBO_SIGMAS = [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568]
+ 1579: QIMG_SCHED = {"_class_name": "FlowMatchEulerDiscreteScheduler", "base_image_seq_len": 256, "base_shift": 0.5,
+ 1580:               "invert_sigmas": False, "max_image_seq_len": 8192, "max_shift": 0.9, "num_train_timesteps": 1000,
+ 1581:               "shift": 1.0, "shift_terminal": 0.02, "stochastic_sampling": False, "time_shift_type": "exponential",
+ 1582:               "use_beta_sigmas": False, "use_dynamic_shifting": True, "use_exponential_sigmas": False,
+ 1583:               "use_karras_sigmas": False}
+ 1584: QIMG_SCHED_TURBO = dict(QIMG_SCHED, shift_terminal=None, use_dynamic_shifting=False)
+ 1585: QIMG_VAE = {"_class_name": "AutoencoderKLQwenImage21", "attn_scales": [], "base_dim": 96, "decoder_base_dim": 144,
+ 1586:             "dim_mult": [1, 2, 4, 8, 8], "dropout": 0.0, "in_channels": 4, "is_residual": True,
+ 1587:             "latents_mean": [0.5126, 0.7721, -0.0631, 1.3506, -0.7855, -2.1025, -0.3458, 1.3722, 1.8873, -1.7177,
+ 1588:                              -0.651, 0.2732, 0.7562, -0.6163, -1.0277, 3.8363, 2.021, 0.0472, 0.932, 2.0087, 2.4954,
+ 1589:                              -0.1391, -1.4249, 1.8464, -0.5236, 1.2826, 3.7046, -1.3035, 2.7286, -1.4518, -1.9036,
+ 1590:                              -1.9955, -0.0342, -1.0265, -0.7636, 3.0555, 0.0746, -3.0751, -0.1076, 1.7376, -1.0914,
+ 1591:                              -1.9435, -0.2784, -1.368, 0.4809, -0.4433, 0.3764, 0.5729, -2.0595, 1.096, -1.326,
+ 1592:                              -2.0211, -5.0179, 0.5275, 4.0162, 1.8505, 0.3026, 1.9373, 1.4937, 0.2632, 0.5547,
+ 1593:                              -1.7121, -0.1562, 0.0304],
+ 1594:             "latents_std": [3.2001, 3.2936, 3.4321, 3.0091, 3.1061, 4.0379, 4.0705, 3.791, 3.0785, 3.65, 3.9308,
+ 1595:                             3.0904, 2.8778, 3.7675, 3.732, 5.0756, 3.2864, 4.0397, 3.1317, 4.0443, 2.9249, 3.9454,
+ 1596:                             3.0988, 4.2489, 3.4896, 3.8513, 3.9323, 3.4719, 3.7498, 4.283, 3.5694, 4.2467, 3.9037,
+ 1597:                             3.2947, 5.077, 3.5075, 3.27, 3.4767, 2.8063, 5.1125, 3.5327, 4.7833, 3.1286, 4.1819,
+ 1598:                             3.8527, 3.8312, 3.5605, 4.3875, 3.9624, 4.0168, 3.5643, 4.055, 5.5614, 4.2963, 4.408,
+ 1599:                             3.4959, 3.8747, 3.7608, 3.5735, 3.149, 3.7662, 3.6746, 3.4563, 3.8161],
+ 1600:             "num_res_blocks": 2, "out_channels": 4, "patch_size": None, "scale_factor_spatial": 16,
+ 1601:             "scale_factor_temporal": 8, "temperal_downsample": [False, True, True, True], "z_dim": 64}
+ 1602: QIMG_PIPELINE = {"_class_name": "QwenImage21Pipeline", "processor": ["transformers", "Qwen3VLProcessor"],
+ 1603:                  "scheduler": ["diffusers", "FlowMatchEulerDiscreteScheduler"],
+ 1604:                  "text_encoder": ["transformers", "Qwen3VLForConditionalGeneration"],
+ 1605:                  "transformer": ["diffusers", "QwenImage21Transformer2DModel"],
+ 1606:                  "vae": ["diffusers", "AutoencoderKLQwenImage21"]}
+ 1607: # Qwen-Image-2.1's processor/tokenizer.json: Qwen2's split (digits one at a time) and NFC
+ 1608: QWEN2_PRE = {"type": "Sequence", "pretokenizers": [
+ 1609:     {"type": "Split", "pattern": {"Regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+"
+ 1610:                                            "[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},
+ 1611:      "behavior": "Isolated", "invert": False},
+ 1612:     {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False}]}
+ 1613: QIMG_TE_PREFERENCE = ("UD-Q4_K_XL", "Q4_K_M", "UD-Q5_K_XL", "Q5_K_M", "Q6_K", "UD-Q6_K_XL", "Q8_0", "BF16")
+ 1614: 
+ 1615: 
+ 1616: def qimg_name(name):
+ 1617:     return name[len(QIMG_PREFIX):] if name.startswith(QIMG_PREFIX) else name
+ 1618: 
+ 1619: 
+ 1620: def qwen_image_blocks(tensors):
+ 1621:     """The block count when the tensors are Qwen-Image-2.1's denoiser (unsloth's names, or the
+ 1622:     checkpoint's), else 0."""
+ 1623:     names = {qimg_name(n) for n in tensors}
+ 1624:     if not {"img_in.weight", "txt_in.text_norm.weight", "proj_out.weight", "modulation.1.weight"} <= names:
+ 1625:         return 0
+ 1626:     blocks = {int(m.group(1)) for n in names if (m := re.match(r"transformer_blocks\.(\d+)\.", n))}
+ 1627:     return len(blocks) if blocks and blocks == set(range(len(blocks))) else 0
+ 1628: 
+ 1629: 
+ 1630: def qwen_image_dit_config(tensors):
+ 1631:     """transformer/config.json from the tensors' shapes: the official checkpoint's values, the
+ 1632:     shapes the engine checks (dit_config) checked here first."""
+ 1633:     t = {qimg_name(n): v for n, v in tensors.items()}
+ 1634: 
+ 1635:     def shape(n):   # rows first, as safetensors
+ 1636:         if n not in t:
+ 1637:             sys.exit(f"denoiser GGUF: no tensor {n}")
+ 1638:         return list(reversed(t[n]["dims"]))
+ 1639:     layers = qwen_image_blocks(tensors)
+ 1640:     dim, in_ch = shape("img_in.weight")
+ 1641:     hd = shape("transformer_blocks.0.attn.norm_q.weight")[0]
+ 1642:     ctx = shape("txt_in.in_layer.weight")[1]
+ 1643:     out_ch = shape("proj_out.weight")[0]
+ 1644:     gu = "transformer_blocks.0.img_mlp.gate_up.weight"
+ 1645:     mlp2 = shape(gu)[0] if gu in t else 2 * shape("transformer_blocks.0.img_mlp.gate_layer.weight")[0]
+ 1646:     # the three RoPE axes (16, 56, 56) fill a head of 128: what the checkpoint was trained with
+ 1647:     if hd != 128 or dim % hd or mlp2 % (2 * dim) or out_ch != in_ch:
+ 1648:         sys.exit(f"denoiser GGUF: dim {dim}, head {hd}, mlp {mlp2 // 2}, channels {in_ch}/{out_ch}: "
+ 1649:                  f"not Qwen-Image-2.1's shapes")
+ 1650:     for n in ("transformer_blocks.0.attn.to_q.weight", "modulation.1.weight"):
+ 1651:         if shape(n)[-1] != dim:
+ 1652:             sys.exit(f"denoiser GGUF: {n} is {shape(n)}, the model's width is {dim}")
+ 1653:     return {"_class_name": "QwenImage21Transformer2DModel", "attention_head_dim": hd, "axes_dims_rope": [16, 56, 56],
+ 1654:             "causal_condition": True, "context_in_dim": ctx, "eps": 1e-06, "in_channels": in_ch,
+ 1655:             "mlp_ratio": mlp2 // (2 * dim), "num_attention_heads": dim // hd, "num_layers": layers,
+ 1656:             "out_channels": out_ch, "patch_size": 1}
+ 1657: 
+ 1658: 
+ 1659: def qwen3vl_text_encoder(path, width):
+ 1660:     """(config.json, tokenizer.json, tokenizer_config.json) of a Qwen3-VL GGUF as Qwen-Image's
+ 1661:     text encoder, or exit saying why it is not one. width: the denoiser's context_in_dim."""
+ 1662:     try:
+ 1663:         with GGUFReader(str(path), header_only=bool(os.environ.get("GGUF_CHECK"))) as r:
+ 1664:             meta, names = r.metadata, {t["name"]: t for t in r.tensors}
+ 1665:     except (GGUFError, OSError) as e:
+ 1666:         sys.exit(f"--text-encoder {path}: {e}")
+ 1667:     if meta.get("general.architecture") != "qwen3vl":
+ 1668:         sys.exit(f"--text-encoder {path}: architecture {meta.get('general.architecture')!r}, not qwen3vl "
+ 1669:                  f"(Qwen3-VL-8B-Instruct's GGUF, unsloth/Qwen3-VL-8B-Instruct-GGUF)")
+ 1670:     p = "qwen3vl."
+ 1671:     try:
+ 1672:         hidden, layers = int(meta[p + "embedding_length"]), int(meta[p + "block_count"])
+ 1673:         heads, kv = int(meta[p + "attention.head_count"]), int(meta[p + "attention.head_count_kv"])
+ 1674:         hd = int(meta.get(p + "attention.key_length", hidden // heads))
+ 1675:         ff, theta = int(meta[p + "feed_forward_length"]), float(meta[p + "rope.freq_base"])
+ 1676:         eps = float(meta[p + "attention.layer_norm_rms_epsilon"])
+ 1677:     except KeyError as e:
+ 1678:         sys.exit(f"--text-encoder {path}: no {e.args[0]} in its metadata")
+ 1679:     if hidden != width:
+ 1680:         sys.exit(f"--text-encoder {path}: {hidden} wide, the denoiser reads {width} (Qwen3-VL-8B-Instruct)")
+ 1681:     emb = names.get("token_embd.weight")
+ 1682:     if not emb or "blk.0.attn_q.weight" not in names:
+ 1683:         sys.exit(f"--text-encoder {path}: no token_embd.weight / blk.0.attn_q.weight")
+ 1684:     vocab = int(emb["dims"][1])
+ 1685:     text = {"model_type": "qwen3_vl_text", "hidden_size": hidden, "num_hidden_layers": layers,
+ 1686:             "num_attention_heads": heads, "num_key_value_heads": kv, "head_dim": hd, "intermediate_size": ff,
+ 1687:             "vocab_size": vocab, "rms_norm_eps": float(f"{eps:.6g}"), "rope_theta": theta, "hidden_act": "silu"}
+ 1688:     cfg = {"architectures": ["Qwen3VLForConditionalGeneration"], "model_type": "qwen3_vl", "text_config": text}
+ 1689:     tok, tcfg, _ = tokenizer_files(meta)
+ 1690:     tok["normalizer"] = {"type": "NFC"}
+ 1691:     tok["pre_tokenizer"] = QWEN2_PRE
+ 1692:     tok["decoder"] = {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False}
+ 1693:     tok["model"].update(continuing_subword_prefix="", end_of_word_suffix="", ignore_merges=False)
+ 1694:     return cfg, tok, tcfg
+ 1695: 
+ 1696: 
+ 1697: def qwen_image_te_candidates(src):
+ 1698:     """Qwen3-VL-8B-Instruct GGUFs next to the denoiser (its folder, then the parent), best first."""
+ 1699:     seen, found = set(), []
+ 1700:     for d in (src.parent, src.parent.parent):
+ 1701:         for f in sorted(d.glob("*.gguf")) if d.is_dir() else ():
+ 1702:             if re.search(r"qwen3-vl-8b", f.name, re.I) and not f.name.lower().startswith("mmproj") and f.resolve() not in seen:
+ 1703:                 seen.add(f.resolve()); found.append(f)
+ 1704:     rank = lambda f: next((i for i, tag in enumerate(QIMG_TE_PREFERENCE) if f.name.endswith(f"-{tag}.gguf")), len(QIMG_TE_PREFERENCE))
+ 1705:     return sorted(found, key=rank)
+ 1706: 
+ 1707: 
+ 1708: def qwen_image_vae_file(path):
+ 1709:     """'' when path is the VAE as diffusers names it (unsloth/Qwen-Image-2.1-FP8's
+ 1710:     qwen_image_2.1_vae_bf16.safetensors, the official checkpoint's vae/), else why not."""
+ 1711:     try:
+ 1712:         with open(path, "rb") as f:
+ 1713:             n = struct.unpack("<Q", f.read(8))[0]
+ 1714:             if n > 1 << 26:
+ 1715:                 return "not a safetensors file"
+ 1716:             head = json.loads(f.read(n))
+ 1717:     except (OSError, ValueError, struct.error) as e:
+ 1718:         return str(e)
+ 1719:     if "decoder.conv_in.weight" in head and "post_quant_conv.weight" in head:
+ 1720:         z = head["post_quant_conv.weight"]["shape"][0]
+ 1721:         return "" if z == 64 else f"z_dim {z}, not 64"
+ 1722:     if "decoder.conv1.weight" in head:
+ 1723:         return ("ComfyUI's layout of the VAE (Comfy-Org); this engine reads the diffusers one: "
+ 1724:                 "vae/qwen_image_2.1_vae_bf16.safetensors from unsloth/Qwen-Image-2.1-FP8")
+ 1725:     return "not Qwen-Image-2.1's VAE"
+ 1726: 
+ 1727: 
+ 1728: def qwen_image_vae_candidates(src):
+ 1729:     found = []
+ 1730:     for d in (src.parent, src.parent / "vae", src.parent.parent, src.parent.parent / "vae"):
+ 1731:         for f in sorted(d.glob("*.safetensors")) if d.is_dir() else ():
+ 1732:             if "vae" in f.name.lower() or d.name == "vae":
+ 1733:                 found.append(f)
+ 1734:     return found
+ 1735: 
+ 1736: 
+ 1737: def qwen_image_official(path):
+ 1738:     """An official Qwen-Image-2.1 (or Turbo) diffusers folder: path, or None."""
+ 1739:     p = Path(path)
+ 1740:     try:
+ 1741:         idx = json.loads((p / "model_index.json").read_text(encoding="utf-8"))
+ 1742:     except (OSError, ValueError):
+ 1743:         return None
+ 1744:     return p if isinstance(idx, dict) and idx.get("_class_name") == "QwenImage21Pipeline" and not (p / "gguf.json").exists() else None
+ 1745: 
+ 1746: 
+ 1747: def import_qwen_image(args, src, parts, tensors):
+ 1748:     layers = qwen_image_blocks(tensors)
+ 1749:     dit = qwen_image_dit_config(tensors)
+ 1750:     variant = args.variant if args.variant != "auto" else ("turbo" if "turbo" in src.name.lower() else "base")
+ 1751:     out = args.out
+ 1752:     if args.mode == "copy":
+ 1753:         sys.exit("--mode copy: the image engine reads its GGUFs in place; --mode link (lossless, no copy) is the way")
+ 1754:     for sub in ("transformer", "scheduler"):
+ 1755:         (out / sub).mkdir(parents=True, exist_ok=True)
+ 1756:     index = dict(QIMG_PIPELINE)
+ 1757:     parts_map, notes = {}, {}
+ 1758:     # the text encoder: a Qwen3-VL GGUF (given, or found next to the denoiser), or an official folder
+ 1759:     te = args.text_encoder
+ 1760:     official = None
+ 1761:     if te is None:
+ 1762:         te = next(iter(qwen_image_te_candidates(src)), None)
+ 1763:     if te is not None and Path(te).is_dir():
+ 1764:         official = qwen_image_official(te) or qwen_image_official(Path(te).parent)
+ 1765:         if not official:
+ 1766:             sys.exit(f"--text-encoder {te}: a folder must be an official Qwen-Image-2.1 checkpoint "
+ 1767:                      f"(model_index.json, text_encoder/, processor/)")
+ 1768:         parts_map["text_encoder"] = str((official / "text_encoder").resolve())
+ 1769:         tok_dir = official / "processor" if (official / "processor" / "tokenizer.json").is_file() else official / "tokenizer"
+ 1770:         parts_map["processor"] = str(tok_dir.resolve())
+ 1771:         notes["text_encoder"] = str(official.resolve())
+ 1772:     elif te is not None:
+ 1773:         cfg, tok, tcfg = qwen3vl_text_encoder(te, dit["context_in_dim"])
+ 1774:         (out / "text_encoder").mkdir(exist_ok=True)
+ 1775:         (out / "processor").mkdir(exist_ok=True)
+ 1776:         (out / "text_encoder" / "config.json").write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+ 1777:         (out / "text_encoder" / "gguf.json").write_text(json.dumps(
+ 1778:             {"format": "colibri-gguf-v1", "gguf": str(Path(te).resolve()), "mode": "link", "arch": "qwen3vl", "parts": 1,
+ 1779:              "size": Path(te).stat().st_size}, indent=1), encoding="utf-8")
+ 1780:         (out / "processor" / "tokenizer.json").write_text(json.dumps(tok, ensure_ascii=False), encoding="utf-8")
+ 1781:         (out / "processor" / "tokenizer_config.json").write_text(json.dumps(tcfg, ensure_ascii=False, indent=1), encoding="utf-8")
+ 1782:         notes["text_encoder"] = str(Path(te).resolve())
+ 1783:     else:
+ 1784:         sys.exit("no text encoder: pass --text-encoder with a Qwen3-VL-8B-Instruct GGUF (unsloth/Qwen3-VL-8B-Instruct-GGUF, "
+ 1785:                  "the denoiser's README names Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf) or an official Qwen-Image-2.1 folder; "
+ 1786:                  "one next to the denoiser is found by itself")
+ 1787:     # the VAE: a safetensors file (copied: 0.7 GB), or an official folder's vae/
+ 1788:     vae = args.vae
+ 1789:     if vae is None and official:
+ 1790:         vae = official
+ 1791:     if vae is None:
+ 1792:         for cand in qwen_image_vae_candidates(src):
+ 1793:             if not qwen_image_vae_file(cand):
+ 1794:                 vae = cand; break
+ 1795:     if vae is not None and Path(vae).is_dir():
+ 1796:         o = qwen_image_official(vae)
+ 1797:         vd = (o / "vae") if o else Path(vae)
+ 1798:         if not (vd / "config.json").is_file():
+ 1799:             sys.exit(f"--vae {vae}: no vae/config.json (an official Qwen-Image-2.1 folder, or its vae/)")
+ 1800:         parts_map["vae"] = str(vd.resolve())
+ 1801:         notes["vae"] = str(vd.resolve())
+ 1802:     elif vae is not None:
+ 1803:         why = qwen_image_vae_file(vae)
+ 1804:         if why:
+ 1805:             sys.exit(f"--vae {vae}: {why}")
+ 1806:         (out / "vae").mkdir(exist_ok=True)
+ 1807:         dst = out / "vae" / "diffusion_pytorch_model.safetensors"
+ 1808:         if dst.exists() or dst.is_symlink():
+ 1809:             dst.unlink()
+ 1810:         try:
+ 1811:             os.link(vae, dst)   # the same drive: no copy
+ 1812:         except OSError:
+ 1813:             import shutil
+ 1814:             shutil.copyfile(vae, dst)
+ 1815:         (out / "vae" / "config.json").write_text(json.dumps(QIMG_VAE, indent=1), encoding="utf-8")
+ 1816:         notes["vae"] = str(Path(vae).resolve())
+ 1817:     else:
+ 1818:         sys.exit("no VAE: pass --vae with vae/qwen_image_2.1_vae_bf16.safetensors from unsloth/Qwen-Image-2.1-FP8 "
+ 1819:                  "(the denoiser's README) or an official Qwen-Image-2.1 folder; one next to the denoiser is found by itself")
+ 1820:     (out / "transformer" / "config.json").write_text(json.dumps(dit, indent=1), encoding="utf-8")
+ 1821:     (out / "transformer" / "gguf.json").write_text(json.dumps(
+ 1822:         {"format": "colibri-gguf-v1", "gguf": str(src), "mode": "link", "arch": "qwen_image", "parts": len(parts),
+ 1823:          "size": sum(p.stat().st_size for p in parts)}, indent=1), encoding="utf-8")
+ 1824:     (out / "scheduler" / "scheduler_config.json").write_text(
+ 1825:         json.dumps(QIMG_SCHED_TURBO if variant == "turbo" else QIMG_SCHED, indent=1), encoding="utf-8")
+ 1826:     if variant == "turbo":
+ 1827:         index["sample_sigmas"] = QIMG_TURBO_SIGMAS
+ 1828:     if parts_map:
+ 1829:         index["colibri_parts"] = parts_map
+ 1830:     index["colibri_gguf"] = {"arch": "qwen_image", "mode": "link", "source": str(src), "variant": variant,
+ 1831:                              "name": "Qwen-Image-2.1" + ("-Turbo" if variant == "turbo" else ""),
+ 1832:                              "license": "Qwen Research License: non-commercial use", **notes}
+ 1833:     (out / "model_index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+ 1834:     types = sorted({tensors[n]["type_name"] for n in tensors})
+ 1835:     print(f"colibri model directory ready: {out}  (Qwen-Image-2.1{' Turbo' if variant == 'turbo' else ''}, "
+ 1836:           f"{layers} blocks, {', '.join(types)}, mode link)")
+ 1837:     print(f"  text encoder: {notes['text_encoder']}")
+ 1838:     print(f"  VAE: {notes['vae']}")
+ 1839:     if variant == "turbo":
+ 1840:         print("  Turbo: its 8-step schedule at 8 steps (the default); other step counts take the scheduler's linear one")
+ 1841:     elif "turbo" not in src.name.lower() and args.variant == "auto":
+ 1842:         print("  the base model's schedule (a Turbo denoiser's file name says turbo; --variant turbo when it does not)")
+ 1843: 
+ 1844: 
+ 1845: def model_name(meta):
+ 1846:     """What the file calls the model, {"name": "Qwen3-0.6B", "size": "0.6B"} from general.name
+ 1847:     (else basename and size label), {} without either: the banner and the API id of a model
+ 1848:     no colibri variant names (family_registry.display_for, default_model_id)."""
+ 1849:     name = meta.get("general.name")
+ 1850:     if not isinstance(name, str) or not name.strip():
+ 1851:         name = "-".join(str(meta[k]) for k in ("general.basename", "general.size_label") if meta.get(k))
+ 1852:     if not name.strip():
+ 1853:         return {}
+ 1854:     out = {"name": name.strip()}
+ 1855:     if isinstance(meta.get("general.size_label"), str):
+
+========== SOURCE RANGE: coli : 1-260 ==========
+SIZE: 259723
+TOTAL_LINES: 4689
+SHA256: 83A8645AB96B26B03A27440244E228C333A9587D71639CA0115F235E3F170FB1
+    1: #!/usr/bin/env python3
+    2: """
+    3: colibri â€” tiny engine, immense model.
+    4: Run GLM-5.2 (744B) locally on CPU with roughly 15-26 GB of RAM.
+    5: 
+    6:   coli setup                one step: find the hardware, pick a model, build or fetch
+    7:                             the engine, download, then start the chat
+    8:   coli start / status / logs  start, inspect, or read the log of what setup configured
+    9:   coli chat                 interactive chat (loads the model once)
+   10:   coli serve                OpenAI-compatible HTTP API (persistent engine)
+   11:   coli run "prompt"         one-shot generation
+   12:   coli info                 model, RAM, disk, and configuration status
+   13:   coli plan                 Disk / RAM / VRAM resource plan
+   14:   coli mirror               Plan, stage, or verify a learned partial mirror
+   15:   coli doctor               installation and execution-plan diagnostics
+   16:   coli bench [task...]      quality benchmarks (MMLU/HellaSwag/...)
+   17:   coli convert              convert GLM-5.2-FP8 to int4, one shard at a time
+   18:   coli build                build the engine
+   19: 
+   20: Configuration through environment variables or flags (also valid after the subcommand):
+   21:   COLI_MODEL=<dir>   model directory (required; or pass --model <dir>)
+   22:   COLI_MODEL_MIRROR=<dir>  second copy of the model on another drive: expert reads
+   23:                      are split across both SSDs (COLI_DISK_WEIGHTS=9,3 sets the
+   24:                      primary,mirror bandwidth ratio; default: measured at startup)
+   25:   --ram N            RAM budget in GB (automatically sizes the expert cache)
+   26:   --repin N          adapt RAM/VRAM experts every N tokens
+   27:   --topp P           adaptive expert top-p             --topk N   fixed top-k
+   28:   --ngen N           maximum response tokens           --cap N    cache slots/layer
+   29: """
+   30: import os, sys, subprocess, argparse, json, math, time, signal, shutil, threading, re, codecs, tempfile, textwrap, struct, shlex
+   31: 
+   32: # input() only gets line editing and UP/DOWN history once the readline module
+   33: # has been LOADED â€” without it the terminal's arrow-key escape sequences are
+   34: # echoed raw into the prompt (#922). Guarded: Windows has no readline module
+   35: # and the console provides its own editing; on FreeBSD Python links libedit,
+   36: # which this activates the same way.
+   37: try:
+   38:     import readline
+   39: except ImportError:
+   40:     readline = None
+   41: 
+   42: # The engine mmaps every shard (144+ files); macOS default RLIMIT_NOFILE is 256.
+   43: if sys.platform != "win32":
+   44:     try:
+   45:         import resource
+   46:         _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+   47:         _want = min(65536 if _hard == resource.RLIM_INFINITY else _hard, 65536)
+   48:         if _soft < _want:
+   49:             resource.setrlimit(resource.RLIMIT_NOFILE, (_want, _hard))
+   50:     except (ImportError, ValueError, OSError):
+   51:         pass
+   52: 
+   53: # Windows: forza output UTF-8 (console cp1252 tronca Unicode box-drawing/emoji)
+   54: if sys.platform == "win32":
+   55:     for s in (sys.stdout, sys.stderr):
+   56:         try: s.reconfigure(encoding="utf-8")
+   57:         except (AttributeError, OSError): pass
+   58: 
+   59: 
+   60: def console_quickedit_off():
+   61:     """Windows: turn the console's QuickEdit off while a server runs in it, and back on at exit.
+   62: 
+   63:     With QuickEdit a click in the console window starts a selection, and until it ends (Esc,
+   64:     Enter, a right click) every program that writes to the console waits in its write. The
+   65:     gateway and the chat UI log a line a request, so their next request hangs, and the page's
+   66:     polls take the browser's six connections to the host, so a chat request is never sent
+   67:     (#3164: the page says it is reading the prompt, and nothing comes). The engine stops at its
+   68:     next line too. The mode belongs to the console, so the engine and the UI it starts are
+   69:     covered. A selection made from the window menu (Edit > Mark) still pauses the console."""
+   70:     if sys.platform != "win32":
+   71:         return
+   72:     try:
+   73:         import atexit, ctypes
+   74:         from ctypes import wintypes
+   75:         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+   76:         k32.CreateFileW.restype = wintypes.HANDLE
+   77:         k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+   78:                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+   79:         k32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+   80:         k32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+   81:         # CONIN$ rather than stdin: the console's input even when stdin is a pipe
+   82:         h = k32.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)   # read|write, share both, open existing
+   83:         if not h or h == wintypes.HANDLE(-1).value:
+   84:             return                                  # no console (a service, a hidden start)
+   85:         mode = wintypes.DWORD()
+   86:         QUICK_EDIT, EXTENDED = 0x0040, 0x0080
+   87:         if not k32.GetConsoleMode(h, ctypes.byref(mode)) or not mode.value & QUICK_EDIT:
+   88:             return
+   89:         if k32.SetConsoleMode(h, (mode.value | EXTENDED) & ~QUICK_EDIT):
+   90:             atexit.register(k32.SetConsoleMode, h, mode.value)
+   91:             print("  QuickEdit is off in this console while colibri runs: a selection in it "
+   92:                   "pauses every program writing here", flush=True)
+   93:     except (OSError, AttributeError, ValueError):
+   94:         pass
+   95: 
+   96: # realpath, not abspath: on a merged-/usr system /bin and /sbin are symlinks
+   97: # to /usr/bin, and an installed launcher invoked as /bin/coli would otherwise
+   98: # derive /libexec/colibri instead of /usr/libexec/colibri (#1689).
+   99: HERE = os.path.dirname(os.path.realpath(__file__))
+  100: sys.path.insert(0, HERE)
+  101: # version.py sits next to this script in a source checkout, but an installed
+  102: # layout puts the launcher in $(PREFIX)/bin while the support modules live in
+  103: # $(PREFIX)/libexec/colibri â€” and a packager may strip it entirely (#575,
+  104: # FreeBSD port). The launcher must never crash over a version string.
+  105: try:
+  106:     from version import __version__ as _version
+  107: except ModuleNotFoundError:
+  108:     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "libexec", "colibri"))
+  109:     try:
+  110:         from version import __version__ as _version
+  111:     except ModuleNotFoundError:
+  112:         _version = "unknown"
+  113: 
+  114: from family_registry import (FamilyConfigError, UnknownFamilyError, all_families,
+  115:                              display_for, family_by_id, family_for_config, resolve_model,
+  116:                              tuning_replay_prompt)
+  117: 
+  118: _TUNE_ROTATION_PROMPT = (
+  119:     "A service has high median throughput but poor tail latency. Explain how "
+  120:     "you would distinguish a CPU, memory, and storage bottleneck."
+  121: )
+  122: 
+  123: # Run-in-place (source checkout, "cd c && ./coli ..."): the engine, the
+  124: # support modules (resource_plan.py, doctor.py, autotune.py, openai_server.py) and
+  125: # tools/ all live next to this script â€” unchanged from before.
+  126: #
+  127: # Installed layout ("make install"): this script is $(PREFIX)/bin/coli,
+  128: # while the engine binaries and support files live in
+  129: # $(PREFIX)/libexec/colibri, since they aren't meant to be run directly
+  130: # by users. COLI_ENGINE overrides the engine path explicitly if neither
+  131: # guess is right (e.g. a custom packaging layout).
+  132: _EXE = ".exe" if sys.platform == "win32" else ""
+  133: _LIBEXEC = os.path.join(os.path.dirname(HERE), "libexec", "colibri")
+  134: _here_colibri = os.path.join(HERE, "colibri" + _EXE)
+  135: _here_glm = os.path.join(HERE, "glm" + _EXE)
+  136: 
+  137: if os.environ.get("COLI_ENGINE"):
+  138:     GLM = os.environ["COLI_ENGINE"]
+  139:     TOOLS = os.path.join(os.path.dirname(GLM), "tools")
+  140: elif os.path.exists(_here_colibri):
+  141:     GLM = _here_colibri
+  142:     TOOLS = os.path.join(HERE, "tools")
+  143: elif os.path.exists(_here_glm):
+  144:     GLM = _here_glm
+  145:     TOOLS = os.path.join(HERE, "tools")
+  146: else:
+  147:     GLM = os.path.join(_LIBEXEC, "colibri" + _EXE)
+  148:     TOOLS = os.path.join(_LIBEXEC, "tools")
+  149:     sys.path.insert(0, _LIBEXEC)   # so `import resource_plan`, `doctor`, `openai_server` still resolve
+  150: 
+  151: # No invented default: a path from whoever's machine this was written on is worse than
+  152: # no path at all, because every downstream error then names a directory the user never
+  153: # chose and cannot act on (#724). None here, and each command says so in its own voice.
+  154: DEF_MODEL = os.environ.get("COLI_MODEL")
+  155: NO_MODEL_HINT = "pass --model <dir>, or set COLI_MODEL=<dir>"
+  156: END   = b"\x01\x01END\x01\x01\n"
+  157: READY = b"\x01\x01READY\x01\x01\n"
+  158: 
+  159: # ---------- palette & stile ----------
+  160: def _c(n): return f"\033[38;5;{n}m"
+  161: class C:
+  162:     teal=_c(37); cyan=_c(80); mag=_c(170); org=_c(208); grn=_c(78); yel=_c(179)
+  163:     dim="\033[2m"; b="\033[1m"; r="\033[0m"; gray=_c(242); dgray=_c(238)
+  164:     @staticmethod
+  165:     def off():
+  166:         for k,v in vars(C).items():
+  167:             if isinstance(v,str) and v.startswith("\033"): setattr(C,k,"")
+  168: TTY = sys.stdout.isatty() or os.environ.get("COLI_COLOR")=="1"
+  169: if not TTY: C.off()
+  170: 
+  171: # ---------- colibri 8-bit (pixel art, 2 pixel verticali per carattere) ----------
+  172: SPRITE = [
+  173:     "....MMM.........",
+  174:     "...MMMMM..w.....",
+  175:     "....MMMM.ww.....",
+  176:     "OOOOTTeTCC......",
+  177:     "....TTTTTCC.....",
+  178:     ".....TTTTCC.....",
+  179:     "......TTCC......",
+  180:     ".......TC.......",
+  181:     "........C.......",
+  182:     "................",
+  183: ]
+  184: PAL = {"M":170, "T":37, "C":80, "O":208, "e":231, "w":80, ".":None}
+  185: 
+  186: def sprite_lines():
+  187:     if not TTY:
+  188:         return ["  (\\   ", "   )Â·>  ", "  / \\   ", "        ", "        "]
+  189:     out=[]
+  190:     for y in range(0,len(SPRITE),2):
+  191:         top, bot = SPRITE[y], SPRITE[y+1] if y+1<len(SPRITE) else "."*len(SPRITE[y])
+  192:         row=""
+  193:         for x in range(len(top)):
+  194:             ct, cb = PAL.get(top[x]), PAL.get(bot[x])
+  195:             if ct is None and cb is None: row+= "\033[0m "
+  196:             elif ct is not None and cb is None: row+= f"\033[38;5;{ct}m\033[49mâ–€"
+  197:             elif ct is None and cb is not None: row+= f"\033[38;5;{cb}m\033[49mâ–„"
+  198:             else: row+= f"\033[38;5;{ct}m\033[48;5;{cb}mâ–€"
+  199:         out.append(row+"\033[0m")
+  200:     return out
+  201: 
+  202: # Display names for the banner, keyed on the RAW model_type -- deliberately not
+  203: # on model_arch(), which returns "glm" for everything it does not recognise.
+  204: # That fallback is right for picking an engine (colibri.c is the general path)
+  205: # and wrong for telling someone what they loaded: it is why the banner said
+  206: # GLM-5.2 over an Inkling, a Kimi K3 and a DeepSeek V4 alike.
+  207: #
+  208: # Parameter counts are the roster's, i.e. the README's, so the two cannot drift
+  209: # apart quietly. A model_type absent from this table is NOT forced into a name
+  210: # here -- it prints its own model_type and its measured geometry instead.
+  211: _BANNER_MODELS = tuple((family.model_types[0], family.display_name, family.display_scale)
+  212:                        for family in all_families())
+  213: 
+  214: def model_banner_line(model):
+  215:     """Third banner line: what is actually loaded, or the generic tagline.
+  216: 
+  217:     Reads config.json and stats the shards. No safetensors headers are parsed:
+  218:     this runs before every command, and a banner may not cost a scan of a
+  219:     400 GB checkpoint.
+  220:     """
+  221:     # Senza un modello non si nomina un modello. Diceva "GLM-5.2 Â· 744B", che
+  222:     # era la famiglia di punta quando e' stata scritta e che dal #1367 non si
+  223:     # chiama nemmeno piu' cosi'; una riga che invecchia perche' cita un caso
+  224:     # invece di descrivere il programma. Il conto viene dal registry: aggiungere
+  225:     # una famiglia lo aggiorna, dimenticarsene non lo sbaglia.
+  226:     generic = (f"{len(_BANNER_MODELS)} model families Â· "
+  227:                f"MoE experts streamed from disk Â· CPU")
+  228:     if not model:
+  229:         return generic
+  230:     if is_image_model(model):
+  231:         return image_banner_line(model) or generic
+  232:     if is_decision_model(model):
+  233:         try:
+  234:             resolved = resolve_model(model)
+  235:             name, scale = display_for(resolved)
+  236:             size = os.path.getsize(os.path.join(model, "model.safetensors"))
+  237:         except (FamilyConfigError, UnknownFamilyError, OSError):
+  238:             return generic
+  239:         return " Â· ".join(bit for bit in (name, scale, "decision model",
+  240:                                           f"{size/1e6:.0f} MB on disk" if size else "") if bit)
+  241:     try:
+  242:         with open(os.path.join(model, "config.json"), encoding="utf-8") as f:
+  243:             cfg = json.load(f)
+  244:     except (OSError, ValueError, TypeError):
+  245:         return generic
+  246:     kind = (cfg.get("model_type") or "").lower()
+  247:     geometry = cfg
+  248:     try:
+  249:         resolved = resolve_model(model)
+  250:         family = resolved.descriptor
+  251:         # Size-aware: a family's model_type can span checkpoints an order of
+  252:         # magnitude apart (Qwen3.6-35B and Qwen3.8-2.4T both resolve to
+  253:         # qwen36). display_for names the geometry actually on disk, and
+  254:         # falls back to the model_type when it recognises none.
+  255:         name, scale = display_for(resolved)
+  256:         geometry = resolved.family_config
+  257:         # display_scale e' la taglia del checkpoint di riferimento. Un REAP ha
+  258:         # lo stesso model_type e meno esperti: "284B" su un 150B e' #1367
+  259:         # di nuovo. Quando la geometria non e' quella del riferimento si
+  260:         # lascia parlare la geometria, che e' misurata e non puo' mentire.
+
+========== SOURCE RANGE: tools\gguf_link.py : 1-43 ==========
+SIZE: 1695
+TOTAL_LINES: 43
+SHA256: 9B82B36828D8564E9E4F4A593FC16C7639ECBE3FAC63240D425EA886FBB2DB8B
+    1: #!/usr/bin/env python3
+    2: """A catalog GGUF the setup downloaded, imported where it lies: `gguf_link.py MODEL_DIR`.
+    3: 
+    4: The setup's post-download step for the catalog's GGUF entries (setup_catalog.py, post_install):
+    5: the model's GGUF in MODEL_DIR (or a folder of it, split models from their first part) through
+    6: gguf_import.py in link mode, with MODEL_DIR as the output, so config.json, the tokenizer and
+    7: gguf.json sit next to the files they point at. The importer finds the vision tower (mmproj-*.gguf)
+    8: and an MTP head (mtp-*.gguf) next to the model on its own.
+    9: """
+   10: import re
+   11: import subprocess
+   12: import sys
+   13: from pathlib import Path
+   14: 
+   15: HERE = Path(__file__).resolve().parent
+   16: 
+   17: 
+   18: def model_gguf(folder):
+   19:     """The model's GGUF under `folder`: not a vision tower, an MTP or draft head, or a later part."""
+   20:     found = []
+   21:     for path in sorted(folder.rglob("*.gguf")):
+   22:         name = path.name.lower()
+   23:         if name.startswith(("mmproj", "mtp-", "dspark-")) or "imatrix" in name:
+   24:             continue
+   25:         part = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", name)
+   26:         if part and part.group(1) != "00001":
+   27:             continue
+   28:         found.append(path)
+   29:     if len(found) != 1:
+   30:         sys.exit(f"{folder}: {'no model GGUF' if not found else 'more than one model GGUF: ' + ', '.join(p.name for p in found)}")
+   31:     return found[0]
+   32: 
+   33: 
+   34: def main(argv):
+   35:     if len(argv) != 2:
+   36:         sys.exit("usage: gguf_link.py MODEL_DIR")
+   37:     folder = Path(argv[1]).resolve()
+   38:     gguf = model_gguf(folder)
+   39:     return subprocess.call([sys.executable, str(HERE / "gguf_import.py"), str(gguf), str(folder), "--mode", "link"])
+   40: 
+   41: 
+   42: if __name__ == "__main__":
+   43:     sys.exit(main(sys.argv))
+
+========== RUNNING COLIBRI PROCESS SNAPSHOT ==========
+PROCESS_QUERY: Get-CimInstance Win32_Process; no process started or stopped
+PID: 8240
+PARENT_PID: 25508
+NAME: python.exe
+EXECUTABLE_PATH: C:\Program Files (x86)\GOG Galaxy\python\python.exe
+COMMAND_LINE_REDACTED: "C:\Program Files (x86)\GOG Galaxy\python\python.exe" "C:\Program Files (x86)\GOG Galaxy\plugin_runner.py" C:\Users\iotab\AppData\Local\GOG.com\Galaxy\plugins\installed\steam_ca27391f-2675-49b1-92c0-896d43afa4f8\plugin.py de37b5c7-a2e0-47c9-b5c6-1baf657d690c 54482 C:\ProgramData\GOG.com\Galaxy\logs\plugin-steam-ca27391f-2675-49b1-92c0-896d43afa4f8.log
+
+PID: 10968
+PARENT_PID: 25508
+NAME: python.exe
+EXECUTABLE_PATH: C:\Program Files (x86)\GOG Galaxy\python\python.exe
+COMMAND_LINE_REDACTED: "C:\Program Files (x86)\GOG Galaxy\python\python.exe" "C:\Program Files (x86)\GOG Galaxy\plugin_runner.py" C:\Users\iotab\AppData\Local\GOG.com\Galaxy\plugins\installed\origin_7f53219b-4e2b-4591-9f4f-dfc5f4ba9eb0\plugin.py ecadaddf-c981-4339-a9f6-674e389dc7ed 54482 C:\ProgramData\GOG.com\Galaxy\logs\plugin-origin-7f53219b-4e2b-4591-9f4f-dfc5f4ba9eb0.log
+
+PID: 22640
+PARENT_PID: 25508
+NAME: python.exe
+EXECUTABLE_PATH: C:\Program Files (x86)\GOG Galaxy\python\python.exe
+COMMAND_LINE_REDACTED: "C:\Program Files (x86)\GOG Galaxy\python\python.exe" "C:\Program Files (x86)\GOG Galaxy\plugin_runner.py" C:\Users\iotab\AppData\Local\GOG.com\Galaxy\plugins\installed\uplay_afb5a69c-b2ee-4d58-b916-f4cd75d4999a\plugin.py 88374006-80d9-4df9-836c-e4d6d5934325 54482 C:\ProgramData\GOG.com\Galaxy\logs\plugin-uplay-afb5a69c-b2ee-4d58-b916-f4cd75d4999a.log
+
+PID: 9744
+PARENT_PID: 25508
+NAME: python.exe
+EXECUTABLE_PATH: C:\Program Files (x86)\GOG Galaxy\python\python.exe
+COMMAND_LINE_REDACTED: "C:\Program Files (x86)\GOG Galaxy\python\python.exe" "C:\Program Files (x86)\GOG Galaxy\plugin_runner.py" C:\Users\iotab\AppData\Local\GOG.com\Galaxy\plugins\installed\amazon_c2cd2e29-8b02-35a9-86fc-3faf90255857\plugin.py f43ed8c6-18ea-4334-a855-73dfb24e42df 54482 C:\ProgramData\GOG.com\Galaxy\logs\plugin-amazon-c2cd2e29-8b02-35a9-86fc-3faf90255857.log
+
+PID: 24720
+PARENT_PID: 50516
+NAME: python.exe
+EXECUTABLE_PATH: C:\Users\iotab\AppData\Local\Programs\Python\Python312\python.exe
+COMMAND_LINE_REDACTED: C:\Users\iotab\AppData\Local\Programs\Python\Python312\python.exe C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli web --model D:\Colibri-Models\inkling2-mini --host 127.0.0.1 --port 8000 --gpu auto --auto-tier
+
+PID: 49268
+PARENT_PID: 24720
+NAME: python.exe
+EXECUTABLE_PATH: C:\Users\iotab\AppData\Local\Programs\Python\Python312\python.exe
+COMMAND_LINE_REDACTED: C:\Users\iotab\AppData\Local\Programs\Python\Python312\python.exe C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py --host 127.0.0.1 --port 8790 --backend http://127.0.0.1:8000 --exit-with-parent 24720
+
+PID: 872
+PARENT_PID: 24720
+NAME: inkling.exe
+EXECUTABLE_PATH: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\inkling.exe
+COMMAND_LINE_REDACTED: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\inkling.exe 37
+
+
+========== PROCESS TREE PARENT RESOLUTION ==========
+TARGET_PID: 24720
+PARENT_0: NOT_FOUND
+
+TARGET_PID: 49268
+PARENT_0_PID: 24720
+PARENT_0_NAME: python.exe
+PARENT_0_COMMAND: C:\Users\iotab\AppData\Local\Programs\Python\Python312\python.exe C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli web --model D:\Colibri-Models\inkling2-mini --host 127.0.0.1 --port 8000 --gpu auto --auto-tier
+PARENT_1: NOT_FOUND
+
+TARGET_PID: 872
+PARENT_0_PID: 24720
+PARENT_0_NAME: python.exe
+PARENT_0_COMMAND: C:\Users\iotab\AppData\Local\Programs\Python\Python312\python.exe C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli web --model D:\Colibri-Models\inkling2-mini --host 127.0.0.1 --port 8000 --gpu auto --auto-tier
+PARENT_1: NOT_FOUND
+
+
+========== SAFE ENVIRONMENT VARIABLE PRESENCE ==========
+COLI_UI_ALLOW_REMOTE: NOT_SET_OR_EMPTY_IN_AUDIT_SHELL
+COLI_ALLOWED_HOSTS: NOT_SET_OR_EMPTY_IN_AUDIT_SHELL
+COLIBRI_MODELS_BACKEND: NOT_SET_OR_EMPTY_IN_AUDIT_SHELL
+COLIBRI_BACKEND: NOT_SET_OR_EMPTY_IN_AUDIT_SHELL
+COLI_API_KEY: NOT_SET_OR_EMPTY_IN_AUDIT_SHELL
+NOTE: AUDIT SHELL ENVIRONMENT IS NOT PROOF OF SERVICE PROCESS ENVIRONMENT.
+
+========== PHASE 1BH DECISION QUESTIONS ==========
+1. Does standalone Models handler require more than Host and X-Colibri-UI?
+2. Are all mutating methods covered by the same authorization check?
+3. Does the Qwen Image importer delete or replace pre-existing assets?
+4. Are all importer paths constrained to a single approved output root?
+5. Can source GGUF, MTP, MMProj, text encoder, or VAE paths escape the model directory?
+6. Can direct coli import write to arbitrary destinations?
+7. What command line and parent process actually own the running UI?
+8. Is remote UI enabled in the effective running process?
+9. Is a separate Models backend actually running?
+10. Which process must be the suspended child assigned to the Job Object?
+
+========== PRELIMINARY STATUS ==========
+MODELS_HTTP_AUTHORIZATION: REVIEW_PENDING
+IMPORTER_OUTPUT_CONFINEMENT: REVIEW_PENDING
+QWEN_IMAGE_REPLACEMENT_BOUNDARY: REVIEW_PENDING
+EFFECTIVE_RUNTIME_ARGUMENTS: REVIEW_PENDING
+PROCESS_TREE_CONTAINMENT: NOT_IMPLEMENTED
+NO_AGENT_OR_MODEL_EXECUTION_AUTHORIZED
+
+========== COMPLETION ==========
+ACTUAL_DURATION_SECONDS: 0.55
+REPORT_PATH: D:\Games\MarkOfKriRecomp\audits\ColibriWorkflow\runs\20261204_073716_PHASE1BH\PHASE1BH_REPORT.txt
