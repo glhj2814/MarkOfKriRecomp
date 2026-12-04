@@ -1,0 +1,1175 @@
+========== PHASE 1BB MODELS HTTP AND DOWNLOAD CHAIN AUDIT ==========
+STARTED: 12/04/2026 07:10:03
+MODE: READ_ONLY_BOUNDED_SOURCE_REVIEW
+SOURCE_EXECUTION: NONE
+PROCESS_LAUNCHES: NONE
+SOURCE_MODIFICATIONS: NONE
+ACL_CHANGES: NONE
+ACCOUNT_CHANGES: NONE
+ESTIMATED_DURATION: 1-3 minutes
+RUNTIME: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0
+
+========== SOURCE IDENTITIES ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE_BYTES: 26075
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+LINE_COUNT: 508
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE_BYTES: 69199
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+LINE_COUNT: 1531
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_download.py
+SIZE_BYTES: 29872
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: 509EAFA728B8761B8ACE6DCB97C91E7FB06E098D3D4CE8A5AD71C77DE5149D5A
+LINE_COUNT: 653
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py
+SIZE_BYTES: 123785
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: B6A4F93465D4BA99BAA8E63E7B823C9579FD7F5600EC3785FCBDCFDEFBB40AAC
+LINE_COUNT: 2554
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli
+SIZE_BYTES: 259723
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: 83A8645AB96B26B03A27440244E228C333A9587D71639CA0115F235E3F170FB1
+LINE_COUNT: 4689
+
+========== UI SERVER COMPLETE REQUEST DISPATCH AND PROXY ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+REQUESTED_LINES: 220-370
+  220:             self.send_header("Set-Cookie",
+  221:                              "%s=%s; HttpOnly; SameSite=Strict; Path=/" % (SESSION_COOKIE, self.session_token))
+  222:         self.end_headers()
+  223:         self.wfile.write(body)
+  224: 
+  225:     def _proxy(self, u=None):
+  226:         is_gateway = u is None
+  227:         u = u or self.backend
+  228:         length = int(self.headers.get("Content-Length") or 0)
+  229:         body = self.rfile.read(length) if length else None
+  230:         headers = {k: v for k, v in self.headers.items()
+  231:                    if k.lower() not in HOP and k.lower() not in ("origin", "cookie")}
+  232:         if is_gateway:
+  233:             auth = self._session_auth_header()
+  234:             if auth:
+  235:                 headers["Authorization"] = auth
+  236:         conn = responses_shim.gateway_connection(u)
+  237: 
+  238:         def unavailable(error):
+  239:             msg = ('{"error":{"message":"colibri non risponde su %s: %s"}}' % (u.netloc, error)).encode()
+  240:             self.send_response(502)
+  241:             self.send_header("Content-Type", "application/json")
+  242:             self.send_header("Content-Length", str(len(msg)))
+  243:             self.end_headers()
+  244:             self.wfile.write(msg)
+  245: 
+  246:         try:
+  247:             conn.request(self.command, self.path, body=body, headers=headers)
+  248:         except OSError as error:
+  249:             conn.close()
+  250:             return unavailable(error)
+  251:         with responses_shim._cancel_on_disconnect(self, conn) as disconnected:
+  252:             try:
+  253:                 resp = conn.getresponse()
+  254:             except OSError as error:
+  255:                 if disconnected.is_set():
+  256:                     self.close_connection = True
+  257:                     return
+  258:                 return unavailable(error)
+  259:             try:
+  260:                 self.send_response(resp.status, resp.reason)
+  261:                 for k, v in resp.getheaders():
+  262:                     if k.lower() not in HOP:
+  263:                         self.send_header(k, v)
+  264:                 self.send_header("Transfer-Encoding", "chunked")
+  265:                 self.send_header("Cache-Control", "no-store")
+  266:                 self.end_headers()
+  267:                 while True:
+  268:                     chunk = resp.read1(65536)
+  269:                     if not chunk:
+  270:                         break
+  271:                     self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+  272:                     self.wfile.flush()
+  273:                 self.wfile.write(b"0\r\n\r\n")
+  274:                 self.wfile.flush()
+  275:             except (BrokenPipeError, ConnectionResetError):
+  276:                 self.close_connection = True
+  277:             finally:
+  278:                 resp.close()
+  279:         if disconnected.is_set():
+  280:             self.close_connection = True
+  281: 
+  282:     def _web(self, path):
+  283:         """the chat's web search: /web/status, /web/search?q=&n=, /web/page?url=&max="""
+  284:         if not self._local_ok(False):
+  285:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  286:         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+  287:         try:
+  288:             if path == "/web/status":
+  289:                 return self._json(200, web.status())
+  290:             if path == "/web/search":
+  291:                 return self._json(200, web.search(q.get("q", ""), int(q.get("n", 6))))
+  292:             if path == "/web/page":
+  293:                 return self._json(200, web.page(q.get("url", ""), int(q.get("max", 5000))))
+  294:         except ValueError as e:
+  295:             return self._json(400, {"error": str(e)})
+  296:         except Exception as e:   # noqa: BLE001 - the network's errors, said to the page
+  297:             return self._json(502, {"error": "%s: %s" % (type(e).__name__, e)})
+  298:         return self._json(404, {"error": "no such route"})
+  299: 
+  300:     def _models(self):
+  301:         """the Models page: only for this page, like /agents (it downloads and restarts the server)"""
+  302:         post = self.command == "POST"
+  303:         if not self._local_ok(post):
+  304:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  305:         if self.models_backend is not None:
+  306:             return self._proxy(self.models_backend)
+  307:         if self.models is None:
+  308:             return self._json(404, {"error": {"message": "no models service on this server (--models-backend)"}})
+  309:         n = int(self.headers.get("Content-Length") or 0)
+  310:         if n > 65536:
+  311:             return self._json(413, {"error": "richiesta troppo grande"})
+  312:         u = urllib.parse.urlparse(self.path)
+  313:         code, obj = self.models.handle(self.command, u.path, u.query, self.rfile.read(n) if n else b"")
+  314:         return self._json(code, obj)
+  315: 
+  316:     def _doc(self):
+  317:         """a document's text for the chat (docs.py): only this page, which sends X-Colibri-UI (a
+  318:         page elsewhere cannot without a CORS preflight this server never grants)"""
+  319:         if not self._local_ok(False) or self.headers.get("X-Colibri-UI") != "1":
+  320:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  321:         n = int(self.headers.get("Content-Length") or 0)
+  322:         if n <= 0:
+  323:             return self._json(400, {"error": "file vuoto"})
+  324:         if n > docs.MAX_BYTES:
+  325:             self.close_connection = True   # the body stays unread
+  326:             return self._json(413, {"error": "file troppo grande (al massimo %d MB)" % (docs.MAX_BYTES >> 20)})
+  327:         data = self.rfile.read(n)
+  328:         name = urllib.parse.unquote(self.headers.get("X-File-Name") or "documento")
+  329:         try:
+  330:             return self._json(200, docs.extract(name, data))
+  331:         except Exception as e:   # noqa: BLE001 - a file it cannot read, said to the page
+  332:             return self._json(400, {"error": str(e) or type(e).__name__})
+  333: 
+  334:     def _route(self):
+  335:         path = urllib.parse.urlparse(self.path).path
+  336:         if (path.startswith(PROXIED) or path == "/v1/responses") and not self._api_host_ok():
+  337:             return self._host_refused()
+  338:         if ((path.startswith(PROXIED) or path == "/v1/responses") and self.command not in ("GET", "HEAD")
+  339:                 and not self._origin_ok()):
+  340:             return self._origin_refused()
+  341:         if path == "/doc/extract" and self.command == "POST":
+  342:             self._doc()
+  343:         elif path.startswith("/web/") and self.command == "GET":
+  344:             self._web(path)
+  345:         elif path == "/v1/responses" and self.command == "POST":
+  346:             responses_shim.serve(self, self.backend, auth=self._session_auth_header())   # Codex: the Responses API over colibri's chat API
+  347:         elif path == "/agents" or path.startswith("/agents/"):
+  348:             self._agents(path)
+  349:         elif path.startswith(PROXIED):
+  350:             self._proxy()
+  351:         elif path.startswith(MODELS):
+  352:             self._models()
+  353:         elif self.command == "GET":
+  354:             self._static()
+  355:         else:
+  356:             self.send_error(405)
+  357: 
+  358:     do_GET = do_POST = do_DELETE = do_PUT = _route
+  359: 
+  360:     def do_OPTIONS(self):
+  361:         self.send_response(204)
+  362:         self.send_header("Content-Length", "0")
+  363:         self.end_headers()
+  364: 
+  365: 
+  366: def _alive(pid):
+  367:     """a process that runs: the gateway a model switch started is this process's child, and once
+  368:     it exits it stays in /proc as a zombie until reaped"""
+  369:     try:
+  370:         if os.waitpid(pid, os.WNOHANG)[0] == pid:
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+REQUESTED_LINES: 420-508
+  420:     k32.CloseHandle(h)
+  421:     return bool(ok) and code.value == 259   # STILL_ACTIVE
+  422: 
+  423: 
+  424: def main():
+  425:     ap = argparse.ArgumentParser()
+  426:     ap.add_argument("--port", type=int, default=8790)
+  427:     ap.add_argument("--host", default="127.0.0.1")
+  428:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+  429:                     help="the colibri gateway (coli serve)")
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  431:                     help="the models service on the engine's machine (python3 ui/models.py there), "
+  432:                          "when the gateway is elsewhere")
+  433:     ap.add_argument("--models-dir", action="append", default=[],
+  434:                     help="where models are, for the Models page (default: colibri's own folder)")
+  435:     ap.add_argument("--searx", default=os.environ.get("COLIBRI_SEARX", ""),
+  436:                     help="a SearXNG instance for web search (default: DuckDuckGo's HTML results)")
+  437:     ap.add_argument("--allowed-host", action="append",
+  438:                     default=[h.strip() for h in os.environ.get("COLI_ALLOWED_HOSTS", "").split(",") if h.strip()],
+  439:                     help="a Host name the gateway's API paths accept besides loopback, for a UI reached through a "
+  440:                          "reverse proxy or a tunnel name (repeatable; or COLI_ALLOWED_HOSTS; '*' accepts any)")
+  441:     ap.add_argument("--allow-remote-ui", action="store_true",
+  442:                     default=os.environ.get("COLI_UI_ALLOW_REMOTE") == "1",
+  443:                     help="let a caller on another machine use the page-only routes (/agents, /models, /web, "
+  444:                          "/doc/extract): they download and switch models and open agents, and are answered "
+  445:                          "only to this machine unless this is set (or COLI_UI_ALLOW_REMOTE=1)")
+  446:     ap.add_argument("--exit-with-parent", type=int, default=0, metavar="PID",
+  447:                     help="exit when the process PID (`coli web`, this UI's parent) ends, however it ends "
+  448:                          "(coli stop, Ctrl-C, a crash)")
+  449:     ap.add_argument("--exit-with-stdin", action="store_true",
+  450:                     help="exit when stdin closes (an older `coli web`; on Windows: when the parent ends)")
+  451:     a = ap.parse_args()
+  452:     if a.exit_with_parent or a.exit_with_stdin:
+  453:         import threading
+  454:         if a.exit_with_parent or os.name == "nt":
+  455:             # No read of stdin: on Windows a read that waits on the pipe holds it, and what else
+  456:             # touches that pipe waits with it, a child process that inherits it among them.
+  457:             gone = _parent_watch(a.exit_with_parent or os.getppid())
+  458:         else:
+  459:             def gone():
+  460:                 try:
+  461:                     while sys.stdin.read(4096):
+  462:                         pass
+  463:                 except (OSError, ValueError):
+  464:                     pass
+  465: 
+  466:         def watch():
+  467:             gone()
+  468:             # `coli web` is gone. The Models page may have stopped it to start the gateway on
+  469:             # another model (models.LIFE): then this UI follows the new gateway's process instead
+  470:             life = getattr(Handler.models, "LIFE", None) or {}
+  471:             while life.get("switching") or life.get("pid"):
+  472:                 if not life.get("switching") and not _alive(life["pid"]):
+  473:                     break
+  474:                 time.sleep(1)
+  475:             os._exit(0)
+  476:         threading.Thread(target=watch, daemon=True).start()
+  477:     web.SEARX = a.searx
+  478:     Handler.backend = urllib.parse.urlparse(a.backend)
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  480:     Handler.port = a.port
+  481:     Handler.bind_host = a.host
+  482:     Handler.allowed_hosts = tuple(h.strip().lower() for h in a.allowed_host if h and h.strip())
+  483:     if "*" in Handler.allowed_hosts:
+  484:         print("WARNING: --allowed-host '*' accepts ANY Host header (DNS-rebinding guard disabled)", file=sys.stderr)
+  485:     Handler.allow_remote = a.allow_remote_ui
+  486:     Handler.api_key = os.environ.get("COLI_API_KEY") or ""
+  487:     Handler.session_token = secrets.token_urlsafe(32)
+  488:     if a.allow_remote_ui and a.host.strip("[]").lower() not in LOOPBACK:
+  489:         print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+  490:               "open agents here, with no key" % (a.host, a.port), file=sys.stderr)
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+  492:         try:   # the gateway is on this machine: the Models page is served from here
+  493:             import models
+  494:             models.start(a.backend, a.models_dir)
+  495:             Handler.models = models
+  496:         except Exception as e:   # noqa: BLE001 - a tree without colibri's setup modules: no Models page
+  497:             print("colibri UI: no Models page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+  498:     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+  499:     srv.daemon_threads = True
+  500:     print("colibri UI: http://%s:%d  (the gateway: %s)" % (a.host, a.port, a.backend), flush=True)
+  501:     try:
+  502:         srv.serve_forever()
+  503:     except KeyboardInterrupt:
+  504:         pass
+  505: 
+  506: 
+  507: if __name__ == "__main__":
+  508:     main()
+
+========== MODELS DOWNLOAD JOB CREATION AND WORKER CHAINS ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+REQUESTED_LINES: 1020-1205
+ 1020:                 meta, tensors, start = _gguf_parse(buf)
+ 1021:                 break
+ 1022:             except IndexError:
+ 1023:                 if n >= size or n >= (256 << 20):
+ 1024:                     raise ValueError("%s: header larger than %d MB" % (path, n >> 20)) from None
+ 1025:                 n *= 4
+ 1026:         meta0 = meta0 or meta
+ 1027:         offs = sorted(t[1] for t in tensors)
+ 1028:         ends = {o: (offs[i + 1] if i + 1 < len(offs) else size - start) for i, o in enumerate(offs)}
+ 1029:         for name, off in tensors:
+ 1030:             c = classify(name, gguf=True)
+ 1031:             sz[c] = sz.get(c, 0) + ends[off] - off
+ 1032:     meta0 = meta0 or {}
+ 1033:     arch = meta0.get("general.architecture", "")
+ 1034:     g = {"source": "gguf", "arch": arch, "layers": meta0.get(arch + ".block_count"),
+ 1035:          "k": meta0.get(arch + ".expert_used_count"), "E": meta0.get(arch + ".expert_count"), **geo_from_sizes(sz)}
+ 1036:     if not g["E"]:                       # a dense model: everything is read every token
+ 1037:         g.update(k=1, E=1)
+ 1038:     return g
+ 1039: 
+ 1040: 
+ 1041: def gguf_variants(repo):
+ 1042:     groups = {}
+ 1043:     for f in setup_download.list_repo_files(repo, "main"):
+ 1044:         p = f["path"]
+ 1045:         base = os.path.basename(p).lower()
+ 1046:         if not p.endswith(".gguf") or base.startswith("mmproj") or "imatrix" in base:
+ 1047:             continue
+ 1048:         m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", p)
+ 1049:         groups.setdefault(m.group(1) if m else p[:-5], []).append(f)
+ 1050:     out = []
+ 1051:     for stem, parts in groups.items():
+ 1052:         parts.sort(key=lambda f: f["path"])
+ 1053:         q = QUANT_RE.search(os.path.basename(stem))
+ 1054:         out.append({"stem": stem, "quant": q.group(0).upper() if q else "?", "parts": len(parts), "files": parts,
+ 1055:                     "bytes": sum(f["size"] for f in parts), "mtp": "mtp" in os.path.basename(stem).lower()})
+ 1056:     out.sort(key=lambda v: v["bytes"])
+ 1057:     return [v for v in out if not v["mtp"]], [v for v in out if v["mtp"]]
+ 1058: 
+ 1059: 
+ 1060: def gguf_files(repo):
+ 1061:     from concurrent.futures import ThreadPoolExecutor
+ 1062:     variants, mtp = gguf_variants(repo)
+ 1063:     stems = [os.path.basename(v["stem"]) for v in variants]
+ 1064:     pre = os.path.commonprefix(stems) if len(stems) > 1 else ""
+ 1065:     pre = pre[:pre.rfind("-") + 1] if "-" in pre else ""
+ 1066: 
+ 1067:     def one(v):
+ 1068:         row = dict(v, label=os.path.basename(v["stem"])[len(pre):] or v["quant"])
+ 1069:         try:
+ 1070:             key = "gguf:%s:%s" % (repo, ",".join(f["path"] for f in v["files"]))
+ 1071:             with _glock:
+ 1072:                 g = GEO.get(key)
+ 1073:             if g is None:
+ 1074:                 g = _geo_put(key, gguf_geometry([(f["path"], f["size"], setup_download.file_url(repo, "main", f["path"]))
+ 1075:                                                   for f in v["files"]]))
+ 1076:             row["tiers"] = tiers_for(g, v["bytes"], 0, False, GGUF_FAMILY.get(g.get("arch"), ""), bool(mtp) or None)
+ 1077:             row["k"], row["E"] = g.get("k"), g.get("E")
+ 1078:         except Exception as e:   # noqa: BLE001
+ 1079:             row["tiers"], row["error"] = None, "header: %s" % e
+ 1080:         return row
+ 1081:     with ThreadPoolExecutor(8) as pool:      # a few MB of header each, read in parallel
+ 1082:         rows = list(pool.map(one, variants))
+ 1083:     return {"repo": repo, "variants": rows, "mtp": mtp}
+ 1084: 
+ 1085: 
+ 1086: # ------------------------------------------------------------------ jobs: download, import, switch
+ 1087: JOBS = {}
+ 1088: _jlock = threading.Lock()
+ 1089: 
+ 1090: 
+ 1091: class Cancelled(BaseException):
+ 1092:     pass
+ 1093: 
+ 1094: 
+ 1095: def new_job(kind, title, **kw):
+ 1096:     jid = uuid.uuid4().hex
+ 1097:     job = {"id": jid, "kind": kind, "title": title, "state": "queued", "done": 0, "total": 0, "rate": 0, "eta": None,
+ 1098:            "msg": "", "started": time.time(), "cancel": False, **kw}
+ 1099:     with _jlock:
+ 1100:         JOBS[jid] = job
+ 1101:     return job
+ 1102: 
+ 1103: 
+ 1104: def job_view(j):
+ 1105:     return {k: v for k, v in j.items() if k != "cancel"}
+ 1106: 
+ 1107: 
+ 1108: def slug(text):
+ 1109:     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")[:80]
+ 1110: 
+ 1111: 
+ 1112: def run_download(job, repo, revision, files, dest, after=None):
+ 1113:     try:
+ 1114:         os.makedirs(dest, exist_ok=True)
+ 1115:         total = sum(int(f["size"]) for f in files)
+ 1116:         need = total * 1.02 + 2 * GB - setup_download.bytes_present(dest, files)
+ 1117:         free = shutil.disk_usage(dest).free
+ 1118:         if free < need:
+ 1119:             raise RuntimeError("spazio insufficiente: servono %.0f GB, liberi %.0f GB" % (need / GB, free / GB))
+ 1120:         job.update(state="downloading", total=total)
+ 1121:         mark = [time.time(), 0]
+ 1122: 
+ 1123:         def progress(ev):
+ 1124:             if job["cancel"]:
+ 1125:                 raise Cancelled()
+ 1126:             now = time.time()
+ 1127:             job["done"], job["file"] = ev["done"], ev["file"]
+ 1128:             # `done` includes bytes already on disk. `fresh` is this run only,
+ 1129:             # so a resume does not report the whole model as one second of speed.
+ 1130:             fresh = ev.get("fresh", ev["done"])
+ 1131:             if now - mark[0] >= 1.0:
+ 1132:                 gained = max(0, fresh - mark[1])
+ 1133:                 rate = gained / (now - mark[0])
+ 1134:                 job["rate"] = rate if not job["rate"] else 0.7 * job["rate"] + 0.3 * rate
+ 1135:                 job["eta"] = (total - ev["done"]) / job["rate"] if job["rate"] > 0 else None
+ 1136:                 mark[0], mark[1] = now, fresh
+ 1137:         setup_download.download_repo(repo, revision, dest, files, token=setup_download.hf_token(), progress=progress)
+ 1138:         job["done"] = total
+ 1139:         if after:
+ 1140:             job["state"] = "installing"
+ 1141:             after(job)
+ 1142:         job.update(state="done", msg=job.get("msg") or "pronto")
+ 1143:         _inst["at"] = 0
+ 1144:     except Cancelled:
+ 1145:         job.update(state="cancelled", msg="annullato: i file parziali restano e il download riprende da lì")
+ 1146:     except Exception as e:   # noqa: BLE001 - said on the page
+ 1147:         job.update(state="error", msg=str(e)[:400])
+ 1148: 
+ 1149: 
+ 1150: def start_catalog_download(model_id):
+ 1151:     e = setup_catalog.by_id(model_id)
+ 1152:     dest = os.path.join(roots()[0], e.id)
+ 1153:     job = new_job("download", e.name, repo=e.repo, dest=dest)
+ 1154: 
+ 1155:     def go():
+ 1156:         try:
+ 1157:             files = setup_download.list_repo_files(e.repo, e.revision, include=e.include, exclude=e.exclude,
+ 1158:                                                    token=setup_download.hf_token())
+ 1159:         except Exception as err:   # noqa: BLE001
+ 1160:             job.update(state="error", msg=str(err)[:400])
+ 1161:             return
+ 1162: 
+ 1163:         def after(j):
+ 1164:             for tool, creates in e.post_install:
+ 1165:                 if os.path.exists(os.path.join(dest, creates)):
+ 1166:                     continue
+ 1167:                 r = subprocess.run([sys.executable, os.path.join(COLI_DIR, "tools", tool + ".py"), dest],
+ 1168:                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1169:                 if r.returncode:
+ 1170:                     raise RuntimeError("tools/%s.py: %s" % (tool, (r.stderr or r.stdout)[-300:]))
+ 1171:         run_download(job, e.repo, e.revision, files, dest, after)
+ 1172:     threading.Thread(target=go, daemon=True).start()
+ 1173:     return job
+ 1174: 
+ 1175: 
+ 1176: def start_gguf_download(repo, stem):
+ 1177:     variants, mtp = gguf_variants(repo)
+ 1178:     v = next((x for x in variants if x["stem"] == stem), None)
+ 1179:     if not v:
+ 1180:         raise ValueError("%s: no variant %s" % (repo, stem))
+ 1181:     files = list(v["files"])
+ 1182:     # Qwen3.8: the MTP head ships as its own GGUF; the importer finds it next to the model
+ 1183:     extra = [m for m in mtp if v["quant"] in m["stem"].upper()] or mtp[:1]
+ 1184:     for m in extra[:1]:
+ 1185:         files += m["files"]
+ 1186:     name = slug(re.sub(r"-gguf$", "", repo.split("/")[-1], flags=re.I) + "-" + v["quant"])
+ 1187:     root = roots()[0]
+ 1188:     dest, out = os.path.join(root, "gguf", name), os.path.join(root, name)
+ 1189:     job = new_job("download", "%s %s" % (repo.split("/")[-1], v["quant"]), repo=repo, dest=out)
+ 1190: 
+ 1191:     def after(j):
+ 1192:         r = subprocess.run([sys.executable, COLI, "import", os.path.join(dest, v["files"][0]["path"]),
+ 1193:                             "--out", out, "--mode", "link"], capture_output=True, text=True, cwd=COLI_DIR,
+ 1194:                            stdin=subprocess.DEVNULL)
+ 1195:         if r.returncode:
+ 1196:             raise RuntimeError("coli import: %s" % (r.stderr or r.stdout)[-400:])
+ 1197:         j["msg"] = "importato in %s" % out
+ 1198:     threading.Thread(target=run_download, args=(job, repo, "main", files, dest, after), daemon=True).start()
+ 1199:     return job
+ 1200: 
+ 1201: 
+ 1202: def proc_children(pid):
+ 1203:     out = []
+ 1204:     for p in os.listdir("/proc"):
+ 1205:         if p.isdigit():
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+REQUESTED_LINES: 1380-1435
+ 1380:     """(status, body) for GET /models/..."""
+ 1381:     if path == "/models/machine":
+ 1382:         return 200, MACHINE or refresh_machine()
+ 1383:     if path == "/models/catalog":
+ 1384:         inst = installed_rows()           # first: it calibrates the estimates
+ 1385:         rows = catalog_rows()
+ 1386:         return 200, {"machine": MACHINE, "eta": CAL["eta"], "cal": CAL, "catalog": rows, "installed": inst,
+ 1387:                      "best": best_per_tier(rows + [r for r in inst if r.get("tiers")]),
+ 1388:                      "in_use": gateway_model_dir(), "in_use_tier": gateway_tier(), "roots": roots(),
+ 1389:                      "can_switch": LINUX, "gguf_arches": sorted(gguf_arches())}
+ 1390:     if path == "/models/search":
+ 1391:         return 200, {"q": q.get("q", ""), "results": hf_search(q.get("q", ""))}
+ 1392:     if path == "/models/files":
+ 1393:         if not CAL["from"]:
+ 1394:             installed_rows()
+ 1395:         return 200, gguf_files(q["repo"])
+ 1396:     if path == "/models/jobs":
+ 1397:         with _jlock:
+ 1398:             return 200, {"jobs": [job_view(j) for j in sorted(JOBS.values(), key=lambda j: -j["started"])]}
+ 1399:     return 404, {"error": "not found"}
+ 1400: 
+ 1401: 
+ 1402: def post(path, b):
+ 1403:     """(status, body) for POST /models/..."""
+ 1404:     if path == "/models/machine/measure":
+ 1405:         if not gw_idle():
+ 1406:             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
+ 1407:         return 200, refresh_machine(measure=True)
+ 1408:     if path == "/models/download":
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1410:     if path == "/models/use":
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1412:     m = re.fullmatch(r"/models/jobs/([0-9a-f]+)/cancel", path)
+ 1413:     if m and m.group(1) in JOBS:
+ 1414:         JOBS[m.group(1)]["cancel"] = True
+ 1415:         return 200, {"ok": True}
+ 1416:     return 404, {"error": "not found"}
+ 1417: 
+ 1418: 
+ 1419: def handle(method, path, query, body):
+ 1420:     """one request, its errors as a status the page shows"""
+ 1421:     try:
+ 1422:         if method == "GET":
+ 1423:             return get(path, dict(urllib.parse.parse_qsl(query)))
+ 1424:         b = json.loads(body or b"{}")
+ 1425:         if not isinstance(b, dict):
+ 1426:             raise ValueError("a JSON object")
+ 1427:         return post(path, b)
+ 1428:     except (KeyError, ValueError) as e:
+ 1429:         return 400, {"error": str(e)[:400]}
+ 1430:     except RuntimeError as e:
+ 1431:         return 409, {"error": str(e)[:400]}
+ 1432:     except Exception as e:   # noqa: BLE001 - the network's, the disk's: said to the page
+ 1433:         return 502, {"error": "%s: %s" % (type(e).__name__, str(e)[:400])}
+ 1434: 
+ 1435: 
+
+========== DOWNLOAD HELPER IMPLEMENTATIONS ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_download.py
+REQUESTED_LINES: 280-425
+  280:                 _feed_prefix(hasher, part, have)
+  281:     if have != size:
+  282:         os.remove(part)
+  283:         raise DownloadError(f"{os.path.basename(dest)}: got {have} bytes, expected {size}; "
+  284:                             "the partial file was removed, rerun to fetch it again")
+  285:     if hasher is not None and hasher.hexdigest() != expected:
+  286:         os.remove(part)
+  287:         raise DownloadError(f"{os.path.basename(dest)}: checksum mismatch; the partial file "
+  288:                             "was removed, rerun to fetch it again")
+  289:     os.replace(part, dest)
+  290:     return "downloaded"
+  291: 
+  292: 
+  293: def verify_file(path, spec):
+  294:     """Size and hash of a file someone else wrote (curl.exe)."""
+  295:     if not os.path.exists(path) or os.path.getsize(path) != int(spec["size"]):
+  296:         return False
+  297:     hasher, expected = _hasher(spec)
+  298:     if hasher is None:
+  299:         return True
+  300:     _feed_prefix(hasher, path, int(spec["size"]))
+  301:     return hasher.hexdigest() == expected
+  302: 
+  303: 
+  304: # ---------------------------------------------------------------- WSL: Windows' curl.exe
+  305: 
+  306: 
+  307: def windows_curl():
+  308:     """curl.exe on the Windows side, reachable from WSL through interop."""
+  309:     for candidate in (shutil.which("curl.exe"), "/mnt/c/Windows/System32/curl.exe",
+  310:                       "/mnt/c/WINDOWS/system32/curl.exe"):
+  311:         if candidate and os.path.isfile(candidate):
+  312:             return candidate
+  313:     return None
+  314: 
+  315: 
+  316: def wsl_windows_path(path):
+  317:     try:
+  318:         out = subprocess.run(["wslpath", "-w", os.path.abspath(path)], capture_output=True,
+  319:                              text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL).stdout.strip()
+  320:         return out or None
+  321:     except (OSError, subprocess.SubprocessError):
+  322:         return None
+  323: 
+  324: 
+  325: def probe_throughput(url, *, token=None, max_bytes=4 << 20, max_seconds=8.0, opener=None):
+  326:     """Bytes per second for a short ranged GET, or None when it failed."""
+  327:     opener = opener or urllib.request.urlopen
+  328:     start = time.monotonic()
+  329:     got = 0
+  330:     try:
+  331:         request = _request(url, token, {"Range": f"bytes=0-{max_bytes - 1}"})
+  332:         with opener(request, timeout=max_seconds + 5) as response:
+  333:             first = time.monotonic()
+  334:             while got < max_bytes and time.monotonic() - start < max_seconds:
+  335:                 block = response.read(64 * 1024)
+  336:                 if not block:
+  337:                     break
+  338:                 got += len(block)
+  339:     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
+  340:         return None
+  341:     elapsed = max(time.monotonic() - (first if got else start), 1e-3)
+  342:     return got / elapsed if got else None
+  343: 
+  344: 
+  345: def parse_curl_speed(text):
+  346:     try:
+  347:         return float((text or "").strip().split()[-1].replace(",", "."))
+  348:     except (ValueError, IndexError):
+  349:         return None
+  350: 
+  351: 
+  352: def probe_throughput_windows(url, curl, *, token=None, max_bytes=4 << 20, max_seconds=8):
+  353:     cmd = [curl, "-s", "-L", "--fail", "-r", f"0-{max_bytes - 1}", "--max-time", str(int(max_seconds)),
+  354:            "-o", "NUL", "-w", "%{speed_download}", url]
+  355:     if token:
+  356:         cmd[1:1] = ["-H", f"Authorization: Bearer {token}"]
+  357:     try:
+  358:         result = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+  359:                                 timeout=max_seconds + 20, stdin=subprocess.DEVNULL)
+  360:     except (OSError, subprocess.SubprocessError):
+  361:         return None
+  362:     # Exit 28 is the expected bound when a slow ranged sample hits --max-time;
+  363:     # other failures (including HTTP errors with --fail) are not throughput.
+  364:     if result.returncode not in (0, 28):
+  365:         return None
+  366:     speed = parse_curl_speed(result.stdout)
+  367:     return speed if speed and speed > 0 else None
+  368: 
+  369: 
+  370: def download_file_windows(url, dest, spec, curl, *, token=None, progress=None, verify=True):
+  371:     """The same contract as download_file, with Windows' curl.exe doing the transfer
+  372:     into the same `.part` file (curl's own `-C -` resumes it)."""
+  373:     size = int(spec["size"])
+  374:     if (os.path.exists(dest) and os.path.getsize(dest) == size
+  375:             and (not verify or verify_file(dest, spec))):
+  376:         return "present"
+  377:     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+  378:     part = dest + ".part"
+  379:     prefix = os.path.getsize(part) if os.path.exists(part) else 0
+  380:     if prefix > size:
+  381:         os.remove(part)
+  382:         prefix = 0
+  383:     if size == 0:
+  384:         with open(part, "wb"):
+  385:             pass
+  386: 
+  387:     def report(got):
+  388:         if progress:
+  389:             progress(got, size, max(0, got - prefix))
+  390: 
+  391:     if not (os.path.exists(part) and os.path.getsize(part) == size):
+  392:         target = wsl_windows_path(part)
+  393:         if not target:
+  394:             raise DownloadError("wslpath could not translate the target folder for curl.exe")
+  395:         # curl has no read timeout: without a speed floor a transfer that stalls
+  396:         # keeps the loop below waiting forever. Under 1 KiB/s for a minute (the
+  397:         # Python transport's own read timeout) counts as stalled: --retry tries
+  398:         # again, and after the last retry setup says to rerun, which resumes the
+  399:         # .part (-C -).
+  400:         cmd = [curl, "-L", "--fail", "--retry", "5", "--retry-delay", "3", "-s", "-S",
+  401:                "--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "60",
+  402:                "-C", "-", "-o", target, url]
+  403:         if token:
+  404:             cmd[1:1] = ["-H", f"Authorization: Bearer {token}"]
+  405:         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors, \
+  406:                 subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors) as process:
+  407:             while process.poll() is None:
+  408:                 time.sleep(1.0)
+  409:                 if os.path.exists(part):
+  410:                     report(os.path.getsize(part))
+  411:             errors.seek(0)
+  412:             err = errors.read()
+  413:         if process.returncode != 0 and not (os.path.exists(part) and os.path.getsize(part) == size):
+  414:             raise DownloadError(f"curl.exe failed ({process.returncode}): {err.strip()[:200]} "
+  415:                                 "(rerun to continue)")
+  416:     if os.path.exists(part):
+  417:         report(os.path.getsize(part))
+  418:     if os.path.getsize(part) != size or (verify and not verify_file(part, spec)):
+  419:         os.remove(part)
+  420:         raise DownloadError(f"{os.path.basename(dest)}: size or checksum mismatch after curl.exe; "
+  421:                             "removed, rerun to fetch it again")
+  422:     os.replace(part, dest)
+  423:     return "downloaded"
+  424: 
+  425: 
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_download.py
+REQUESTED_LINES: 426-653
+  426: # ---------------------------------------------------------------- the repository
+  427: 
+  428: 
+  429: def read_manifest(model_dir):
+  430:     try:
+  431:         with open(os.path.join(model_dir, MANIFEST), encoding="utf-8") as handle:
+  432:             data = json.load(handle)
+  433:         return data if isinstance(data, dict) else None
+  434:     except (OSError, ValueError):
+  435:         return None
+  436: 
+  437: 
+  438: def _write_manifest(model_dir, data):
+  439:     path = safe_join(model_dir, MANIFEST)
+  440:     tmp = safe_join(model_dir, MANIFEST + ".tmp")
+  441:     with open(tmp, "w", encoding="utf-8") as handle:
+  442:         json.dump(data, handle, indent=1)
+  443:     os.replace(tmp, path)
+  444: 
+  445: 
+  446: def split_dirs(value):
+  447:     """The folders a split variable lists (';' or ',' separated, spaces trimmed),
+  448:     as the engines' st_init_multi reads them."""
+  449:     return [part.strip() for part in re.split(r"[;,]", value or "") if part.strip()]
+  450: 
+  451: 
+  452: def engine_state(spec):
+  453:     """A file the engine writes as it runs: `.coli_usage` (the experts it routed to,
+  454:     which it adds every run to and saves back) and the other `.coli_*` files. A
+  455:     repository may ship one as a starting point (GLM-5.2's has a `.coli_usage`), but
+  456:     from the first run on the copy on disk is the model's own: it counts at any size,
+  457:     and a download keeps it instead of fetching the repository's again (#3211)."""
+  458:     return os.path.basename(spec["path"]).startswith(".coli_")
+  459: 
+  460: 
+  461: def locate(model_dir, spec, extra_dirs=()):
+  462:     """Where the file `spec` describes is, whole: in model_dir at its path, or, for a
+  463:     model split across drives, a shard in one of extra_dirs under its own name (the
+  464:     engine indexes the .safetensors of every extra folder by file name and reads
+  465:     everything else from model_dir only). None when it is in neither. The engine's
+  466:     own state (engine_state) is there at any size."""
+  467:     size = int(spec["size"])
+  468:     path = safe_join(model_dir, spec["path"])
+  469:     if os.path.isfile(path) and (os.path.getsize(path) == size or engine_state(spec)):
+  470:         return path
+  471:     name = os.path.basename(spec["path"])
+  472:     if name.endswith(".safetensors"):
+  473:         for folder in extra_dirs:
+  474:             other = os.path.join(folder, name)
+  475:             if os.path.isfile(other) and os.path.getsize(other) == size:
+  476:                 return other
+  477:     return None
+  478: 
+  479: 
+  480: def is_complete(model_dir, extra_dirs=()):
+  481:     """The folder holds every file the manifest lists, at its size; a shard may
+  482:     sit in one of extra_dirs instead (locate)."""
+  483:     manifest = read_manifest(model_dir)
+  484:     if not manifest or not manifest.get("complete"):
+  485:         return False
+  486:     return all(locate(model_dir, spec, extra_dirs) for spec in manifest.get("files", []))
+  487: 
+  488: 
+  489: def bytes_present(model_dir, files, extra_dirs=()):
+  490:     """What is already on disk for these files, whole (in model_dir or, a shard,
+  491:     in one of extra_dirs) or partial."""
+  492:     total = 0
+  493:     for spec in files:
+  494:         path = safe_join(model_dir, spec["path"])
+  495:         if locate(model_dir, spec, extra_dirs):
+  496:             total += int(spec["size"])
+  497:         elif os.path.exists(path + ".part"):
+  498:             total += min(os.path.getsize(path + ".part"), int(spec["size"]))
+  499:     return total
+  500: 
+  501: 
+  502: # COLI_HF_XET=1 (#3179): each file through huggingface_hub's own download (Xet where hf_xet is installed: about
+  503: # 96 MB/s against 17 to 38 for the built-in one on the report's host), the same size and hash checks after it.
+  504: # Off by default: the built-in downloader needs no package and resumes a .part file. A failure, a library that
+  505: # does not import or a version known to break downloads goes back to the built-in one, and says so.
+  506: XET_BAD_VERSIONS = {"2.5.0"}   # an httpx decoder TypeError on the report's VM (#3179)
+  507: 
+  508: 
+  509: def xet_wanted():
+  510:     return os.environ.get("COLI_HF_XET", "").strip().lower() in ("1", "yes", "on", "true")
+  511: 
+  512: 
+  513: def _say(notify, text):
+  514:     if notify:
+  515:         notify(text)
+  516: 
+  517: 
+  518: def xet_hub(notify=None):
+  519:     """huggingface_hub when COLI_HF_XET asks for it and it can be used, else None (each case said)"""
+  520:     if not xet_wanted():
+  521:         return None
+  522:     try:
+  523:         import huggingface_hub as hub
+  524:     except Exception as error:   # noqa: BLE001 - any import failure means the built-in path
+  525:         _say(notify, f"COLI_HF_XET: huggingface_hub does not import ({error}); the built-in downloader")
+  526:         return None
+  527:     version = getattr(hub, "__version__", "?")
+  528:     if version in XET_BAD_VERSIONS:
+  529:         _say(notify, f"COLI_HF_XET: huggingface_hub {version} breaks downloads on some hosts (#3179); "
+  530:                      "the built-in downloader (install another version to use it)")
+  531:         return None
+  532:     try:
+  533:         import hf_xet  # noqa: F401
+  534:         xet = True
+  535:     except Exception:   # noqa: BLE001
+  536:         xet = False
+  537:     _say(notify, f"downloader: huggingface_hub {version}, " + ("Xet" if xet else "no hf_xet installed: its plain HTTP"))
+  538:     return hub
+  539: 
+  540: 
+  541: def download_file_hub(hub, repo, revision, model_dir, spec, *, token=None, progress=None, verify=True, notify=None):
+  542:     """spec's file into model_dir by huggingface_hub (COLI_HF_XET); the rate said for a file of 64 MiB or more"""
+  543:     dest = safe_join(model_dir, spec["path"])
+  544:     size = int(spec["size"])
+  545:     started = time.time()
+  546:     got = hub.hf_hub_download(repo_id=repo, filename=spec["path"], revision=revision,
+  547:                               local_dir=model_dir, token=token or None)
+  548:     if os.path.abspath(got) != os.path.abspath(dest):
+  549:         os.makedirs(os.path.dirname(dest), exist_ok=True)
+  550:         shutil.copyfile(got, dest)
+  551:     if os.path.getsize(dest) != size or (verify and not verify_file(dest, spec)):
+  552:         raise DownloadError(f"{spec['path']}: huggingface_hub's file does not match the listing's size or hash")
+  553:     seconds = max(time.time() - started, 1e-6)
+  554:     if size >= (64 << 20):
+  555:         _say(notify, f"{spec['path']}: {size / 1e9:.2f} GB in {seconds:.0f} s, {human_rate(size / seconds)} (huggingface_hub)")
+  556:     if progress:
+  557:         progress(size, size, size)
+  558: 
+  559: 
+  560: def download_repo(repo, revision, model_dir, files, *, token=None, progress=None,
+  561:                   base=None, opener=None, curl=None, retries=5, verify=True, extra_dirs=(),
+  562:                   notify=None):
+  563:     """Every listed file into model_dir, small files first (so config.json and the
+  564:     tokenizer are there early), then the shards by size. `progress(event)` gets
+  565:     dicts with file, file_done, file_total, done, total, and fresh. `done` is the
+  566:     bytes of the model already accounted for, including files that were here
+  567:     before this call; `fresh` is only what the network delivered this call.
+  568:     A shard already whole in one of extra_dirs (a model split across drives) is
+  569:     not fetched again."""
+  570:     os.makedirs(model_dir, exist_ok=True)
+  571:     files = sorted(files, key=lambda spec: (spec["size"] > (64 << 20), spec["size"], spec["path"]))
+  572:     manifest = {"repo": repo, "revision": revision, "complete": False,
+  573:                 "files": [{"path": s["path"], "size": s["size"]} for s in files]}
+  574:     _write_manifest(model_dir, manifest)
+  575:     total = sum(int(s["size"]) for s in files)
+  576:     done_before = 0
+  577:     session_before = 0
+  578:     hub = None if curl else xet_hub(notify)   # COLI_HF_XET (#3179); Windows' curl.exe stays the WSL transport
+  579:     for spec in files:
+  580:         dest = safe_join(model_dir, spec["path"])
+  581:         size = int(spec["size"])
+  582:         part = dest + ".part"
+  583:         located = locate(model_dir, spec, extra_dirs)
+  584:         if located:
+  585:             kept = size
+  586:         elif os.path.exists(part):
+  587:             kept = min(os.path.getsize(part), size)
+  588:         else:
+  589:             kept = 0
+  590:         reported = {"fresh": None}
+  591: 
+  592:         def on_bytes(have, size, fresh=None, _spec=spec, _base=done_before,
+  593:                      _session=session_before, _kept=kept, _reported=reported):
+  594:             if fresh is None:
+  595:                 fresh = _reported["fresh"] if _reported["fresh"] is not None else max(0, have - _kept)
+  596:             else:
+  597:                 _reported["fresh"] = fresh
+  598:             if progress:
+  599:                 progress({"file": _spec["path"], "file_done": have, "file_total": size,
+  600:                           "done": _base + have, "total": total, "fresh": _session + fresh})
+  601: 
+  602:         if located and engine_state(spec):   # the engine's own copy, whatever its size or bytes now
+  603:             done_before += size
+  604:             on_bytes(size, size, 0)
+  605:             continue
+  606:         found = located if extra_dirs else None
+  607:         if found and found != dest:
+  608:             if verify and not verify_file(found, spec):
+  609:                 raise DownloadError(f"{found}: checksum mismatch for the requested revision; "
+  610:                                     "replace the shard on the split drive and rerun")
+  611:             done_before += size
+  612:             on_bytes(size, size, 0)
+  613:             continue
+  614:         url = file_url(repo, revision, spec["path"], base)
+  615:         if hub is not None and not located:   # a whole file goes the built-in way: checked, not fetched again
+  616:             try:
+  617:                 download_file_hub(hub, repo, revision, model_dir, spec, token=token, progress=on_bytes,
+  618:                                   verify=verify, notify=notify)
+  619:                 session_before += size if reported["fresh"] is None else reported["fresh"]
+  620:                 done_before += size
+  621:                 on_bytes(size, size, size)
+  622:                 continue
+  623:             except Exception as error:   # noqa: BLE001 - its errors are many; the built-in path is the answer to all
+  624:                 _say(notify, f"COLI_HF_XET: {spec['path']} failed through huggingface_hub ({error}); "
+  625:                              "the built-in downloader from here on")
+  626:                 hub = None
+  627:                 if os.path.exists(dest) and not verify_file(dest, spec):
+  628:                     os.remove(dest)   # what it left is not the file: the built-in path starts it again
+  629:         if curl:
+  630:             download_file_windows(url, dest, spec, curl, token=token, progress=on_bytes, verify=verify)
+  631:         else:
+  632:             download_file(url, dest, spec, token=token, progress=on_bytes, opener=opener,
+  633:                           retries=retries, verify=verify, notify=notify)
+  634:         gained = reported["fresh"] if reported["fresh"] is not None else max(0, size - kept)
+  635:         session_before += gained
+  636:         done_before += size
+  637:         on_bytes(size, size, gained)
+  638:     manifest["complete"] = True
+  639:     manifest["completed"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+  640:     _write_manifest(model_dir, manifest)
+  641:     return {"files": len(files), "bytes": total}
+  642: 
+  643: 
+  644: def human_rate(bytes_per_second):
+  645:     if not bytes_per_second:
+  646:         return "?"
+  647:     if bytes_per_second >= 1e6:
+  648:         return f"{bytes_per_second / 1e6:.1f} MB/s"
+  649:     return f"{bytes_per_second / 1e3:.0f} KB/s"
+  650: 
+  651: 
+  652: if __name__ == "__main__":
+  653:     sys.exit("setup_download.py is a module; run `coli setup`")
+
+========== SETUP FLOW PROCESS AND INSTALL LIFECYCLE ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py
+  243: def toolkit_builds(tc, sm):
+  288:         r = subprocess.run([cc, "-E", "-x", "c", "-", "-o", os.devnull], input="#include <vulkan/vulkan.h>\n",
+  291:     except (OSError, subprocess.SubprocessError):
+  304:         r = subprocess.run([cc, "-print-file-name=libgomp.a"], capture_output=True,
+  305:                            text=True, timeout=30, stdin=subprocess.DEVNULL)
+  306:     except (OSError, subprocess.SubprocessError):
+  868: def build_log_name(backend):
+  874: def build_engine(family, backend, tc, out=print, make_args=(), update=False):
+  887:         process = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+  888:                                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+  987: def _download_asset(release, name, folder):
+ 1317: def launcher_args(backend, model_dir, host, port, ctx=0, family=None):
+ 1375: def launcher_in(directory):
+ 1407: def serve_pidfile(port):
+ 1514: def server_status(cfg):
+ 1553: def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.0, ui=True):
+ 1590:         process = subprocess.Popen(cmd, env=env)
+ 1599:             except (subprocess.TimeoutExpired, KeyboardInterrupt):
+ 1606:     kwargs = {"stdin": subprocess.DEVNULL, "stdout": handle, "stderr": subprocess.STDOUT, "env": env}
+ 1610:         # hidden console instead of opening one (DETACHED_PROCESS would).
+ 1613:         kwargs["start_new_session"] = True
+ 1635: def note_foreground_start(pid, cmd):
+ 1657:     process = subprocess.Popen(cmd, **kwargs)
+ 1682: def stop_server(cfg, out=print):
+ 1688:     result = subprocess.run([sys.executable, coli, "stop", "--port", str(cfg["port"])],
+ 1690:                             env=dict(os.environ, COLI_COLOR="0"), stdin=subprocess.DEVNULL)
+ 1863: def download_model(ui, entry, model_dir, *, via_windows="auto", verify=True, extra_dirs=()):
+ 1966: def run_post_install(entry, launcher_dir, model_dir, ui):
+ 1974:         result = subprocess.run([sys.executable, script, model_dir], capture_output=True,
+ 1975:                                 encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+ 1999: def gpu_now_buildable(cfg, tc=None):
+ 2426: def cmd_start(a):
+
+========== COLI COMMAND DISPATCH AND SETUP CALL SITES ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli
+REQUESTED_LINES: 4650-4690
+ 4650:     pc=sub.add_parser("convert", parents=[common])
+ 4651:     pc.add_argument("--repo",default=None,
+ 4652:                     help="HF repo to download and convert (default zai-org/GLM-5.2-FP8). "
+ 4653:                          "--model is the OUTPUT directory, not a checkpoint to convert.")
+ 4654:     # default=None e non il valore: cosi' e' argparse a dire se l'opzione e'
+ 4655:     # stata SCRITTA (--ebits 3, --ebits=3, o abbreviata), e cmd_convert puo'
+ 4656:     # rifiutarla su un convertitore che non la prende invece di ignorarla.
+ 4657:     # I valori di default veri stanno in _CONVERT_DEFAULTS.
+ 4658:     pc.add_argument("--ebits",type=int,default=None,help="routed expert bits (default 4)")
+ 4659:     pc.add_argument("--io-bits",type=int,default=None,help="embedding/head bits (default 8)")
+ 4660:     pc.add_argument("--xbits",type=int,default=None,help="streaming expert bits (default = ebits)")
+ 4661:     pc.add_argument("--group-size",type=int,default=None,
+ 4662:         help="int4 scale group size: 64 (default, group-scaled quality) or 0 (legacy per-row)")
+ 4663:     pc.add_argument("--no-mtp",action="store_true",help="skip the MTP head (no speculative drafts)")
+ 4664:     a=ap.parse_args()
+ 4665:     handler={"build":cmd_build,"info":cmd_info,"plan":cmd_plan,"mirror":cmd_mirror,
+ 4666:              "doctor":cmd_doctor,"tune":cmd_tune,
+ 4667:              "run":cmd_run,"chat":cmd_chat,"tui":cmd_tui,"serve":cmd_serve,"stop":cmd_stop,"bench":cmd_bench,
+ 4668:              "convert":cmd_convert,"import":cmd_import,"web":cmd_web,"ui":cmd_ui}.get(a.cmd)
+ 4669:     if a.cmd in ("setup","start","status","logs"):
+ 4670:         import setup_flow
+ 4671:         flow={"setup":setup_flow.cmd_setup,"start":setup_flow.cmd_start,
+ 4672:               "status":setup_flow.cmd_status,"logs":setup_flow.cmd_logs}[a.cmd]
+ 4673:         sys.exit(setup_flow.run(flow,a))
+ 4674:     if a.cmd=="mcp":
+ 4675:         import mcp_server
+ 4676:         sys.exit(mcp_server.main())
+ 4677:     if a.cmd=="cluster":
+ 4678:         if a.cluster_cmd=="coordinator": handler=cmd_cluster_coordinator
+ 4679:         elif a.cluster_cmd=="worker": handler=cmd_cluster_worker
+ 4680:     if handler:
+ 4681:         try:
+ 4682:             sys.exit(handler(a) or 0)
+ 4683:         except (FamilyConfigError,UnknownFamilyError) as error:
+ 4684:             sys.exit(f"{C.yel}unsupported model:{C.r} {error}")
+ 4685:     banner(); print(__doc__)
+ 4686: 
+ 4687: if __name__=="__main__":
+ 4688:     signal.signal(signal.SIGINT, signal.default_int_handler)
+ 4689:     main()
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli
+  874:             linked = subprocess.run(["ldd", eng], capture_output=True, text=True, timeout=3)
+  923:             linked=subprocess.run(["ldd",engine],capture_output=True,text=True,timeout=3)
+ 1521:     sys.exit(subprocess.call([gnu_make() or "make","-C",HERE,target]))
+ 1912:     p=subprocess.Popen(cmd,env=env_for_engine(a,arch))
+ 2002:             result=subprocess.call(cmd,env=e)
+ 2017:         sys.exit(subprocess.call(cmd,env=e))
+ 2030:         result=subprocess.run(
+ 2039:     sys.exit(subprocess.call([GLM, str(cap_for_launch(a.cap,e,0))], env=e))
+ 2626:             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+ 3305:     return subprocess.call([tui_binary(), "--server", base], env=env)
+ 3340:         p = subprocess.Popen(cmd, env=env_for_engine(a, arch), stdout=log, stderr=subprocess.STDOUT,
+ 3437:         p=subprocess.Popen(cmd,env=env_for_engine(a,arch))
+ 3472:     p=subprocess.Popen([GLM,str(cap_for_launch(a.cap,e,0))], env=e, stdin=subprocess.PIPE,
+ 3714:         r=subprocess.run(["taskkill","/PID",str(pid),"/T","/F"],capture_output=True,text=True,timeout=30)
+ 3831:         out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+ 3910:             return subprocess.call([engine,str(cap_for_launch(a.cap,e,0)),
+ 3912:         return subprocess.call([engine,str(cap_for_launch(a.cap,e,0)),
+ 3950:         out=subprocess.run(["ps","-Aww","-o","pid=","-o","ucomm=","-o","command="],
+ 3971:         out=subprocess.run(["ps","eww","-o","command=","-p",str(pid)],capture_output=True,
+ 4066: def cmd_ui(a):
+ 4089:     if a.models_backend: cmd += ["--models-backend", a.models_backend]
+ 4093:         sys.exit(subprocess.call(cmd))
+ 4097: def cmd_web(a):
+ 4125:         ui = subprocess.Popen([sys.executable, server, "--host", a.host, "--port", str(ui_port), "--backend", api.rstrip("/"),
+ 4188:         subprocess.call([py, os.path.join(TOOLS,"fetch_benchmarks.py"),
+ 4205:     sys.exit(subprocess.call(cmd, env=e))
+ 4302:     rc = subprocess.call([sys.executable, tool, src, out, "--mode", a.mode] + extra)
+ 4376:     rc = subprocess.call(base)
+ 4387:     sys.exit(subprocess.call(mtp_cmd+["--mtp"]))
+ 4407:     return subprocess.call(command)
+ 4569:     pui.add_argument("--models-backend",default=os.environ.get("COLIBRI_MODELS_BACKEND",""),
+ 4578:     # One-step setup (setup_flow.py). No `common` parent: --model here names a
+ 4668:              "convert":cmd_convert,"import":cmd_import,"web":cmd_web,"ui":cmd_ui}.get(a.cmd)
+ 4671:         flow={"setup":setup_flow.cmd_setup,"start":setup_flow.cmd_start,
+ 4672:               "status":setup_flow.cmd_status,"logs":setup_flow.cmd_logs}[a.cmd]
+ 4673:         sys.exit(setup_flow.run(flow,a))
+
+========== MODELS BACKEND CONFIGURATION AND PROXY REFERENCES ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+    4: origin (the gateway sends no CORS headers). Standard library only.
+   29: HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "host", "content-length"}
+   31: SESSION_COOKIE = "coli_ui_session"
+   47:     models_backend = None   # a models service elsewhere (--models-backend)
+   54:     session_token = secrets.token_urlsafe(32)   # per-process HttpOnly cookie token for local dashboard loads
+   66:     def _cookie_value(self, name):
+   67:         raw = self.headers.get("Cookie") or ""
+   75:         """Loopback-only session cookie -> gateway Bearer header (#2063). Keeps the real API
+   78:         never grants access to remote peers or cross-site origins."""
+   79:         if self.headers.get("Authorization") or self.headers.get("x-api-key"):
+   85:         origin = self.headers.get("Origin")
+   86:         if origin is not None:
+   88:                 o = urllib.parse.urlparse(origin)
+   95:         tok = self._cookie_value(SESSION_COOKIE)
+  120:     def _local_ok(self, post):
+  121:         """/agents only for this page: its own Host and Origin (no DNS rebinding, no other site),
+  134:         origin = self.headers.get("Origin")
+  135:         if origin is not None and origin not in {"http://" + h for h in hosts}:
+  137:         if post and (self.headers.get("X-Colibri-UI") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+  153:     def _origin_ok(self):
+  155:         the Origin before the gateway could look at it. So a request that names an Origin runs only
+  157:         origin = self.headers.get("Origin")
+  158:         if origin is None:
+  161:             name = (urllib.parse.urlparse(origin).hostname or "").lower()
+  167:     def _origin_refused(self):
+  168:         origin = self.headers.get("Origin")
+  170:         self._json(403, {"error": "Origin %r not allowed. Add its host with --allowed-host (or COLI_ALLOWED_HOSTS) "
+  171:                                   "if a page there should call this server." % origin})
+  220:             self.send_header("Set-Cookie",
+  221:                              "%s=%s; HttpOnly; SameSite=Strict; Path=/" % (SESSION_COOKIE, self.session_token))
+  225:     def _proxy(self, u=None):
+  231:                    if k.lower() not in HOP and k.lower() not in ("origin", "cookie")}
+  235:                 headers["Authorization"] = auth
+  300:     def _models(self):
+  305:         if self.models_backend is not None:
+  306:             return self._proxy(self.models_backend)
+  317:         """a document's text for the chat (docs.py): only this page, which sends X-Colibri-UI (a
+  319:         if not self._local_ok(False) or self.headers.get("X-Colibri-UI") != "1":
+  339:                 and not self._origin_ok()):
+  340:             return self._origin_refused()
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+
+========== PROCESS CREATION CALL INVENTORY ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+ 1167:                 r = subprocess.run([sys.executable, os.path.join(COLI_DIR, "tools", tool + ".py"), dest],
+ 1192:         r = subprocess.run([sys.executable, COLI, "import", os.path.join(dest, v["files"][0]["path"]),
+ 1239:     kw = {"start_new_session": True} if os.name == "posix" else \
+ 1240:         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+ 1242:     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+ 1312:                 r = subprocess.run(["make", "-j%d" % max(1, (os.cpu_count() or 2) // 2), d.build_target],
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_download.py
+  318:         out = subprocess.run(["wslpath", "-w", os.path.abspath(path)], capture_output=True,
+  358:         result = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+  406:                 subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors) as process:
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py
+  288:         r = subprocess.run([cc, "-E", "-x", "c", "-", "-o", os.devnull], input="#include <vulkan/vulkan.h>\n",
+  304:         r = subprocess.run([cc, "-print-file-name=libgomp.a"], capture_output=True,
+  887:         process = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+ 1590:         process = subprocess.Popen(cmd, env=env)
+ 1610:         # hidden console instead of opening one (DETACHED_PROCESS would).
+ 1613:         kwargs["start_new_session"] = True
+ 1657:     process = subprocess.Popen(cmd, **kwargs)
+ 1688:     result = subprocess.run([sys.executable, coli, "stop", "--port", str(cfg["port"])],
+ 1974:         result = subprocess.run([sys.executable, script, model_dir], capture_output=True,
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\coli
+  874:             linked = subprocess.run(["ldd", eng], capture_output=True, text=True, timeout=3)
+  923:             linked=subprocess.run(["ldd",engine],capture_output=True,text=True,timeout=3)
+ 1521:     sys.exit(subprocess.call([gnu_make() or "make","-C",HERE,target]))
+ 1912:     p=subprocess.Popen(cmd,env=env_for_engine(a,arch))
+ 2002:             result=subprocess.call(cmd,env=e)
+ 2017:         sys.exit(subprocess.call(cmd,env=e))
+ 2030:         result=subprocess.run(
+ 2039:     sys.exit(subprocess.call([GLM, str(cap_for_launch(a.cap,e,0))], env=e))
+ 2626:             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+ 2627:                                  cwd=empty, start_new_session=os.name == "posix")
+ 3305:     return subprocess.call([tui_binary(), "--server", base], env=env)
+ 3340:         p = subprocess.Popen(cmd, env=env_for_engine(a, arch), stdout=log, stderr=subprocess.STDOUT,
+ 3437:         p=subprocess.Popen(cmd,env=env_for_engine(a,arch))
+ 3472:     p=subprocess.Popen([GLM,str(cap_for_launch(a.cap,e,0))], env=e, stdin=subprocess.PIPE,
+ 3636: # cannot be ended from a normal prompt on Windows (TerminateProcess and taskkill
+ 3706:     first (_win_terminate), then taskkill, which ends the process tree."""
+ 3714:         r=subprocess.run(["taskkill","/PID",str(pid),"/T","/F"],capture_output=True,text=True,timeout=30)
+ 3716:         return f"{why}; taskkill: {error}"
+ 3718:     return f"{why}; taskkill: {(r.stdout+r.stderr).strip() or f'exit {r.returncode}'}"
+ 3831:         out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+ 3910:             return subprocess.call([engine,str(cap_for_launch(a.cap,e,0)),
+ 3912:         return subprocess.call([engine,str(cap_for_launch(a.cap,e,0)),
+ 3950:         out=subprocess.run(["ps","-Aww","-o","pid=","-o","ucomm=","-o","command="],
+ 3971:         out=subprocess.run(["ps","eww","-o","command=","-p",str(pid)],capture_output=True,
+ 4093:         sys.exit(subprocess.call(cmd))
+ 4125:         ui = subprocess.Popen([sys.executable, server, "--host", a.host, "--port", str(ui_port), "--backend", api.rstrip("/"),
+ 4188:         subprocess.call([py, os.path.join(TOOLS,"fetch_benchmarks.py"),
+ 4205:     sys.exit(subprocess.call(cmd, env=e))
+ 4302:     rc = subprocess.call([sys.executable, tool, src, out, "--mode", a.mode] + extra)
+ 4376:     rc = subprocess.call(base)
+ 4387:     sys.exit(subprocess.call(mtp_cmd+["--mtp"]))
+ 4407:     return subprocess.call(command)
+
+========== AUDIT QUESTIONS ==========
+1. Are all Models requests routed through the same local authorization guard?
+2. Does the proxy forward POST requests to a separately owned backend?
+3. Does the proxy preserve or add any authentication headers?
+4. What exact worker/thread/process chain is created by catalog downloads?
+5. Which post-install tools can create additional processes?
+6. Does the GGUF import path spawn any additional helpers?
+7. What subprocesses can setup_download.py create, including curl and WSL helpers?
+8. Can setup_flow.py independently start a gateway, UI, build, or installer?
+9. Are any child processes detached, unsuspended, or able to outlive their caller?
+10. Which operations must be blocked or mediated by the future sandbox boundary?
+
+========== PRELIMINARY STATUS ==========
+MODELS_HTTP_DISPATCH: REVIEWED
+DOWNLOAD_AND_IMPORT_CHAIN: REVIEWED
+SETUP_PROCESS_CHAIN: SEARCHED
+REMOTE_MODELS_BACKEND_BOUNDARY: REVIEW_REQUIRED
+PROCESS_CONTAINMENT: NOT_IMPLEMENTED
+SOURCE_MODIFICATIONS: NONE
+AGENT_LAUNCH_AUTHORIZATION: NOT_GRANTED
+MODEL_OR_BUILD_EXECUTION_AUTHORIZATION: NOT_GRANTED
+
+ACTUAL_DURATION_SECONDS: 0.13
+REPORT_PATH: D:\Games\MarkOfKriRecomp\audits\ColibriWorkflow\runs\20261204_071003_PHASE1BB\PHASE1BB_REPORT.txt
