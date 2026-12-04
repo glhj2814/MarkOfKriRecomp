@@ -1,0 +1,1830 @@
+MARK OF KRI — GS PROVENANCE SOURCE EXCERPTS V2
+Started: 2026-12-03 21:34:37
+Mode: READ-ONLY SOURCE EXTRACTION
+Source modification: DISABLED
+Build / runner launch: DISABLED
+
+FILE: gs_cpu_backend.cpp
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\gs_cpu_backend.cpp
+SHA256: A23C277DFFDF5EF36B11AD2B39C336034D9E0FED23ADA8C896237C508303E06F
+
+FILE: ps2_gs_memory.cpp
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\src\lib\gs\ps2_gs_memory.cpp
+SHA256: 7135D55BF84E4A50A8D686A459AAA98B52E6D041EBE5EDDE790AC2658F7EE308
+
+FILE: ps2_gs_memory.h
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\gs\ps2_gs_memory.h
+SHA256: 34C43CB5D45D231243852E6901C7261765B9CB9F55AC0D7ED326625DAF2595B9
+
+FILE: gs_texture_page_cache.h
+PATH: D:\Games\MarkOfKriRecomp\external\PS2Recomp\ps2xRuntime\include\runtime\gs\gs_texture_page_cache.h
+SHA256: 82D51A0049600B925898CB5F24278DCF0755638F10F8B10AEB6BEE8271772122
+
+
+====================================================================================================
+PixelStorageTraits template body
+====================================================================================================
+struct PixelStorageTraits
+	{
+		// page extent, in units of pixels
+		static constexpr Extent2D PageExtent();
+
+		// block size in a page, in units of blocks
+		static constexpr Extent2D BlockExtent();
+
+		// column extent in a block, in units of pixels
+		static constexpr Extent2D ColumnExtent();
+
+		// block count in a page (always 32 for valid psm)
+		static constexpr usz BlocksPerPage();
+
+		// pixel count in a block
+		static constexpr usz PixelsPerBlock();
+
+		// pixel count in a page
+		static constexpr usz PixelsPerPage();
+
+		using BlockLookupTableT = LookupTable<u8, BlockExtent().x, BlockExtent().y>;
+		using ColumnLookupTableT = LookupTable<u16, ColumnExtent().x, ColumnExtent().y>;
+		using PageLookupTableT = std::array<LookupTable<u16, PageExtent().x, PageExtent().y>, BlocksPerPage()>;
+
+		// calculates the column offset
+		static constexpr usz ColumnId(const ColumnLookupTableT& table, u32 x, u32 y);
+
+		// calculates the block offset
+		static constexpr usz BlockId(const BlockLookupTableT& table, u32 x, u32 y);
+
+		// calculates the page offset
+		static constexpr usz PageId(u32 base, u32 bw, u32 x, u32 y);
+
+		// sets up the lookup table which precomputes a bunch of math for us
+		static constexpr void InitPageLookupTable(PageLookupTableT& table, const BlockLookupTableT& block_table, const ColumnLookupTableT& column_table);
+
+		// gets a pixel address
+		static constexpr u32 Address(const PageLookupTableT& table, u32 block, u32 bw, u32 x, u32 y);
+
+		using PackedT = BitStorageHelper<BitsPerPixel(psm)>::Type;
+		using UnapckedT = BitStorageHelper<UnpackedBitWidth(psm)>::Type;
+
+		// returns a offset into a 32 bit word (P8H, P4HH, P4HL)
+		static constexpr usz BitOffset();
+
+		// writes the pixel
+		static constexpr void Write(const PageLookupTableT& table, u8* data, u32 block, u32 bw, u32 x, u32 y, PackedT value);
+
+		// reads the pixel
+		static constexpr auto Read(const PageLookupTableT& table, const u8* data, u32 block, u32 bw, u32 x, u32 y, TexturePageCache* cache = nullptr) -> PackedT;
+
+		static_assert(BlocksPerPage() == BLOCKS_PER_PAGE);
+		static_assert(IsValidPsm(psm));
+	}
+
+====================================================================================================
+FetchTexel
+====================================================================================================
+u32 FetchTexel(TexturePageCache& cache, const u8* data, u32 bp, u32 bw, u32 x, u32 y)
+        {
+            return PixelStorageTraits<psm>::Read(table, data, bp, bw, x, y, &cache);
+        }
+
+====================================================================================================
+FetchQuad
+====================================================================================================
+void FetchQuad(TexturePageCache& cache, const u8* data, u32 bp, u32 bw, u32 u0, u32 u1, u32 v0, u32 v1, u32* out)
+        {
+            using Traits = PixelStorageTraits<psm>;
+            constexpr Extent2D extent = Traits::PageExtent();
+            const u32 x = u0 % extent.x;
+            const u32 y = v0 % extent.y;
+            if (u1 == u0 + 1u && v1 == v0 + 1u && x + 1u < extent.x && y + 1u < extent.y)
+            {
+                // Neighbours within one page tile share the page lookup; a base pointer that is not page
+                // aligned can still spread them over two 8 KB pages, so check before resolving once.
+                const auto& block = table[bp % Traits::BlocksPerPage()];
+                const u32 page = static_cast<u32>(Traits::PageId(bp, bw, u0, v0)) * static_cast<u32>(Traits::PixelsPerPage());
+                const u32 addresses[4] = {page + block[y][x], page + block[y][x + 1u], page + block[y + 1u][x], page + block[y + 1u][x + 1u]};
+                u32 bits[4];
+                u32 bytes[4];
+                for (int i = 0; i < 4; ++i)
+                {
+                    bits[i] = static_cast<u32>(addresses[i] * UnpackedBitWidth(psm) + Traits::BitOffset());
+                    bytes[i] = (bits[i] / 8) & (MEMORY_SIZE - sizeof(typename Traits::PackedT));
+                }
+                const u32 page0 = bytes[0] / TexturePageCache::kPageSize;
+                if (bytes[1] / TexturePageCache::kPageSize == page0 && bytes[2] / TexturePageCache::kPageSize == page0 &&
+                    bytes[3] / TexturePageCache::kPageSize == page0)
+                {
+                    // The other three reads would hit the page without changing anything but the recorded reads.
+                    const u8* pageBytes = cache.Resolve(data, bytes[0]) - (bytes[0] % TexturePageCache::kPageSize);
+                    cache.ResolveAgain(3u);
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        typename Traits::PackedT v;
+                        std::memcpy(&v, pageBytes + (bytes[i] % TexturePageCache::kPageSize), sizeof(v));
+                        switch (psm)
+                        {
+                        case C24:
+                        case Z24:
+                            out[i] = v & 0x00FFFFFFu;
+                            break;
+                        case P4:
+                        case P4HL:
+                        case P4HH:
+                            out[i] = (v >> (bits[i] % 8)) & 0x0Fu;
+                            break;
+                        default:
+                            out[i] = v;
+                            break;
+                        }
+                    }
+                    return;
+                }
+            }
+            out[0] = Traits::Read(table, data, bp, bw, u0, v0, &cache);
+            out[1] = Traits::Read(table, data, bp, bw, u1, v0, &cache);
+            out[2] = Traits::Read(table, data, bp, bw, u0, v1, &cache);
+            out[3] = Traits::Read(table, data, bp, bw, u1, v1, &cache);
+        }
+
+====================================================================================================
+TextureFetcher
+====================================================================================================
+TextureFetcher(u32 psm)
+    {
+        switch (static_cast<PixelStorageMode>(psm & 0x3Fu))
+        {
+        case C32:
+            return FetchTexel<C32, PageTableC32>;
+        case C24:
+            return FetchTexel<C24, PageTableC32>;
+        case C16:
+            return FetchTexel<C16, PageTableC16>;
+        case C16S:
+            return FetchTexel<C16S, PageTableC16S>;
+        case P8:
+            return FetchTexel<P8, PageTableP8>;
+        case P4:
+            return FetchTexel<P4, PageTableP4>;
+        case P8H:
+            return FetchTexel<P8H, PageTableC32>;
+        case P4HL:
+            return FetchTexel<P4HL, PageTableC32>;
+        case P4HH:
+            return FetchTexel<P4HH, PageTableC32>;
+        case Z32:
+            return FetchTexel<Z32, PageTableZ32>;
+        case Z24:
+            return FetchTexel<Z24, PageTableZ32>;
+        case Z16:
+            return FetchTexel<Z16, PageTableZ16>;
+        case Z16S:
+            return FetchTexel<Z16S, PageTableZ16S>;
+        default:
+            return FetchNothing;
+        }
+    }
+
+====================================================================================================
+TexturePageCache::Invalidate
+====================================================================================================
+void Invalidate() noexcept
+        {
+            m_pageBase = UINT32_MAX;
+            m_hasCopy = false;
+        }
+
+====================================================================================================
+TexturePageCache::Resolve
+====================================================================================================
+Resolve(const uint8_t* vram, uint32_t byteAddress) noexcept
+        {
+            const uint32_t pageBase = byteAddress & ~(kPageSize - 1u);
+            if (m_tracking)
+                NoteRead(pageBase);
+            if (m_pageBase != pageBase)
+            {
+                m_pageBase = pageBase;
+                m_hasCopy = m_copyOnMiss && CopyRangeHas(pageBase / kPageSize);
+                if (m_hasCopy)
+                    std::memcpy(m_bytes.data(), vram + pageBase, kPageSize);
+            }
+            return (m_hasCopy ? m_bytes.data() : vram + pageBase) + (byteAddress & (kPageSize - 1u));
+        }
+
+====================================================================================================
+TexturePageCache::Snapshot
+====================================================================================================
+void Snapshot(const uint8_t* vram) noexcept
+        {
+            std::memcpy(m_bytes.data(), vram + m_pageBase, kPageSize);
+            m_hasCopy = true;
+        }
+
+====================================================================================================
+TexturePageCache::MakeLive
+====================================================================================================
+void MakeLive() noexcept
+        {
+            m_hasCopy = false;
+        }
+
+====================================================================================================
+TexturePageCache::SetCopy
+====================================================================================================
+void SetCopy(const uint8_t* bytes, uint32_t pageBase) noexcept
+        {
+            std::memcpy(m_bytes.data(), bytes, kPageSize);
+            m_pageBase = pageBase;
+            m_hasCopy = true;
+        }
+
+====================================================================================================
+TexturePageCache::SetLivePage
+====================================================================================================
+void SetLivePage(uint32_t pageBase) noexcept
+        {
+            m_pageBase = pageBase;
+            m_hasCopy = false;
+        }
+
+====================================================================================================
+TexturePageCache::SetCopyOnMiss
+====================================================================================================
+void SetCopyOnMiss(bool copyOnMiss, uint32_t first0 = 0u, uint32_t count0 = kPageCount,
+                           uint32_t first1 = 0u, uint32_t count1 = 0u) noexcept
+        {
+            m_copyOnMiss = copyOnMiss;
+            m_copyFirst[0] = first0;
+            m_copyCount[0] = count0;
+            m_copyFirst[1] = first1;
+            m_copyCount[1] = count1;
+        }
+
+====================================================================================================
+TexturePageCache::ResetForBand
+====================================================================================================
+void ResetForBand(bool tracking) noexcept
+        {
+            Invalidate();
+            m_copyOnMiss = false;
+            m_tracking = tracking;
+            m_track = {};
+        }
+
+====================================================================================================
+TexturePageCache::ResolveAgain
+====================================================================================================
+void ResolveAgain(uint32_t count) noexcept
+        {
+            // Resolve just noted a read of this page, so each further read only becomes the latest one.
+            if (m_tracking && count != 0u)
+            {
+                m_tagTexel += count;
+                m_track.last = {m_tagPrimitive, m_tagY, m_tagX, m_tagTexel - 1u, true};
+            }
+        }
+
+====================================================================================================
+WriteVramUnlocked
+====================================================================================================
+void GSCpuBackend::WriteVramUnlocked(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+{
+    if (!m_vram)
+        return;
+    uint32_t livePage = 0u;
+    if (m_texturePageCache.LivePage(livePage) &&
+        spanHasPage(pageSpan(base, bw, psm, x, y, x, y), livePage / GSMem::TexturePageCache::kPageSize))
+        m_texturePageCache.Snapshot(m_vram);
+    m_writeVramFuncs[psm & 0x3Fu](m_vram, base, bw, x, y, value);
+}
+
+====================================================================================================
+PrepareTexturePageCache
+====================================================================================================
+void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
+{
+    const auto &ctx = state.context;
+    const uint32_t maxX = ctx.scissor.x1;
+    const uint32_t maxY = ctx.scissor.y1;
+    const uint32_t fbw = std::max<u32>(ctx.frame.fbw, 1u);
+    const PageSpan frame = pageSpan(GSInternal::framePageBaseToBlock(ctx.frame.fbp), fbw, ctx.frame.psm, 0u, 0u, maxX, maxY);
+    const PageSpan depth = pageSpan(GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), fbw, ctx.zbuf.psm, 0u, 0u, maxX, maxY);
+
+    uint32_t livePage = 0u;
+    if (m_texturePageCache.LivePage(livePage))
+    {
+        const uint32_t page = livePage / GSMem::TexturePageCache::kPageSize;
+        if (spanHasPage(frame, page) || spanHasPage(depth, page))
+            m_texturePageCache.Snapshot(m_vram);
+    }
+
+    // A primitive sampling pages it also writes must see each page as of its load, so copy on miss.
+    bool copyOnMiss = false;
+    if (state.prim.tme)
+    {
+        const auto &tex = ctx.tex0;
+        const uint32_t extentU = (ctx.clamp & 0x2u) != 0u ? 1024u : std::max<uint32_t>(state.textureWidth, 1u);
+        const uint32_t extentV = ((ctx.clamp >> 2) & 0x2u) != 0u ? 1024u : std::max<uint32_t>(state.textureHeight, 1u);
+        const PageSpan texture = pageSpan(tex.tbp0, tex.tbw, tex.psm, 0u, 0u, extentU - 1u, extentV - 1u);
+        copyOnMiss = spansOverlap(texture, frame) || spansOverlap(texture, depth);
+    }
+    m_texturePageCache.SetCopyOnMiss(copyOnMiss, frame.first, frame.count, depth.first, depth.count);
+}
+
+====================================================================================================
+UploadImageNow
+====================================================================================================
+void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Transfer);
+    if (!data || sizeBytes == 0u || !m_vram || m_transferState.direction != 0u)
+        return;
+    if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
+        return;
+
+    const uint32_t dbp = m_transfer.bitbltbuf.dbp;
+    const uint32_t dbw = std::max<uint32_t>(m_transfer.bitbltbuf.dbw, 1u);
+    const uint8_t dpsm = m_transfer.bitbltbuf.dpsm;
+    const uint32_t rrw = m_transfer.trxreg.rrw;
+    const uint32_t rrh = m_transfer.trxreg.rrh;
+    const uint32_t dsax = m_transfer.trxpos.dsax;
+    uint32_t offset = 0u;
+    // Track the column/row of copiedPixels incrementally; a divide per uploaded pixel showed up in movie playback.
+    uint32_t column = m_transferState.copiedPixels % rrw;
+    uint32_t row = m_transferState.copiedPixels / rrw;
+
+    const bool dump7168Upload = dbp == 7168u && dpsm == GS_PSM_CT16 && rrw == 512u &&
+                                (rrh == 128u || rrh == 64u);
+    static std::vector<uint8_t> upload7168Payload;
+    static std::atomic<uint32_t> upload7168NonzeroCount{0u};
+    static std::atomic<uint32_t> upload7168LastSecond{0xFFFFFFFFu};
+    if (dump7168Upload && m_transferState.copiedPixels == 0u)
+        upload7168Payload.clear();
+    if (dump7168Upload)
+        upload7168Payload.insert(upload7168Payload.end(), data, data + sizeBytes);
+    const auto maybeDump7168Upload = [&]()
+    {
+        if (!dump7168Upload || m_transferState.direction != 3u)
+            return;
+        const char *prefix = std::getenv("PS2X_DUMP_GS_TEXTURE_PREFIX");
+        if (!prefix)
+            return;
+        const size_t expectedBytes = static_cast<size_t>(rrw) * rrh * 2u;
+        const size_t payloadBytes = std::min(upload7168Payload.size(), expectedBytes);
+        const bool nonzero = std::any_of(upload7168Payload.begin(),
+                                         upload7168Payload.begin() + payloadBytes,
+                                         [](uint8_t b) { return b != 0u; });
+        const uint32_t second = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        const bool wantLast = second != upload7168LastSecond.exchange(second, std::memory_order_relaxed);
+        uint32_t index = 0xFFFFFFFFu;
+        if (nonzero)
+            index = upload7168NonzeroCount.fetch_add(1u, std::memory_order_relaxed);
+        if ((!nonzero || index >= 4u) && !wantLast)
+            return;
+        const std::string stem = std::string(prefix) + "_7168_upload_" +
+                                 (nonzero && index < 4u ? "u" + std::to_string(index)
+                                                        : std::string("last"));
+        std::ofstream rawFile(stem + "_raw16.bin", std::ios::binary);
+        std::ofstream payloadFile(stem + "_payload.bin", std::ios::binary);
+        if (!rawFile || !payloadFile)
+        {
+            std::fprintf(stderr, "[gs:7168-upload-dump] open failed path=%s\n", stem.c_str());
+            return;
+        }
+        GSMem::TexturePageCache dumpCache;
+        for (uint32_t y = 0; y < 128u; ++y)
+        {
+            for (uint32_t x = 0; x < 512u; ++x)
+            {
+                const uint32_t raw = GSMem::ReadTexture(dumpCache, m_vram, GS_PSM_CT16, 7168u, 8u, x, y);
+                const uint16_t raw16 = static_cast<uint16_t>(raw & 0xFFFFu);
+                rawFile.write(reinterpret_cast<const char *>(&raw16), sizeof(raw16));
+            }
+        }
+        payloadFile.write(reinterpret_cast<const char *>(upload7168Payload.data()),
+                          static_cast<std::streamsize>(payloadBytes));
+        std::fprintf(stderr, "[gs:7168-upload-dump] saved path=%s payload=%u nonzero=%u\n",
+                     stem.c_str(), static_cast<uint32_t>(payloadBytes), nonzero ? 1u : 0u);
+    };
+
+    auto advancePixel = [&](uint32_t count)
+    {
+        const uint32_t totalPixels = m_transferState.totalPixels;
+        m_transferState.copiedPixels =
+            std::min<uint32_t>(totalPixels, m_transferState.copiedPixels + count);
+
+        if (m_transferState.copiedPixels >= totalPixels)
+        {
+            m_transferState.direction = 3u;
+            m_transferState.totalPixels = 0u;
+            return;
+        }
+
+        column += count;
+        while (column >= rrw)
+        {
+            column -= rrw;
+            ++row;
+        }
+        m_transferState.x = dsax + column;
+        m_transferState.y = m_transfer.trxpos.dsay + row;
+    };
+
+    uint32_t bytesPerPixel = 0u;
+    switch (dpsm)
+    {
+    case GS_PSM_CT32:
+    case GS_PSM_Z32:
+        bytesPerPixel = 4u;
+        break;
+    case GS_PSM_CT24:
+    case GS_PSM_Z24:
+        bytesPerPixel = 3u;
+        break;
+    case GS_PSM_CT16:
+    case GS_PSM_CT16S:
+    case GS_PSM_Z16:
+    case GS_PSM_Z16S:
+        bytesPerPixel = 2u;
+        break;
+    default:
+        break;
+    }
+
+    if (bytesPerPixel != 0u)
+    {
+        auto writeDirectPixel = [&](const uint8_t *bytes)
+        {
+            uint32_t value = 0u;
+            std::memcpy(&value, bytes, bytesPerPixel);
+            WriteVramUnlocked(dpsm, dbp, dbw, m_transferState.x, m_transferState.y, value);
+            advancePixel(1u);
+        };
+
+        if (m_uploadCarryBytes != 0u)
+        {
+            const uint32_t take = std::min<uint32_t>(bytesPerPixel - m_uploadCarryBytes, sizeBytes);
+            std::memcpy(m_uploadCarry.data() + m_uploadCarryBytes, data, take);
+            m_uploadCarryBytes += take;
+            offset = take;
+            if (m_uploadCarryBytes < bytesPerPixel)
+                return;
+            m_uploadCarryBytes = 0u;
+            writeDirectPixel(m_uploadCarry.data());
+        }
+
+        while (m_transferState.direction == 0u && sizeBytes - offset >= bytesPerPixel)
+        {
+            writeDirectPixel(data + offset);
+            offset += bytesPerPixel;
+        }
+
+        if (m_transferState.direction == 0u && offset < sizeBytes)
+        {
+            m_uploadCarryBytes = sizeBytes - offset;
+            std::memcpy(m_uploadCarry.data(), data + offset, m_uploadCarryBytes);
+        }
+        maybeDump7168Upload();
+        return;
+    }
+
+    while (offset < sizeBytes && m_transferState.direction == 0u)
+    {
+        switch (dpsm)
+        {
+        case GS_PSM_T8:
+        case GS_PSM_T8H:
+            WriteVramUnlocked(dpsm, dbp, dbw, m_transferState.x, m_transferState.y, data[offset++]);
+            advancePixel(1u);
+            break;
+        case GS_PSM_T4:
+        case GS_PSM_T4HL:
+        case GS_PSM_T4HH:
+        {
+            const uint8_t packed = data[offset++];
+            const uint32_t firstPixel = m_transferState.copiedPixels;
+            WriteVramUnlocked(dpsm, dbp, dbw,
+                              dsax + column,
+                              m_transfer.trxpos.dsay + row,
+                              packed & 0x0Fu);
+            if (firstPixel + 1u < m_transferState.totalPixels)
+            {
+                const bool wraps = column + 1u >= rrw;
+                WriteVramUnlocked(dpsm, dbp, dbw,
+                                  dsax + (wraps ? column + 1u - rrw : column + 1u),
+                                  m_transfer.trxpos.dsay + (wraps ? row + 1u : row),
+                                  (packed >> 4u) & 0x0Fu);
+            }
+            advancePixel(std::min<uint32_t>(2u, m_transferState.totalPixels - firstPixel));
+            break;
+        }
+        default:
+            return;
+        }
+    }
+}
+
+====================================================================================================
+PerformLocalToLocalTransfer
+====================================================================================================
+void GSCpuBackend::PerformLocalToLocalTransfer()
+{
+    if (!m_vram)
+        return;
+
+    const uint32_t rrw = m_transfer.trxreg.rrw;
+    const uint32_t rrh = m_transfer.trxreg.rrh;
+    const uint32_t total = rrw * rrh;
+    if (total == 0u)
+    {
+        m_transferState.direction = 3u;
+        return;
+    }
+
+    for (uint32_t pixel = 0; pixel < total; ++pixel)
+    {
+        uint32_t x = pixel % rrw;
+        uint32_t y = pixel / rrw;
+        if ((m_transfer.trxpos.dir & 0x2u) != 0u)
+            x = rrw - x - 1u;
+        if ((m_transfer.trxpos.dir & 0x1u) != 0u)
+            y = rrh - y - 1u;
+
+        const uint32_t value = ReadVramUnlocked(m_transfer.bitbltbuf.spsm,
+                                                m_transfer.bitbltbuf.sbp,
+                                                std::max<uint32_t>(m_transfer.bitbltbuf.sbw, 1u),
+                                                x + m_transfer.trxpos.ssax,
+                                                y + m_transfer.trxpos.ssay);
+        WriteVramUnlocked(m_transfer.bitbltbuf.dpsm,
+                          m_transfer.bitbltbuf.dbp,
+                          std::max<uint32_t>(m_transfer.bitbltbuf.dbw, 1u),
+                          x + m_transfer.trxpos.dsax,
+                          y + m_transfer.trxpos.dsay,
+                          value);
+    }
+
+    m_transferState.copiedPixels = total;
+    m_transferState.direction = 3u;
+}
+
+====================================================================================================
+DrawPrimitive complete body
+====================================================================================================
+void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *clut)
+{
+    const GSDrawState &state = batch.state;
+    const auto &ctx = state.context;
+
+    PS2_IF_AGRESSIVE_LOGS({
+        const uint32_t primitiveIndex = s_debugPrimitiveCount.fetch_add(1u, std::memory_order_relaxed);
+        static const bool traceDrawStates = std::getenv("PS2X_TRACE_GS_DRAW_STATES") != nullptr;
+        static uint64_t previousDrawState = UINT64_MAX;
+        uint64_t drawState = 0u;
+        const auto mixState = [&drawState](uint64_t value)
+        {
+            drawState ^= value + 0x9E3779B97F4A7C15ull + (drawState << 6u) + (drawState >> 2u);
+        };
+        mixState(static_cast<uint32_t>(state.prim.type) | (static_cast<uint64_t>(state.prim.tme) << 8u) |
+                 (static_cast<uint64_t>(state.prim.abe) << 9u) | (static_cast<uint64_t>(state.prim.fst) << 10u) |
+                 (static_cast<uint64_t>(state.prim.ctxt) << 11u));
+        mixState(ctx.frame.fbp | (static_cast<uint64_t>(ctx.frame.fbw) << 16u) |
+                 (static_cast<uint64_t>(ctx.frame.psm) << 24u) | (static_cast<uint64_t>(ctx.frame.fbmsk) << 32u));
+        mixState(ctx.zbuf.zbp | (static_cast<uint64_t>(ctx.zbuf.psm) << 24u) |
+                 (static_cast<uint64_t>(ctx.zbuf.zmask) << 32u));
+        mixState(ctx.tex0.tbp0 | (static_cast<uint64_t>(ctx.tex0.tbw) << 16u) |
+                 (static_cast<uint64_t>(ctx.tex0.psm) << 24u) | (static_cast<uint64_t>(ctx.tex0.tw) << 32u) |
+                 (static_cast<uint64_t>(ctx.tex0.th) << 40u) | (static_cast<uint64_t>(ctx.tex0.tcc) << 48u) |
+                 (static_cast<uint64_t>(ctx.tex0.tfx) << 56u));
+        mixState(ctx.tex0.cbp | (static_cast<uint64_t>(ctx.tex0.cpsm) << 24u) |
+                 (static_cast<uint64_t>(ctx.tex0.csm) << 32u) | (static_cast<uint64_t>(ctx.tex0.csa) << 40u) |
+                 (static_cast<uint64_t>(ctx.tex0.cld) << 48u));
+        mixState(ctx.tex1);
+        mixState(ctx.clamp);
+        mixState(ctx.test);
+        mixState(ctx.alpha);
+        mixState(state.texclut.cbw | (static_cast<uint64_t>(state.texclut.cou) << 8u) |
+                 (static_cast<uint64_t>(state.texclut.cov) << 16u));
+        mixState(ctx.scissor.x0 | (static_cast<uint64_t>(ctx.scissor.x1) << 16u) |
+                 (static_cast<uint64_t>(ctx.scissor.y0) << 32u) | (static_cast<uint64_t>(ctx.scissor.y1) << 48u));
+        const bool drawStateChanged = drawState != previousDrawState;
+        if (traceDrawStates && drawStateChanged)
+            previousDrawState = drawState;
+        if (primitiveIndex < 64u ||
+            (traceDrawStates && drawStateChanged) ||
+            (primitiveIndex >= 10000u && primitiveIndex < 100000u && primitiveIndex % 100u == 0u))
+        {
+            std::cout << "[gs:prim] idx=" << primitiveIndex
+                      << " type=" << static_cast<uint32_t>(state.prim.type)
+                      << " tme=" << static_cast<uint32_t>(state.prim.tme)
+                      << " abe=" << static_cast<uint32_t>(state.prim.abe)
+                      << " fst=" << static_cast<uint32_t>(state.prim.fst)
+                      << " ctxt=" << static_cast<uint32_t>(state.prim.ctxt)
+                      << " fbp=" << ctx.frame.fbp
+                      << " fbw=" << ctx.frame.fbw
+                      << " psm=0x" << std::hex << static_cast<uint32_t>(ctx.frame.psm) << std::dec
+                      << " tex0=("
+                      << "tbp0=" << ctx.tex0.tbp0
+                      << " tbw=" << static_cast<uint32_t>(ctx.tex0.tbw)
+                      << " psm=0x" << std::hex << static_cast<uint32_t>(ctx.tex0.psm) << std::dec
+                      << " tw=" << static_cast<uint32_t>(ctx.tex0.tw)
+                      << " th=" << static_cast<uint32_t>(ctx.tex0.th)
+                      << " tcc=" << static_cast<uint32_t>(ctx.tex0.tcc)
+                      << " tfx=" << static_cast<uint32_t>(ctx.tex0.tfx)
+                      << " cbp=" << ctx.tex0.cbp
+                      << " cpsm=0x" << std::hex << static_cast<uint32_t>(ctx.tex0.cpsm) << std::dec
+                      << " csm=" << static_cast<uint32_t>(ctx.tex0.csm)
+                      << " csa=" << static_cast<uint32_t>(ctx.tex0.csa)
+                      << ")"
+                      << " texclut=("
+                      << "cbw=" << static_cast<uint32_t>(state.texclut.cbw)
+                      << " cou=" << static_cast<uint32_t>(state.texclut.cou)
+                      << " cov=" << state.texclut.cov
+                      << ")"
+                      << " ofx=" << (ctx.xyoffset.ofx >> 4)
+                      << " ofy=" << (ctx.xyoffset.ofy >> 4)
+                      << " scissor=(" << ctx.scissor.x0
+                      << "," << ctx.scissor.y0
+                      << ")-(" << ctx.scissor.x1
+                      << "," << ctx.scissor.y1 << ")"
+                      << " test=0x" << std::hex << ctx.test
+                      << " alpha=0x" << ctx.alpha
+                      << " tex1=0x" << ctx.tex1
+                      << " clamp=0x" << ctx.clamp
+                      << " zbuf=(zbp=" << std::dec << ctx.zbuf.zbp
+                      << " psm=0x" << std::hex << static_cast<uint32_t>(ctx.zbuf.psm)
+                      << " zmask=" << static_cast<uint32_t>(ctx.zbuf.zmask ? 1u : 0u) << ")"
+                      << std::dec
+                      << " v0=(" << batch.vertices[0].x << "," << batch.vertices[0].y << ")"
+                      << " uv0=(" << (batch.vertices[0].u >> 4) << "," << (batch.vertices[0].v >> 4) << ")"
+                      << " stq0=(" << batch.vertices[0].s << "," << batch.vertices[0].t << "," << batch.vertices[0].q << ")"
+                      << " v1=(" << batch.vertices[1].x << "," << batch.vertices[1].y << ")"
+                      << " uv1=(" << (batch.vertices[1].u >> 4) << "," << (batch.vertices[1].v >> 4) << ")"
+                      << " stq1=(" << batch.vertices[1].s << "," << batch.vertices[1].t << "," << batch.vertices[1].q << ")"
+                      << " v2=(" << batch.vertices[2].x << "," << batch.vertices[2].y << ")"
+                      << " uv2=(" << (batch.vertices[2].u >> 4) << "," << (batch.vertices[2].v >> 4) << ")"
+                      << " stq2=(" << batch.vertices[2].s << "," << batch.vertices[2].t << "," << batch.vertices[2].q << ")"
+                      << " rgba0=(" << static_cast<uint32_t>(batch.vertices[0].r) << ","
+                      << static_cast<uint32_t>(batch.vertices[0].g) << ","
+                      << static_cast<uint32_t>(batch.vertices[0].b) << ","
+                      << static_cast<uint32_t>(batch.vertices[0].a) << ")"
+                      << " rgba1=(" << static_cast<uint32_t>(batch.vertices[1].r) << ","
+                      << static_cast<uint32_t>(batch.vertices[1].g) << ","
+                      << static_cast<uint32_t>(batch.vertices[1].b) << ","
+                      << static_cast<uint32_t>(batch.vertices[1].a) << ")"
+                      << " rgba2=(" << static_cast<uint32_t>(batch.vertices[2].r) << ","
+                      << static_cast<uint32_t>(batch.vertices[2].g) << ","
+                      << static_cast<uint32_t>(batch.vertices[2].b) << ","
+                      << static_cast<uint32_t>(batch.vertices[2].a) << ")"
+                      << std::endl;
+        }
+    });
+
+    PS2_IF_AGRESSIVE_LOGS({
+        if ((state.prim.ctxt != 0u || ctx.frame.fbp == 150u) &&
+            s_debugContext1PrimitiveCount.fetch_add(1u, std::memory_order_relaxed) < 128u)
+        {
+            std::cout << "[gs:copy-prim]"
+                      << " type=" << static_cast<uint32_t>(state.prim.type)
+                      << " tme=" << static_cast<uint32_t>(state.prim.tme)
+                      << " abe=" << static_cast<uint32_t>(state.prim.abe)
+                      << " fst=" << static_cast<uint32_t>(state.prim.fst)
+                      << " ctxt=" << static_cast<uint32_t>(state.prim.ctxt)
+                      << " fbp=" << ctx.frame.fbp
+                      << " fbw=" << ctx.frame.fbw
+                      << " psm=0x" << std::hex << static_cast<uint32_t>(ctx.frame.psm) << std::dec
+                      << " tex0=("
+                      << "tbp0=" << ctx.tex0.tbp0
+                      << " tbw=" << static_cast<uint32_t>(ctx.tex0.tbw)
+                      << " psm=0x" << std::hex << static_cast<uint32_t>(ctx.tex0.psm) << std::dec
+                      << " tcc=" << static_cast<uint32_t>(ctx.tex0.tcc)
+                      << " tfx=" << static_cast<uint32_t>(ctx.tex0.tfx)
+                      << " cbp=" << ctx.tex0.cbp
+                      << " cpsm=0x" << std::hex << static_cast<uint32_t>(ctx.tex0.cpsm) << std::dec
+                      << " csm=" << static_cast<uint32_t>(ctx.tex0.csm)
+                      << " csa=" << static_cast<uint32_t>(ctx.tex0.csa)
+                      << ")"
+                      << " texclut=("
+                      << "cbw=" << static_cast<uint32_t>(state.texclut.cbw)
+                      << " cou=" << static_cast<uint32_t>(state.texclut.cou)
+                      << " cov=" << state.texclut.cov
+                      << ")"
+                      << " ofx=" << (ctx.xyoffset.ofx >> 4)
+                      << " ofy=" << (ctx.xyoffset.ofy >> 4)
+                      << " scissor=(" << ctx.scissor.x0
+                      << "," << ctx.scissor.y0
+                      << ")-(" << ctx.scissor.x1
+                      << "," << ctx.scissor.y1 << ")"
+                      << " test=0x" << std::hex << ctx.test
+                      << " alpha=0x" << ctx.alpha
+                      << std::dec << std::endl;
+        }
+    });
+
+    PrepareTexturePageCache(state);
+    struct CopyOnMissReset
+    {
+        GSMem::TexturePageCache &cache;
+        ~CopyOnMissReset() { cache.SetCopyOnMiss(false); }
+    } copyOnMissReset{m_texturePageCache};
+
+    RasterContext raster{};
+    raster.cache = &m_texturePageCache;
+    raster.clut = clut;
+    RasterStats stats;
+    if (gsStatsEnabled())
+        raster.stats = &stats;
+    DrawPrimitiveRows(batch, raster);
+    if (raster.stats)
+        AddRasterStats(stats);
+}
+
+====================================================================================================
+ClearFramebufferNow complete body
+====================================================================================================
+bool GSCpuBackend::ClearFramebufferNow(const GSContext &context, uint32_t rgba)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Other);
+    if (!m_vram || context.frame.fbw == 0u)
+        return false;
+
+    const uint32_t x0 = context.scissor.x0;
+    const uint32_t x1 = std::max<uint32_t>(x0, context.scissor.x1);
+    const uint32_t y0 = context.scissor.y0;
+    const uint32_t y1 = std::max<uint32_t>(y0, context.scissor.y1);
+    uint8_t r = static_cast<uint8_t>(rgba);
+    uint8_t g = static_cast<uint8_t>(rgba >> 8u);
+    uint8_t b = static_cast<uint8_t>(rgba >> 16u);
+    uint8_t a = static_cast<uint8_t>(rgba >> 24u);
+    if ((context.fba & 1ull) != 0ull && context.frame.psm != GS_PSM_CT24)
+        a |= 0x80u;
+
+    const uint32_t fbp = GSInternal::framePageBaseToBlock(context.frame.fbp);
+    const uint32_t fbw = std::max<uint32_t>(context.frame.fbw, 1u);
+    if (context.frame.psm != GS_PSM_CT32 && context.frame.psm != GS_PSM_CT24 && context.frame.psm != GS_PSM_CT16 &&
+        context.frame.psm != GS_PSM_CT16S)
+        return false;
+    // WriteVramUnlocked snapshots the texture cache's live page before the first write to it. A row writes
+    // exactly the pages of its span and the live page keeps its bytes until then, so checking every row up
+    // front is the same, and leaves the rows free to be written directly and in parallel.
+    for (uint32_t y = y0; y <= y1; ++y)
+    {
+        uint32_t livePage = 0u;
+        if (!m_texturePageCache.LivePage(livePage))
+            break;
+        if (spanHasPage(pageSpan(fbp, fbw, context.frame.psm, x0, y, x1, y), livePage / GSMem::TexturePageCache::kPageSize))
+            m_texturePageCache.Snapshot(m_vram);
+    }
+    const WriteVramFunc write = m_writeVramFuncs[context.frame.psm & 0x3Fu];
+    const ReadVramFunc read = m_readVramFuncs[context.frame.psm & 0x3Fu];
+    const bool sixteen = context.frame.psm == GS_PSM_CT16 || context.frame.psm == GS_PSM_CT16S;
+    const uint32_t mask = sixteen ? static_cast<uint16_t>(context.frame.fbmsk) : context.frame.fbmsk;
+    const uint32_t source = sixteen ? encodeFramePixelPSMCT16(r, g, b, a)
+                                    : static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
+                                          (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
+    auto clearRows = [&](uint32_t first, uint32_t last)
+    {
+        for (uint32_t y = first; y <= last; ++y)
+            for (uint32_t x = x0; x <= x1; ++x)
+            {
+                uint32_t pixel = source;
+                if (mask != 0u)
+                    pixel = (pixel & ~mask) | (read(m_vram, fbp, fbw, x, y) & mask);
+                write(m_vram, fbp, fbw, x, y, sixteen ? (pixel & 0xFFFFu) : pixel);
+            }
+    };
+    const uint64_t pixels = static_cast<uint64_t>(y1 - y0 + 1u) * static_cast<uint64_t>(x1 - x0 + 1u);
+    if (pixels < kMinParallelPixels || RasterParticipants() <= 1u)
+    {
+        clearRows(y0, y1);
+        return true;
+    }
+    // A pixel's bytes belong to its row alone, so rows clear independently.
+    if (!m_workers || m_workers->participants() != RasterParticipants())
+        m_workers = std::make_unique<RasterWorkers>(RasterParticipants());
+    const uint32_t chunks = (y1 - y0) / 8u + 1u;
+    m_workers->runBands(chunks, [&](uint32_t chunk)
+                        { clearRows(y0 + chunk * 8u, std::min(y1, y0 + chunk * 8u + 7u)); });
+    return true;
+}
+
+====================================================================================================
+ALL m_writeVramFuncs REFERENCES — 18 occurrence(s)
+====================================================================================================
+
+----- Source lines 688-722 -----
+   688: }
+   689: 
+   690: GSCpuBackend::GSCpuBackend()
+   691: {
+   692:     using namespace GSMem;
+   693:     static std::once_flag lookupTablesOnce;
+   694:     std::call_once(lookupTablesOnce, []()
+   695:                    { InitLookupTables(); });
+   696:     for (size_t i = 0; i < kPsmHandlerCount; ++i)
+   697:     {
+   698:         switch (i)
+   699:         {
+   700:         case GS_PSM_CT32:
+   701:             m_readVramFuncs[i] = ReadCT32;
+   702:             m_writeVramFuncs[i] = WriteCT32;
+   703:             break;
+   704:         case GS_PSM_CT24:
+   705:             m_readVramFuncs[i] = ReadCT24;
+   706:             m_writeVramFuncs[i] = WriteCT24;
+   707:             break;
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+
+----- Source lines 692-726 -----
+   692:     using namespace GSMem;
+   693:     static std::once_flag lookupTablesOnce;
+   694:     std::call_once(lookupTablesOnce, []()
+   695:                    { InitLookupTables(); });
+   696:     for (size_t i = 0; i < kPsmHandlerCount; ++i)
+   697:     {
+   698:         switch (i)
+   699:         {
+   700:         case GS_PSM_CT32:
+   701:             m_readVramFuncs[i] = ReadCT32;
+   702:             m_writeVramFuncs[i] = WriteCT32;
+   703:             break;
+   704:         case GS_PSM_CT24:
+   705:             m_readVramFuncs[i] = ReadCT24;
+   706:             m_writeVramFuncs[i] = WriteCT24;
+   707:             break;
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+
+----- Source lines 696-730 -----
+   696:     for (size_t i = 0; i < kPsmHandlerCount; ++i)
+   697:     {
+   698:         switch (i)
+   699:         {
+   700:         case GS_PSM_CT32:
+   701:             m_readVramFuncs[i] = ReadCT32;
+   702:             m_writeVramFuncs[i] = WriteCT32;
+   703:             break;
+   704:         case GS_PSM_CT24:
+   705:             m_readVramFuncs[i] = ReadCT24;
+   706:             m_writeVramFuncs[i] = WriteCT24;
+   707:             break;
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+
+----- Source lines 700-734 -----
+   700:         case GS_PSM_CT32:
+   701:             m_readVramFuncs[i] = ReadCT32;
+   702:             m_writeVramFuncs[i] = WriteCT32;
+   703:             break;
+   704:         case GS_PSM_CT24:
+   705:             m_readVramFuncs[i] = ReadCT24;
+   706:             m_writeVramFuncs[i] = WriteCT24;
+   707:             break;
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+
+----- Source lines 704-738 -----
+   704:         case GS_PSM_CT24:
+   705:             m_readVramFuncs[i] = ReadCT24;
+   706:             m_writeVramFuncs[i] = WriteCT24;
+   707:             break;
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+
+----- Source lines 708-742 -----
+   708:         case GS_PSM_CT16:
+   709:             m_readVramFuncs[i] = ReadCT16;
+   710:             m_writeVramFuncs[i] = WriteCT16;
+   711:             break;
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+
+----- Source lines 712-746 -----
+   712:         case GS_PSM_CT16S:
+   713:             m_readVramFuncs[i] = ReadCT16S;
+   714:             m_writeVramFuncs[i] = WriteCT16S;
+   715:             break;
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+
+----- Source lines 716-750 -----
+   716:         case GS_PSM_T8:
+   717:             m_readVramFuncs[i] = ReadP8;
+   718:             m_writeVramFuncs[i] = WriteP8;
+   719:             break;
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+
+----- Source lines 720-754 -----
+   720:         case GS_PSM_T8H:
+   721:             m_readVramFuncs[i] = ReadP8H;
+   722:             m_writeVramFuncs[i] = WriteP8H;
+   723:             break;
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+   751:             break;
+   752:         default:
+   753:             m_readVramFuncs[i] = ReadNull;
+   754:             m_writeVramFuncs[i] = WriteNull;
+
+----- Source lines 724-758 -----
+   724:         case GS_PSM_T4:
+   725:             m_readVramFuncs[i] = ReadP4;
+   726:             m_writeVramFuncs[i] = WriteP4;
+   727:             break;
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+   751:             break;
+   752:         default:
+   753:             m_readVramFuncs[i] = ReadNull;
+   754:             m_writeVramFuncs[i] = WriteNull;
+   755:             break;
+   756:         }
+   757:     }
+   758:     Reset();
+
+----- Source lines 728-762 -----
+   728:         case GS_PSM_T4HH:
+   729:             m_readVramFuncs[i] = ReadP4HH;
+   730:             m_writeVramFuncs[i] = WriteP4HH;
+   731:             break;
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+   751:             break;
+   752:         default:
+   753:             m_readVramFuncs[i] = ReadNull;
+   754:             m_writeVramFuncs[i] = WriteNull;
+   755:             break;
+   756:         }
+   757:     }
+   758:     Reset();
+   759: }
+   760: 
+   761: 
+   762: 
+
+----- Source lines 732-766 -----
+   732:         case GS_PSM_T4HL:
+   733:             m_readVramFuncs[i] = ReadP4HL;
+   734:             m_writeVramFuncs[i] = WriteP4HL;
+   735:             break;
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+   751:             break;
+   752:         default:
+   753:             m_readVramFuncs[i] = ReadNull;
+   754:             m_writeVramFuncs[i] = WriteNull;
+   755:             break;
+   756:         }
+   757:     }
+   758:     Reset();
+   759: }
+   760: 
+   761: 
+   762: 
+   763: class GSCpuBackend::RasterWorkers
+   764: {
+   765: public:
+   766:     explicit RasterWorkers(uint32_t participants)
+
+----- Source lines 736-770 -----
+   736:         case GS_PSM_Z32:
+   737:             m_readVramFuncs[i] = ReadZ32;
+   738:             m_writeVramFuncs[i] = WriteZ32;
+   739:             break;
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+   751:             break;
+   752:         default:
+   753:             m_readVramFuncs[i] = ReadNull;
+   754:             m_writeVramFuncs[i] = WriteNull;
+   755:             break;
+   756:         }
+   757:     }
+   758:     Reset();
+   759: }
+   760: 
+   761: 
+   762: 
+   763: class GSCpuBackend::RasterWorkers
+   764: {
+   765: public:
+   766:     explicit RasterWorkers(uint32_t participants)
+   767:         : m_participants(participants)
+   768:     {
+   769:         for (uint32_t index = 1; index < participants; ++index)
+   770:             m_threads.emplace_back([this, index]() { loop(index); });
+
+----- Source lines 740-774 -----
+   740:         case GS_PSM_Z24:
+   741:             m_readVramFuncs[i] = ReadZ24;
+   742:             m_writeVramFuncs[i] = WriteZ24;
+   743:             break;
+   744:         case GS_PSM_Z16:
+   745:             m_readVramFuncs[i] = ReadZ16;
+   746:             m_writeVramFuncs[i] = WriteZ16;
+   747:             break;
+   748:         case GS_PSM_Z16S:
+   749:             m_readVramFuncs[i] = ReadZ16S;
+   750:             m_writeVramFuncs[i] = WriteZ16S;
+   751:             break;
+   752:         default:
+   753:             m_readVramFuncs[i] = ReadNull;
+   754:             m_writeVramFuncs[i] = WriteNull;
+   755:             break;
+   756:         }
+   757:     }
+   758:     Reset();
+   759: }
+   760: 
+   761: 
+   762: 
+   763: class GSCpuBackend::RasterWorkers
+   764: {
+   765: public:
+   766:     explicit RasterWorkers(uint32_t participants)
+   767:         : m_participants(participants)
+   768:     {
+   769:         for (uint32_t index = 1; index < participants; ++index)
+   770:             m_threads.emplace_back([this, index]() { loop(index); });
+   771:     }
+   772: 
+   773:     ~RasterWorkers()
+   774:     {
+
+----- Source lines 2071-2105 -----
+  2071: {
+  2072:     std::lock_guard<std::mutex> lock(m_mutex);
+  2073:     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Readback);
+  2074:     WriteVramUnlocked(psm, base, bw, x, y, value);
+  2075: }
+  2076: 
+  2077: void GSCpuBackend::WriteVramUnlocked(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+  2078: {
+  2079:     if (!m_vram)
+  2080:         return;
+  2081:     uint32_t livePage = 0u;
+  2082:     if (m_texturePageCache.LivePage(livePage) &&
+  2083:         spanHasPage(pageSpan(base, bw, psm, x, y, x, y), livePage / GSMem::TexturePageCache::kPageSize))
+  2084:         m_texturePageCache.Snapshot(m_vram);
+  2085:     m_writeVramFuncs[psm & 0x3Fu](m_vram, base, bw, x, y, value);
+  2086: }
+  2087: 
+  2088: void GSCpuBackend::SnapshotVramNow(std::vector<uint8_t> &out) const
+  2089: {
+  2090:     std::lock_guard<std::mutex> lock(m_mutex);
+  2091:     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Readback);
+  2092:     if (!m_vram || m_vramSize == 0u)
+  2093:     {
+  2094:         out.clear();
+  2095:         return;
+  2096:     }
+  2097:     out.resize(m_vramSize);
+  2098:     std::memcpy(out.data(), m_vram, m_vramSize);
+  2099: }
+  2100: 
+  2101: void GSCpuBackend::CaptureFrameNow(const GSPresentationRequest &display)
+  2102: {
+  2103:     {
+  2104:         std::lock_guard<std::mutex> lock(m_mutex);
+  2105:         FlushPendingUnlocked(FlushReason::Capture);
+
+----- Source lines 2705-2739 -----
+  2705:             pixel = Rgba8888ToRgba5551(pixel);
+  2706:         }
+  2707: 
+  2708:         // PrepareTexturePageCache already made the texture page cache safe for this primitive's writes.
+  2709:         if (hasFrameOffset)
+  2710:         {
+  2711:             if (!framePixel)
+  2712:                 framePixel = m_vram + frameOffset();
+  2713:             if (pipe.undo)
+  2714:                 RecordUndo(pipe, framePixel, x, y);
+  2715:             writeTarget(fpsm, framePixel, pixel);
+  2716:         }
+  2717:         else
+  2718:         {
+  2719:             m_writeVramFuncs[fpsm & 0x3Fu](m_vram, fbp, fbw, x, y, pixel);
+  2720:         }
+  2721:     }
+  2722: 
+  2723:     if (writeMask.writeDepth && !ctx.zbuf.zmask)
+  2724:     {
+  2725:         if (hasDepthOffset)
+  2726:         {
+  2727:             if (!depthPixel)
+  2728:                 depthPixel = m_vram + depthOffset();
+  2729:             if (pipe.undo)
+  2730:                 RecordUndo(pipe, depthPixel, x, y);
+  2731:             writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+  2732:         }
+  2733:         else
+  2734:         {
+  2735:             m_writeVramFuncs[zpsm & 0x3Fu](m_vram, zbp, fbw, x, y, z);
+  2736:         }
+  2737:     }
+  2738:     return true;
+  2739: }
+
+----- Source lines 2721-2755 -----
+  2721:     }
+  2722: 
+  2723:     if (writeMask.writeDepth && !ctx.zbuf.zmask)
+  2724:     {
+  2725:         if (hasDepthOffset)
+  2726:         {
+  2727:             if (!depthPixel)
+  2728:                 depthPixel = m_vram + depthOffset();
+  2729:             if (pipe.undo)
+  2730:                 RecordUndo(pipe, depthPixel, x, y);
+  2731:             writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+  2732:         }
+  2733:         else
+  2734:         {
+  2735:             m_writeVramFuncs[zpsm & 0x3Fu](m_vram, zbp, fbw, x, y, z);
+  2736:         }
+  2737:     }
+  2738:     return true;
+  2739: }
+  2740: 
+  2741: template <uint32_t FramePsm, uint32_t DepthPsm>
+  2742: uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels &span)
+  2743: {
+  2744:     // WritePixelFor pixel by pixel waits on each pixel's address lookups and loads before the next pixel
+  2745:     // starts. A batched primitive's pixels in one row are distinct colour and depth words that nothing else
+  2746:     // in the chunk touches (colour and depth never share pages in a batch), so the addresses and loads of
+  2747:     // the whole span go first and only the stores keep their order.
+  2748:     const GSDrawState &state = *pipe.state;
+  2749:     const auto &ctx = state.context;
+  2750:     const int n = span.count;
+  2751:     constexpr uint32_t fpsm = FramePsm;
+  2752:     constexpr uint32_t zpsm = DepthPsm;
+  2753:     const u32 fbp = pipe.fbp;
+  2754:     const u32 fbw = pipe.fbw;
+  2755:     const u32 zbp = pipe.zbp;
+
+----- Source lines 4351-4385 -----
+  4351:     if (context.frame.psm != GS_PSM_CT32 && context.frame.psm != GS_PSM_CT24 && context.frame.psm != GS_PSM_CT16 &&
+  4352:         context.frame.psm != GS_PSM_CT16S)
+  4353:         return false;
+  4354:     // WriteVramUnlocked snapshots the texture cache's live page before the first write to it. A row writes
+  4355:     // exactly the pages of its span and the live page keeps its bytes until then, so checking every row up
+  4356:     // front is the same, and leaves the rows free to be written directly and in parallel.
+  4357:     for (uint32_t y = y0; y <= y1; ++y)
+  4358:     {
+  4359:         uint32_t livePage = 0u;
+  4360:         if (!m_texturePageCache.LivePage(livePage))
+  4361:             break;
+  4362:         if (spanHasPage(pageSpan(fbp, fbw, context.frame.psm, x0, y, x1, y), livePage / GSMem::TexturePageCache::kPageSize))
+  4363:             m_texturePageCache.Snapshot(m_vram);
+  4364:     }
+  4365:     const WriteVramFunc write = m_writeVramFuncs[context.frame.psm & 0x3Fu];
+  4366:     const ReadVramFunc read = m_readVramFuncs[context.frame.psm & 0x3Fu];
+  4367:     const bool sixteen = context.frame.psm == GS_PSM_CT16 || context.frame.psm == GS_PSM_CT16S;
+  4368:     const uint32_t mask = sixteen ? static_cast<uint16_t>(context.frame.fbmsk) : context.frame.fbmsk;
+  4369:     const uint32_t source = sixteen ? encodeFramePixelPSMCT16(r, g, b, a)
+  4370:                                     : static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
+  4371:                                           (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
+  4372:     auto clearRows = [&](uint32_t first, uint32_t last)
+  4373:     {
+  4374:         for (uint32_t y = first; y <= last; ++y)
+  4375:             for (uint32_t x = x0; x <= x1; ++x)
+  4376:             {
+  4377:                 uint32_t pixel = source;
+  4378:                 if (mask != 0u)
+  4379:                     pixel = (pixel & ~mask) | (read(m_vram, fbp, fbw, x, y) & mask);
+  4380:                 write(m_vram, fbp, fbw, x, y, sixteen ? (pixel & 0xFFFFu) : pixel);
+  4381:             }
+  4382:     };
+  4383:     const uint64_t pixels = static_cast<uint64_t>(y1 - y0 + 1u) * static_cast<uint64_t>(x1 - x0 + 1u);
+  4384:     if (pixels < kMinParallelPixels || RasterParticipants() <= 1u)
+  4385:     {
+
+====================================================================================================
+m_writeVramFuncs CALL-SITE AUDIT — 3 occurrence(s)
+====================================================================================================
+
+----- Source lines 2067-2109 -----
+  2067:     return GSMem::ReadTexture(m_texturePageCache, m_vram, psm, base, bw, x, y);
+  2068: }
+  2069: 
+  2070: void GSCpuBackend::WriteVramNow(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+  2071: {
+  2072:     std::lock_guard<std::mutex> lock(m_mutex);
+  2073:     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Readback);
+  2074:     WriteVramUnlocked(psm, base, bw, x, y, value);
+  2075: }
+  2076: 
+  2077: void GSCpuBackend::WriteVramUnlocked(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+  2078: {
+  2079:     if (!m_vram)
+  2080:         return;
+  2081:     uint32_t livePage = 0u;
+  2082:     if (m_texturePageCache.LivePage(livePage) &&
+  2083:         spanHasPage(pageSpan(base, bw, psm, x, y, x, y), livePage / GSMem::TexturePageCache::kPageSize))
+  2084:         m_texturePageCache.Snapshot(m_vram);
+  2085:     m_writeVramFuncs[psm & 0x3Fu](m_vram, base, bw, x, y, value);
+  2086: }
+  2087: 
+  2088: void GSCpuBackend::SnapshotVramNow(std::vector<uint8_t> &out) const
+  2089: {
+  2090:     std::lock_guard<std::mutex> lock(m_mutex);
+  2091:     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Readback);
+  2092:     if (!m_vram || m_vramSize == 0u)
+  2093:     {
+  2094:         out.clear();
+  2095:         return;
+  2096:     }
+  2097:     out.resize(m_vramSize);
+  2098:     std::memcpy(out.data(), m_vram, m_vramSize);
+  2099: }
+  2100: 
+  2101: void GSCpuBackend::CaptureFrameNow(const GSPresentationRequest &display)
+  2102: {
+  2103:     {
+  2104:         std::lock_guard<std::mutex> lock(m_mutex);
+  2105:         FlushPendingUnlocked(FlushReason::Capture);
+  2106:         if (!m_vram || m_vramSize == 0u)
+  2107:             return;
+  2108:         m_captureScratch.resize(m_vramSize);
+  2109:         std::memcpy(m_captureScratch.data(), m_vram, m_vramSize);
+
+----- Source lines 2701-2743 -----
+  2701: 
+  2702:         // format conversion
+  2703:         if (framebuffer16)
+  2704:         {
+  2705:             pixel = Rgba8888ToRgba5551(pixel);
+  2706:         }
+  2707: 
+  2708:         // PrepareTexturePageCache already made the texture page cache safe for this primitive's writes.
+  2709:         if (hasFrameOffset)
+  2710:         {
+  2711:             if (!framePixel)
+  2712:                 framePixel = m_vram + frameOffset();
+  2713:             if (pipe.undo)
+  2714:                 RecordUndo(pipe, framePixel, x, y);
+  2715:             writeTarget(fpsm, framePixel, pixel);
+  2716:         }
+  2717:         else
+  2718:         {
+  2719:             m_writeVramFuncs[fpsm & 0x3Fu](m_vram, fbp, fbw, x, y, pixel);
+  2720:         }
+  2721:     }
+  2722: 
+  2723:     if (writeMask.writeDepth && !ctx.zbuf.zmask)
+  2724:     {
+  2725:         if (hasDepthOffset)
+  2726:         {
+  2727:             if (!depthPixel)
+  2728:                 depthPixel = m_vram + depthOffset();
+  2729:             if (pipe.undo)
+  2730:                 RecordUndo(pipe, depthPixel, x, y);
+  2731:             writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+  2732:         }
+  2733:         else
+  2734:         {
+  2735:             m_writeVramFuncs[zpsm & 0x3Fu](m_vram, zbp, fbw, x, y, z);
+  2736:         }
+  2737:     }
+  2738:     return true;
+  2739: }
+  2740: 
+  2741: template <uint32_t FramePsm, uint32_t DepthPsm>
+  2742: uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels &span)
+  2743: {
+
+----- Source lines 2717-2759 -----
+  2717:         else
+  2718:         {
+  2719:             m_writeVramFuncs[fpsm & 0x3Fu](m_vram, fbp, fbw, x, y, pixel);
+  2720:         }
+  2721:     }
+  2722: 
+  2723:     if (writeMask.writeDepth && !ctx.zbuf.zmask)
+  2724:     {
+  2725:         if (hasDepthOffset)
+  2726:         {
+  2727:             if (!depthPixel)
+  2728:                 depthPixel = m_vram + depthOffset();
+  2729:             if (pipe.undo)
+  2730:                 RecordUndo(pipe, depthPixel, x, y);
+  2731:             writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+  2732:         }
+  2733:         else
+  2734:         {
+  2735:             m_writeVramFuncs[zpsm & 0x3Fu](m_vram, zbp, fbw, x, y, z);
+  2736:         }
+  2737:     }
+  2738:     return true;
+  2739: }
+  2740: 
+  2741: template <uint32_t FramePsm, uint32_t DepthPsm>
+  2742: uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels &span)
+  2743: {
+  2744:     // WritePixelFor pixel by pixel waits on each pixel's address lookups and loads before the next pixel
+  2745:     // starts. A batched primitive's pixels in one row are distinct colour and depth words that nothing else
+  2746:     // in the chunk touches (colour and depth never share pages in a batch), so the addresses and loads of
+  2747:     // the whole span go first and only the stores keep their order.
+  2748:     const GSDrawState &state = *pipe.state;
+  2749:     const auto &ctx = state.context;
+  2750:     const int n = span.count;
+  2751:     constexpr uint32_t fpsm = FramePsm;
+  2752:     constexpr uint32_t zpsm = DepthPsm;
+  2753:     const u32 fbp = pipe.fbp;
+  2754:     const u32 fbw = pipe.fbw;
+  2755:     const u32 zbp = pipe.zbp;
+  2756:     const bool rowInScissor = y >= ctx.scissor.y0 && y <= ctx.scissor.y1;
+  2757: 
+  2758:     uint32_t frameOff[SpanPixels::kMax];
+  2759:     uint32_t depthOff[SpanPixels::kMax];
+
+====================================================================================================
+SampleTextureAxes
+====================================================================================================
+uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const TextureAxis &u, const TextureAxis &v)
+{
+    static const bool traceSamples = std::getenv("PS2X_TRACE_GS_TEXEL_SAMPLES") != nullptr;
+    static std::atomic<uint32_t> trace3584Count{0u};
+    static std::atomic<uint32_t> trace7168Count{0u};
+    static std::atomic<uint32_t> trace12705Count{0u};
+    static std::atomic<uint32_t> trace10240Count{0u};
+    const auto trace = [&](const uint32_t *raw, const uint32_t *rgba, uint32_t count)
+    {
+        const bool traceTarget = sampler.tbp0 == 3584u || sampler.tbp0 == 7168u ||
+                                 (sampler.psm == GS_PSM_T8 &&
+                                  (sampler.tbp0 == 12705u || sampler.tbp0 == 10240u));
+        if (!traceSamples || !traceTarget)
+            return;
+        if (u.c0 % 64 != 0 || v.c0 % 32 != 0)
+            return;
+        std::atomic<uint32_t> &sampleCount =
+            sampler.tbp0 == 3584u   ? trace3584Count
+            : sampler.tbp0 == 7168u ? trace7168Count
+            : sampler.tbp0 == 12705u ? trace12705Count
+                                    : trace10240Count;
+        const uint32_t index = sampleCount.fetch_add(1u, std::memory_order_relaxed);
+        if (index >= 256u)
+            return;
+        uint32_t live[4]{};
+        GSMem::TexturePageCache freshCache;
+        live[0] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+                                     sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c0),
+                                     static_cast<uint32_t>(v.c0));
+        if (count > 1u)
+        {
+            live[1] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+                                         sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c1),
+                                         static_cast<uint32_t>(v.c0));
+            live[2] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+                                         sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c0),
+                                         static_cast<uint32_t>(v.c1));
+            live[3] = GSMem::ReadTexture(freshCache, m_vram, static_cast<uint32_t>(sampler.psm),
+                                         sampler.tbp0, sampler.tbw, static_cast<uint32_t>(u.c1),
+                                         static_cast<uint32_t>(v.c1));
+        }
+        std::fprintf(stderr,
+                     "[gs:texsample] idx=%u tbp0=%u psm=0x%x tbw=%u linear=%u "
+                     "u=(%d,%d,%.3f) v=(%d,%d,%.3f) raw=%08x,%08x,%08x,%08x "
+                     "live=%08x,%08x,%08x,%08x rgba=%08x,%08x,%08x,%08x\n",
+                     index, sampler.tbp0, static_cast<unsigned int>(sampler.psm), sampler.tbw,
+                     sampler.linear ? 1u : 0u, u.c0, u.c1, u.frac, v.c0, v.c1, v.frac,
+                     raw[0], count > 1u ? raw[1] : 0u, count > 2u ? raw[2] : 0u, count > 3u ? raw[3] : 0u,
+                     live[0], live[1], live[2], live[3],
+                     rgba[0], count > 1u ? rgba[1] : 0u, count > 2u ? rgba[2] : 0u, count > 3u ? rgba[3] : 0u);
+    };
+
+    static const char *dumpTexturePrefix = std::getenv("PS2X_DUMP_GS_TEXTURE_PREFIX");
+    if (dumpTexturePrefix &&
+        (sampler.psm == GS_PSM_T8 || (sampler.psm == GS_PSM_CT16 && sampler.tbp0 == 7168u)))
+    {
+        uint32_t dumpBit = 0u;
+        switch (sampler.tbp0)
+        {
+        case 12705u: dumpBit = 1u << 0u; break;
+        case 10240u: dumpBit = 1u << 1u; break;
+        case 12129u: dumpBit = 1u << 2u; break;
+        case 12385u: dumpBit = 1u << 3u; break;
+        case 12641u: dumpBit = 1u << 4u; break;
+        case 12897u: dumpBit = 1u << 5u; break;
+        case 13233u: dumpBit = 1u << 6u; break;
+        case 7168u: dumpBit = 1u << 7u; break;
+        default: break;
+        }
+        const auto dumpTexture = [&](const std::string &path)
+        {
+            std::ofstream colorFile(path + ".ppm", std::ios::binary);
+            std::ofstream alphaFile(path + "_alpha.pgm", std::ios::binary);
+            std::ofstream rawFile(path + "_raw16.bin", std::ios::binary);
+            if (!colorFile || !alphaFile || !rawFile || sampler.texW <= 0 || sampler.texH <= 0 ||
+                sampler.texW > 1024 || sampler.texH > 1024)
+            {
+                std::fprintf(stderr, "[gs:texture-dump] failed path=%s size=%dx%d\n",
+                             path.c_str(), sampler.texW, sampler.texH);
+                return;
+            }
+            std::fprintf(stderr, "[gs:texture-dump] texa ta0=0x%02x aem=%u ta1=0x%02x\n",
+                         sampler.state->texa.ta0, sampler.state->texa.aem ? 1u : 0u,
+                         sampler.state->texa.ta1);
+            colorFile << "P6\n" << sampler.texW << " " << sampler.texH << "\n255\n";
+            alphaFile << "P5\n" << sampler.texW << " " << sampler.texH << "\n255\n";
+            GSMem::TexturePageCache dumpCache;
+            for (int y = 0; y < sampler.texH; ++y)
+            {
+                for (int x = 0; x < sampler.texW; ++x)
+                {
+                    const uint32_t raw = GSMem::ReadTexture(dumpCache, m_vram,
+                                                            static_cast<uint32_t>(sampler.psm),
+                                                            sampler.tbp0, sampler.tbw,
+                                                            static_cast<uint32_t>(x),
+                                                            static_cast<uint32_t>(y));
+                    const uint32_t rgba = ConvertTexel(sampler, raw);
+                    const char rgb[3] = {
+                        static_cast<char>(rgba & 0xFFu),
+                        static_cast<char>((rgba >> 8u) & 0xFFu),
+                        static_cast<char>((rgba >> 16u) & 0xFFu)};
+                    const char alpha = static_cast<char>((rgba >> 24u) & 0xFFu);
+                    const uint16_t raw16 = static_cast<uint16_t>(raw & 0xFFFFu);
+                    colorFile.write(rgb, sizeof(rgb));
+                    alphaFile.write(&alpha, sizeof(alpha));
+                    rawFile.write(reinterpret_cast<const char *>(&raw16), sizeof(raw16));
+                }
+            }
+            if (!colorFile || !alphaFile || !rawFile)
+                std::fprintf(stderr, "[gs:texture-dump] write failed path=%s\n", path.c_str());
+            else
+                std::fprintf(stderr, "[gs:texture-dump] saved path=%s size=%dx%d\n",
+                             path.c_str(), sampler.texW, sampler.texH);
+        };
+
+        static std::atomic<uint32_t> dumpedTextureMask{0u};
+        if (dumpBit != 0u && (dumpedTextureMask.load(std::memory_order_relaxed) & dumpBit) == 0u &&
+            (dumpedTextureMask.fetch_or(dumpBit, std::memory_order_relaxed) & dumpBit) == 0u)
+        {
+            dumpTexture(std::string(dumpTexturePrefix) + "_" + std::to_string(sampler.tbp0));
+        }
+
+        if (sampler.tbp0 == 7168u)
+        {
+            static const auto lateDumpStart = std::chrono::steady_clock::now();
+            static std::atomic<uint32_t> lateDumpStage{0u};
+            const double lateSeconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - lateDumpStart).count();
+            const uint32_t stage =
+                lateSeconds >= 24.0 ? 3u : lateSeconds >= 16.0 ? 2u : lateSeconds >= 8.0 ? 1u : 0u;
+            if (stage != 0u && stage > lateDumpStage.load(std::memory_order_relaxed))
+            {
+                const uint32_t previous = lateDumpStage.exchange(stage, std::memory_order_relaxed);
+                if (stage > previous)
+                {
+                    dumpTexture(std::string(dumpTexturePrefix) + "_" + std::to_string(sampler.tbp0) +
+                                "_t" + std::to_string(stage * 8u));
+                }
+            }
+        }
+    }
+
+    if (!sampler.linear)
+    {
+        const uint32_t raw = sampler.fetch(*sampler.cache, m_vram, sampler.tbp0, sampler.tbw,
+                                           static_cast<u32>(u.c0), static_cast<u32>(v.c0));
+        const uint32_t rgba = ConvertTexel(sampler, raw);
+        const uint32_t rawSamples[4] = {raw, 0u, 0u, 0u};
+        const uint32_t rgbaSamples[4] = {rgba, 0u, 0u, 0u};
+        trace(rawSamples, rgbaSamples, 1u);
+        return rgba;
+    }
+
+    const float fx = u.frac;
+    const float fy = v.frac;
+    uint32_t quad[4];
+    sampler.fetchQuad(*sampler.cache, m_vram, sampler.tbp0, sampler.tbw, static_cast<u32>(u.c0), static_cast<u32>(u.c1),
+                      static_cast<u32>(v.c0), static_cast<u32>(v.c1), quad);
+    const uint32_t c00 = ConvertTexel(sampler, quad[0]);
+    const uint32_t c10 = ConvertTexel(sampler, quad[1]);
+    const uint32_t c01 = ConvertTexel(sampler, quad[2]);
+    const uint32_t c11 = ConvertTexel(sampler, quad[3]);
+    const uint32_t rgbaSamples[4] = {c00, c10, c01, c11};
+    trace(quad, rgbaSamples, 4u);
+    if (fx >= 0.0f && fx <= 1.0f && fy >= 0.0f && fy <= 1.0f)
+        return lerpTexels(c00, c10, c01, c11, fx, fy);
+
+    const uint8_t r = lerpChannel(static_cast<uint8_t>(c00 & 0xFFu),
+                                  static_cast<uint8_t>(c10 & 0xFFu),
+                                  static_cast<uint8_t>(c01 & 0xFFu),
+                                  static_cast<uint8_t>(c11 & 0xFFu),
+                                  fx, fy);
+    const uint8_t g = lerpChannel(static_cast<uint8_t>((c00 >> 8) & 0xFFu),
+                                  static_cast<uint8_t>((c10 >> 8) & 0xFFu),
+                                  static_cast<uint8_t>((c01 >> 8) & 0xFFu),
+                                  static_cast<uint8_t>((c11 >> 8) & 0xFFu),
+                                  fx, fy);
+    const uint8_t b = lerpChannel(static_cast<uint8_t>((c00 >> 16) & 0xFFu),
+                                  static_cast<uint8_t>((c10 >> 16) & 0xFFu),
+                                  static_cast<uint8_t>((c01 >> 16) & 0xFFu),
+                                  static_cast<uint8_t>((c11 >> 16) & 0xFFu),
+                                  fx, fy);
+    const uint8_t a = lerpChannel(static_cast<uint8_t>((c00 >> 24) & 0xFFu),
+                                  static_cast<uint8_t>((c10 >> 24) & 0xFFu),
+                                  static_cast<uint8_t>((c01 >> 24) & 0xFFu),
+                                  static_cast<uint8_t>((c11 >> 24) & 0xFFu),
+                                  fx, fy);
+
+    return static_cast<uint32_t>(r) |
+           (static_cast<uint32_t>(g) << 8) |
+           (static_cast<uint32_t>(b) << 16) |
+           (static_cast<uint32_t>(a) << 24);
+}
+
+POST-EXTRACTION SOURCE HASH VERIFICATION
+PASS gs_cpu_backend.cpp A23C277DFFDF5EF36B11AD2B39C336034D9E0FED23ADA8C896237C508303E06F
+PASS ps2_gs_memory.cpp 7135D55BF84E4A50A8D686A459AAA98B52E6D041EBE5EDDE790AC2658F7EE308
+PASS ps2_gs_memory.h 34C43CB5D45D231243852E6901C7261765B9CB9F55AC0D7ED326625DAF2595B9
+PASS gs_texture_page_cache.h 82D51A0049600B925898CB5F24278DCF0755638F10F8B10AEB6BEE8271772122
+
+SAFETY SUMMARY
+No source files modified.
+No build performed.
+No runner launched or terminated.
+No GS behavior or cache behavior changed.
