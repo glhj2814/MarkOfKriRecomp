@@ -1,0 +1,498 @@
+
+================================================================================================
+V210 RUN INFO
+================================================================================================
+Start time: 12/03/2026 03:09:27
+Mode: READ ONLY (no edits, builds, launches or process control)
+Project root: D:\Games\MarkOfKriRecomp
+
+================================================================================================
+1. GS / GIF / VRAM / CLUT SOURCES (found by name)
+================================================================================================
+Files matched: 12
+  include\runtime\gs\gs_backend.h                                             1300 bytes  2026-11-24 15:56  5888541CB2F5A678
+  include\runtime\gs\gs_cpu_backend.h                                        18551 bytes  2026-11-24 15:56  E7186FD283B6A2D0
+  include\runtime\gs\gs_frontend.h                                            8502 bytes  2026-11-24 15:56  F3A232F18E2BFD0D
+  include\runtime\gs\gs_texture_page_cache.h                                  7945 bytes  2026-11-24 15:56  82D51A0049600B92
+  include\runtime\gs\gs_types.h                                               6203 bytes  2026-11-24 15:56  9F1C87FE3A5EE7B7
+  include\runtime\gs\ps2_gif_arbiter.h                                        1043 bytes  2026-11-24 15:56  9D6C88D088B195D2
+  src\lib\gs\gs_cpu_backend.cpp                                             193650 bytes  2026-12-02 19:02  D0092AFC083B47A3
+  src\lib\gs\gs_cpu_backend.cpp.backup_20261125_165803                      178116 bytes  2026-11-24 15:56  870B35D4ED5A4621
+  src\lib\gs\gs_frontend.cpp                                                 59256 bytes  2026-11-24 15:56  2E7DAB567E0BC715
+  src\lib\gs\ps2_gif_arbiter.cpp                                              2269 bytes  2026-11-24 15:56  2335FE61B3C55EAC
+  src\lib\Kernel\Stubs\GS.cpp                                                65629 bytes  2026-11-24 15:56  03571AF8257261B8
+  src\lib\Kernel\Stubs\GS.h                                                   4010 bytes  2026-11-24 15:56  FE9382801D5D4FA9
+  [extra] src\lib\ps2_runtime.cpp  107270 bytes
+  [extra] include\ps2_runtime.h  22206 bytes
+  [extra] src\lib\Kernel\Syscalls\System.cpp  36669 bytes
+  [extra] src\main.cpp  8891 bytes
+
+================================================================================================
+2. EXCERPTS NAMED IN THE NOTES
+================================================================================================
+--- gs_frontend.cpp lines 630-745 (file has 1736 lines)
+   630:                 return false;
+   631:             }
+   632: 
+   633:             std::memcpy(outPixels.data() + dstOffset,
+   634:                         m_hostPresentationFrame.data() + srcOffset,
+   635:                         packedRowBytes);
+   636:         }
+   637:     }
+   638:     return true;
+   639: }
+   640: 
+   641: void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+   642: {
+   643:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   644:     if (!data || sizeBytes < 16 || !m_backend)
+   645:         return;
+   646: 
+   647:     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
+   648:         return;
+   649: 
+   650:     PS2_IF_AGRESSIVE_LOGS({
+   651:         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
+   652:         if (packetIndex < 48u)
+   653:         {
+   654:             const uint64_t tagLo = loadLE64(data);
+   655:             const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
+   656:             const uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3u);
+   657:             uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xFu);
+   658:             if (nreg == 0u)
+   659:                 nreg = 16u;
+   660:             RUNTIME_LOG("[gs:gif] idx=" << packetIndex
+   661:                                         << " size=" << sizeBytes
+   662:                                         << " nloop=" << nloop
+   663:                                         << " flg=" << static_cast<uint32_t>(flg)
+   664:                                         << " nreg=" << nreg
+   665:                                         << " ctx0fbp=" << m_ctx[0].frame.fbp
+   666:                                         << " ctx1fbp=" << m_ctx[1].frame.fbp
+   667:                                         << std::endl);
+   668:         }
+   669:     });
+   670: 
+   671:     uint32_t offset = 0;
+   672:     while (offset + 16 <= sizeBytes)
+   673:     {
+   674:         uint64_t tagLo = loadLE64(data + offset);
+   675:         uint64_t tagHi = loadLE64(data + offset + 8);
+   676:         offset += 16;
+   677: 
+   678:         m_curQ = 1.0f;
+   679: 
+   680:         uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFF);
+   681:         uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3);
+   682:         uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xF);
+   683:         if (nreg == 0)
+   684:             nreg = 16;
+   685: 
+   686:         recordGifTagDebugEventUnlocked(sizeBytes, nloop, flg, nreg);
+   687: 
+   688:         bool pre = ((tagLo >> 46) & 1) != 0;
+   689:         if (pre)
+   690:         {
+   691:             writeRegisterUnlocked(GS_REG_PRIM, (tagLo >> 47) & 0x7FF);
+   692:         }
+   693: 
+   694:         uint8_t regs[16];
+   695:         for (uint32_t i = 0; i < nreg; ++i)
+   696:             regs[i] = static_cast<uint8_t>((tagHi >> (i * 4)) & 0xF);
+   697: 
+   698:         if (flg == GIF_FMT_PACKED)
+   699:         {
+   700:             for (uint32_t loop = 0; loop < nloop; ++loop)
+   701:             {
+   702:                 for (uint32_t r = 0; r < nreg; ++r)
+   703:                 {
+   704:                     if (offset + 16 > sizeBytes)
+   705:                         return;
+   706:                     uint64_t lo = loadLE64(data + offset);
+   707:                     uint64_t hi = loadLE64(data + offset + 8);
+   708:                     offset += 16;
+   709:                     writeRegisterPacked(regs[r], lo, hi);
+   710:                 }
+   711:             }
+   712:         }
+   713:         else if (flg == GIF_FMT_REGLIST)
+   714:         {
+   715:             for (uint32_t loop = 0; loop < nloop; ++loop)
+   716:             {
+   717:                 for (uint32_t r = 0; r < nreg; ++r)
+   718:                 {
+   719:                     if (offset + 8 > sizeBytes)
+   720:                         return;
+   721:                     writeRegisterUnlocked(regs[r], loadLE64(data + offset));
+   722:                     offset += 8;
+   723:                 }
+   724:             }
+   725:             if ((nloop * nreg) & 1)
+   726:                 offset += 8;
+   727:         }
+   728:         else if (flg == GIF_FMT_IMAGE || flg == GIF_FMT_DISABLED)
+   729:         {
+   730:             // FLG=3 ("disabled" in the GS manual) behaves exactly like IMAGE: NLOOP qwords of image data.
+   731:             uint32_t imageBytes = nloop * 16;
+   732:             if (offset + imageBytes > sizeBytes)
+   733:                 imageBytes = sizeBytes - offset;
+   734:             processImageData(data + offset, imageBytes);
+   735:             offset += imageBytes;
+   736:         }
+   737:     }
+   738: }
+   739: 
+   740: bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+   741: {
+   742:     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+   743:     if (!data || sizeBytes < 16u || !m_backend)
+   744:         return false;
+   745: 
+--- gs_frontend.cpp lines 800-885 (file has 1736 lines)
+   800: 
+   801:     writeRegisterUnlocked(GS_REG_BITBLTBUF, bitbltbuf);
+   802:     writeRegisterUnlocked(GS_REG_TRXPOS, trxpos);
+   803:     writeRegisterUnlocked(GS_REG_TRXREG, trxreg);
+   804:     writeRegisterUnlocked(GS_REG_TRXDIR, trxdir);
+   805:     processImageData(data, sizeBytes);
+   806:     ++m_nativeImageUploadCount;
+   807: }
+   808: 
+   809: bool GS::tryProcessNativeImageUploadPacket(const uint8_t *data, uint32_t sizeBytes)
+   810: {
+   811:     constexpr uint32_t kSetupRegisters = 4u;
+   812:     constexpr uint32_t kPackedAdPayloadBytes = kSetupRegisters * 16u;
+   813:     constexpr uint64_t kPackedAdDescriptor = 0x0Eull;
+   814: 
+   815:     if (!data || sizeBytes < 16u + kPackedAdPayloadBytes + 16u)
+   816:         return false;
+   817: 
+   818:     const uint64_t setupTagLo = loadLE64(data);
+   819:     const uint64_t setupTagHi = loadLE64(data + 8u);
+   820:     const uint32_t setupNloop = static_cast<uint32_t>(setupTagLo & 0x7FFFu);
+   821:     const uint8_t setupFlg = static_cast<uint8_t>((setupTagLo >> 58u) & 0x3u);
+   822:     uint32_t setupNreg = static_cast<uint32_t>((setupTagLo >> 60u) & 0xFu);
+   823:     if (setupNreg == 0u)
+   824:         setupNreg = 16u;
+   825: 
+   826:     if (setupNloop != kSetupRegisters ||
+   827:         setupFlg != GIF_FMT_PACKED ||
+   828:         setupNreg != 1u ||
+   829:         (setupTagHi & 0xFull) != kPackedAdDescriptor)
+   830:     {
+   831:         return false;
+   832:     }
+   833: 
+   834:     uint64_t regs[kSetupRegisters] = {};
+   835:     uint32_t offset = 16u;
+   836:     constexpr uint8_t expectedRegs[kSetupRegisters] = {
+   837:         GS_REG_BITBLTBUF,
+   838:         GS_REG_TRXPOS,
+   839:         GS_REG_TRXREG,
+   840:         GS_REG_TRXDIR,
+   841:     };
+   842: 
+   843:     for (uint32_t i = 0; i < kSetupRegisters; ++i)
+   844:     {
+   845:         regs[i] = loadLE64(data + offset);
+   846:         const uint64_t reg = loadLE64(data + offset + 8u);
+   847:         if ((reg & 0xFFu) != expectedRegs[i])
+   848:             return false;
+   849:         offset += 16u;
+   850:     }
+   851: 
+   852:     const uint32_t trxdirMode = static_cast<uint32_t>(regs[3] & 0x3ull);
+   853:     const uint32_t rrw = static_cast<uint32_t>(regs[2] & 0xFFFull);
+   854:     const uint32_t rrh = static_cast<uint32_t>((regs[2] >> 32u) & 0xFFFull);
+   855:     if (trxdirMode != 0u || rrw == 0u || rrh == 0u)
+   856:         return false;
+   857: 
+   858:     if (offset + 16u > sizeBytes)
+   859:         return false;
+   860: 
+   861:     const uint64_t imageTagLo = loadLE64(data + offset);
+   862:     const uint8_t imageFlg = static_cast<uint8_t>((imageTagLo >> 58u) & 0x3u);
+   863:     const uint32_t imageNloop = static_cast<uint32_t>(imageTagLo & 0x7FFFu);
+   864:     if (imageFlg != GIF_FMT_IMAGE || imageNloop == 0u)
+   865:         return false;
+   866: 
+   867:     offset += 16u;
+   868:     const uint64_t imageBytes64 = static_cast<uint64_t>(imageNloop) * 16ull;
+   869:     if (imageBytes64 > 0xFFFFFFFFull)
+   870:         return false;
+   871:     const uint32_t imageBytes = static_cast<uint32_t>(imageBytes64);
+   872:     if (offset + imageBytes != sizeBytes)
+   873:         return false;
+   874: 
+   875:     uploadImageNativeUnlocked(regs[0], regs[1], regs[2], regs[3], data + offset, imageBytes);
+   876:     return true;
+   877: }
+   878: 
+   879: void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+   880: {
+   881:     switch (regDesc)
+   882:     {
+   883:     case 0x00:
+   884:         writeRegisterUnlocked(GS_REG_PRIM, lo & 0x7FF);
+   885:         break;
+--- gs_cpu_backend.cpp lines 3670-3730 (file has 4615 lines)
+  3670:                     float w0 = (((fy1 - fy2) * (px - fx2) + (fx2 - fx1) * (py - fy2)) * winding) * invAbsDenom;
+  3671:                     float w1 = (((fy2 - fy0) * (px - fx2) + (fx0 - fx2) * (py - fy2)) * winding) * invAbsDenom;
+  3672:                     float w2 = 1.0f - w0 - w1;
+  3673:                     xs[count] = x;
+  3674:                     w0s[count] = w0;
+  3675:                     w1s[count] = w1;
+  3676:                     w2s[count] = w2;
+  3677:                     count += (w0 < -kEdgeEpsilon || w1 < -kEdgeEpsilon || w2 < -kEdgeEpsilon) ? 0 : 1;
+  3678:                 }
+  3679:                 insidePixels += static_cast<uint64_t>(count);
+  3680:                 // Texel coordinates exactly as SampleTexture derives them.
+  3681:                 const float texWf = static_cast<float>(sampler.texW);
+  3682:                 const float texHf = static_cast<float>(sampler.texH);
+  3683:                 for (int i = 0; i < count; ++i)
+  3684:                 {
+  3685:                     const float w0 = w0s[i], w1 = w1s[i], w2 = w2s[i];
+  3686:                     float texUf, texVf;
+  3687:                     if (state.prim.fst)
+  3688:                     {
+  3689:                         const uint16_t iu = static_cast<uint16_t>(v0.u * w0 + v1.u * w1 + v2.u * w2);
+  3690:                         const uint16_t iv = static_cast<uint16_t>(v0.v * w0 + v1.v * w1 + v2.v * w2);
+  3691:                         texUf = static_cast<float>(iu) / 16.0f;
+  3692:                         texVf = static_cast<float>(iv) / 16.0f;
+  3693:                     }
+  3694:                     else
+  3695:                     {
+  3696:                         const float is = v0.s * w0 + v1.s * w1 + v2.s * w2;
+  3697:                         const float it = v0.t * w0 + v1.t * w1 + v2.t * w2;
+  3698:                         const float iq = v0.q * w0 + v1.q * w1 + v2.q * w2;
+  3699:                         const float invQ = 1.0f / fabsQ(iq);
+  3700:                         texUf = is * invQ * texWf;
+  3701:                         texVf = it * invQ * texHf;
+  3702:                     }
+  3703:                     axesU[i] = PrepareTextureAxis(texUf, sampler.texW, sampler.wrapU, sampler.minU, sampler.maxU, sampler.linear);
+  3704:                     axesV[i] = PrepareTextureAxis(texVf, sampler.texH, sampler.wrapV, sampler.minV, sampler.maxV, sampler.linear);
+  3705:                 }
+  3706:                 for (int i = 0; i < count; ++i)
+  3707:                 {
+  3708:                     raster.beginSample(y, xs[i]);
+  3709:                     texels[i] = SampleTextureAxes(sampler, axesU[i], axesV[i]);
+  3710:                     raster.sampled(y, xs[i]);
+  3711:                 }
+  3712:                 auto writeChunk = [&](auto frameFormat, auto depthFormat)
+  3713:                 {
+  3714:                 constexpr uint32_t kFrame = decltype(frameFormat)::value;
+  3715:                 constexpr uint32_t kDepth = decltype(depthFormat)::value;
+  3716:                 constexpr bool staged = kFrame != kAnyTarget && kDepth != kAnyTarget;
+  3717:                 SpanPixels span;
+  3718:                 span.count = 0;
+  3719:                 for (int i = 0; i < count; ++i)
+  3720:                 {
+  3721:                     const float w0 = w0s[i], w1 = w1s[i], w2 = w2s[i];
+  3722:                     const double z = v0.z * w0 + v1.z * w1 + v2.z * w2;
+  3723:                     uint8_t r, g, b, a;
+  3724:                     if (state.prim.iip)
+  3725:                     {
+  3726:                         r = clampU8(static_cast<int>(v0.r * w0 + v1.r * w1 + v2.r * w2));
+  3727:                         g = clampU8(static_cast<int>(v0.g * w0 + v1.g * w1 + v2.g * w2));
+  3728:                         b = clampU8(static_cast<int>(v0.b * w0 + v1.b * w1 + v2.b * w2));
+  3729:                         a = clampU8(static_cast<int>(v0.a * w0 + v1.a * w1 + v2.a * w2));
+  3730:                     }
+
+--- key symbol locations (first hits per file) ---
+[gs_backend.h]
+  gs_backend.h:17: virtual void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) = 0;
+  gs_backend.h:20: virtual void UploadImage(const uint8_t *data, uint32_t sizeBytes) = 0;
+[gs_cpu_backend.h]
+  gs_cpu_backend.h:44: void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) override;
+  gs_cpu_backend.h:46: void UploadImage(const uint8_t *data, uint32_t sizeBytes) override;
+  gs_cpu_backend.h:67: LoadClut,
+  gs_cpu_backend.h:69: UploadImage,
+  gs_cpu_backend.h:78: GSTexClutReg texclut{};
+  gs_cpu_backend.h:94: void LoadClutNow(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
+  gs_cpu_backend.h:96: void UploadImageNow(const uint8_t *data, uint32_t sizeBytes);
+  gs_cpu_backend.h:109: void LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
+  gs_cpu_backend.h:153: Clut,
+  gs_cpu_backend.h:169: // The palette as it was when a queued primitive was submitted; null uses the current CLUT.
+  gs_cpu_backend.h:170: const uint32_t *clut = nullptr;
+  gs_cpu_backend.h:221: void DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *clut = nullptr);
+  gs_cpu_backend.h:276: // Texture registers decoded once per primitive, with the CLUT expanded to RGBA for indexed formats.
+  gs_cpu_backend.h:283: const uint32_t *clut = nullptr;
+[gs_frontend.h]
+  gs_frontend.h:18: GSTexClutReg texclut{};
+  gs_frontend.h:23: GSBitBltBuf bitbltbuf{};
+  gs_frontend.h:24: GSTrxPos trxpos{};
+  gs_frontend.h:25: GSTrxReg trxreg{};
+  gs_frontend.h:26: uint32_t trxdir = 0;
+  gs_frontend.h:64: uint32_t gifNloop = 0;
+  gs_frontend.h:86: GSBitBltBuf bitbltbuf{};
+  gs_frontend.h:87: GSTrxPos trxpos{};
+  gs_frontend.h:88: GSTrxReg trxreg{};
+  gs_frontend.h:89: uint32_t trxdir = 0;
+  gs_frontend.h:111: void uploadImageNative(uint64_t bitbltbuf,
+  gs_frontend.h:112: uint64_t trxpos,
+  gs_frontend.h:113: uint64_t trxreg,
+  gs_frontend.h:114: uint64_t trxdir,
+[gs_texture_page_cache.h]
+[gs_types.h]
+  gs_types.h:68: GS_REG_TEXCLUT = 0x1C,
+  gs_types.h:93: GS_REG_BITBLTBUF = 0x50,
+  gs_types.h:94: GS_REG_TRXPOS = 0x51,
+  gs_types.h:95: GS_REG_TRXREG = 0x52,
+  gs_types.h:96: GS_REG_TRXDIR = 0x53,
+  gs_types.h:97: GS_REG_HWREG = 0x54,
+  gs_types.h:172: struct GSTexClutReg
+  gs_types.h:208: struct GSBitBltBuf
+  gs_types.h:218: struct GSTrxPos
+  gs_types.h:227: struct GSTrxReg
+  gs_types.h:238: GSTexClutReg texclut{};
+  gs_types.h:261: GSBitBltBuf bitbltbuf{};
+  gs_types.h:262: GSTrxPos trxpos{};
+  gs_types.h:263: GSTrxReg trxreg{};
+[ps2_gif_arbiter.h]
+[gs_cpu_backend.cpp]
+  gs_cpu_backend.cpp:11: #include "runtime/gs/ps2_gs_psmt4.h"
+  gs_cpu_backend.cpp:12: #include "runtime/gs/ps2_gs_psmt8.h"
+  gs_cpu_backend.cpp:52: kTimeClut,
+  gs_cpu_backend.cpp:62: const char *const kTimeNames[kTimeCount] = {"tracked", "untracked", "serialBatch", "alone", "clut", "transfer",
+  gs_cpu_backend.cpp:65: "trackMismatch", "drawAlone", "clut", "transfer", "textureFlush", "capture", "idle",
+  gs_cpu_backend.cpp:323: uint64_t nextClutGeneration()
+  gs_cpu_backend.cpp:509: uint32_t swizzleClutIndexCSM1(uint32_t index)
+  gs_cpu_backend.cpp:512: // 16-bit CLUTs expose a ninth address bit through CSA[4].
+  gs_cpu_backend.cpp:1135: // An untracked batch that already let a palette load read VRAM cannot become tracked (see LoadClutNow).
+  gs_cpu_backend.cpp:1137: (m_pendingTracked || m_pendingClutReadIndex == 0u);
+  gs_cpu_backend.cpp:1185: int32_t clutIndex = -1;
+  gs_cpu_backend.cpp:1188: const uint64_t clutKey = (static_cast<uint64_t>(ctx.tex0.cpsm) << 0u) | (static_cast<uint64_t>(ctx.tex0.csm) << 8u) |
+  gs_cpu_backend.cpp:1192: if (m_pendingCluts.empty() || m_pendingClutGeneration != m_clutGeneration || m_pendingClutKey != clutKey)
+  gs_cpu_backend.cpp:1194: m_pendingCluts.emplace_back();
+[gs_cpu_backend.cpp.backup_20261125_165803]
+  gs_cpu_backend.cpp.backup_20261125_165803:6: #include "runtime/gs/ps2_gs_psmt4.h"
+  gs_cpu_backend.cpp.backup_20261125_165803:7: #include "runtime/gs/ps2_gs_psmt8.h"
+  gs_cpu_backend.cpp.backup_20261125_165803:46: kTimeClut,
+  gs_cpu_backend.cpp.backup_20261125_165803:56: const char *const kTimeNames[kTimeCount] = {"tracked", "untracked", "serialBatch", "alone", "clut", "transfer",
+  gs_cpu_backend.cpp.backup_20261125_165803:59: "trackMismatch", "drawAlone", "clut", "transfer", "textureFlush", "capture", "idle",
+  gs_cpu_backend.cpp.backup_20261125_165803:317: uint64_t nextClutGeneration()
+  gs_cpu_backend.cpp.backup_20261125_165803:503: uint32_t swizzleClutIndexCSM1(uint32_t index)
+  gs_cpu_backend.cpp.backup_20261125_165803:506: // 16-bit CLUTs expose a ninth address bit through CSA[4].
+  gs_cpu_backend.cpp.backup_20261125_165803:1129: // An untracked batch that already let a palette load read VRAM cannot become tracked (see LoadClutNow).
+  gs_cpu_backend.cpp.backup_20261125_165803:1131: (m_pendingTracked || m_pendingClutReadIndex == 0u);
+  gs_cpu_backend.cpp.backup_20261125_165803:1179: int32_t clutIndex = -1;
+  gs_cpu_backend.cpp.backup_20261125_165803:1182: const uint64_t clutKey = (static_cast<uint64_t>(ctx.tex0.cpsm) << 0u) | (static_cast<uint64_t>(ctx.tex0.csm) << 8u) |
+  gs_cpu_backend.cpp.backup_20261125_165803:1186: if (m_pendingCluts.empty() || m_pendingClutGeneration != m_clutGeneration || m_pendingClutKey != clutKey)
+  gs_cpu_backend.cpp.backup_20261125_165803:1188: m_pendingCluts.emplace_back();
+[gs_frontend.cpp]
+  gs_frontend.cpp:44: uint32_t nloop = 0u;
+  gs_frontend.cpp:63: tag.nloop = static_cast<uint32_t>(tag.lo & 0x7FFFu);
+  gs_frontend.cpp:69: static_cast<uint64_t>(tag.nloop) * static_cast<uint64_t>(tag.nreg) * 16ull;
+  gs_frontend.cpp:152: m_texclut = {0u, 0u, 0u};
+  gs_frontend.cpp:153: m_bitbltbuf = {};
+  gs_frontend.cpp:154: m_trxpos = {};
+  gs_frontend.cpp:155: m_trxreg = {};
+  gs_frontend.cpp:156: m_trxdir = 3;
+  gs_frontend.cpp:235: snapshot.texclut = m_texclut;
+  gs_frontend.cpp:240: snapshot.bitbltbuf = m_bitbltbuf;
+  gs_frontend.cpp:241: snapshot.trxpos = m_trxpos;
+  gs_frontend.cpp:242: snapshot.trxreg = m_trxreg;
+  gs_frontend.cpp:244: snapshot.trxdir = transfer.direction;
+  gs_frontend.cpp:314: entry.bitbltbuf = m_bitbltbuf;
+[ps2_gif_arbiter.cpp]
+  ps2_gif_arbiter.cpp:18: // FLG=3 ("disabled" in the GS manual) behaves exactly like IMAGE: NLOOP qwords of image data.
+[GS.cpp]
+  GS.cpp:549: // Seed an open A+D tag (nloop=0, EOP clear): closePacketGifTag adds the true
+  GS.cpp:550: // appended qword count, so a pre-set nloop would double-count. Open variant
+  GS.cpp:558: const uint64_t bitbltbuf =
+  GS.cpp:562: const uint64_t trxpos =
+  GS.cpp:565: const uint64_t trxreg =
+  GS.cpp:575: writeGuestU64(rdram, runtime, addr, bitbltbuf);
+  GS.cpp:576: writeGuestU64(rdram, runtime, addr + 8u, static_cast<uint64_t>(GS_REG_BITBLTBUF));
+  GS.cpp:578: writeGuestU64(rdram, runtime, addr, trxpos);
+  GS.cpp:579: writeGuestU64(rdram, runtime, addr + 8u, static_cast<uint64_t>(GS_REG_TRXPOS));
+  GS.cpp:581: writeGuestU64(rdram, runtime, addr, trxreg);
+  GS.cpp:582: writeGuestU64(rdram, runtime, addr + 8u, static_cast<uint64_t>(GS_REG_TRXREG));
+  GS.cpp:585: writeGuestU64(rdram, runtime, addr + 8u, static_cast<uint64_t>(GS_REG_TRXDIR));
+  GS.cpp:684: // libgraph passes the base pointer straight into BITBLTBUF, in 64-word block units.
+  GS.cpp:751: uint64_t bitbltbuf = (static_cast<uint64_t>(sbp & 0x3FFFu) << 0) |
+[GS.h]
+[ps2_runtime.cpp] copyLatchedHostPresentationFrame:
+  481: if (!rt->gs().copyLatchedHostPresentationFrame(s_scratch,
+
+================================================================================================
+3. gs_cache TESTS AND ENVIRONMENT VARIABLES
+================================================================================================
+  CMakeLists.txt  3166 bytes  2026-11-24 15:56
+  gs_clut_cache_tests.cpp  9837 bytes  2026-11-24 15:56
+  gs_memory_cache_tests.cpp  5565 bytes  2026-11-26 11:11
+  gs_test_support.h  6813 bytes  2026-11-24 15:56
+  gs_texture_cache_tests.cpp  7489 bytes  2026-11-24 15:56
+PS2X_* environment variables read by the GS/runtime sources: PS2X_DUMP_GS_TEXTURE_PREFIX PS2X_DUMP_PRESENTATION_PREFIX PS2X_GS_ASYNC PS2X_GS_STATS PS2X_GS_THREADS PS2X_PERF_LOG PS2X_TRACE_DISPATCH PS2X_TRACE_GS_DRAW_STATES PS2X_TRACE_GS_TEXEL_SAMPLES PS2X_TRACE_GS_TRANSFERS
+
+================================================================================================
+4. EARLIER CAPTURES AND PROBE LOGS
+================================================================================================
+Artifact folder: C:\Users\iotab\.copilot\session-state\d4ab1965-8450-4cab-be38-1811a63cceb0\files
+Files in the folder: 242 (newest 40 listed)
+  display_register_check2_stdout.log                    3035027 bytes  2026-12-02 19:13
+  display_register_check2_output_fbp112_tick1800.png        96026 bytes  2026-12-02 19:10
+  display_register_check2_output_fbp112_tick1800.ppm       685071 bytes  2026-12-02 19:04
+  display_register_check2_stderr.log                       2939 bytes  2026-12-02 19:04
+  display_register_check2_source2_fbp112_tick1800.ppm       685071 bytes  2026-12-02 19:04
+  display_register_check2_source1_fbp112_tick1800.ppm       685071 bytes  2026-12-02 19:04
+  display_register_check_stdout.log                        3670 bytes  2026-12-02 19:03
+  display_register_check_stderr.log                        1088 bytes  2026-12-02 19:03
+  runner_transfer_all_stdout.log                         753368 bytes  2026-12-02 19:00
+  runner_transfer_all_stderr.log                           3381 bytes  2026-12-02 19:00
+  runner_transfer_trace_stdout.log                       767327 bytes  2026-12-02 18:58
+  runner_transfer_trace_stderr.log                         2584 bytes  2026-12-02 18:58
+  title_frame2_output_fbp112_tick1800.ppm                685071 bytes  2026-12-02 18:58
+  title_frame2_source2_fbp112_tick1800.ppm               685071 bytes  2026-12-02 18:58
+  title_frame2_source1_fbp112_tick1800.ppm               685071 bytes  2026-12-02 18:58
+  title_frame_source2_fbp112_tick1800.png                102257 bytes  2026-12-02 18:54
+  title_frame_source1_fbp112_tick1800.png                102537 bytes  2026-12-02 18:54
+  title_frame_output_fbp112_tick1800.png                 112265 bytes  2026-12-02 18:54
+  runner_frame_dump_stdout.log                           755902 bytes  2026-12-02 18:54
+  title_frame_output_fbp112_tick1800.ppm                 685071 bytes  2026-12-02 18:54
+  runner_frame_dump_stderr.log                             2581 bytes  2026-12-02 18:54
+  title_frame_source2_fbp112_tick1800.ppm                685071 bytes  2026-12-02 18:54
+  title_frame_source1_fbp112_tick1800.ppm                685071 bytes  2026-12-02 18:54
+  title_texture_13233_alpha_preview.png                    3283 bytes  2026-12-02 18:50
+  title_texture_13233_preview.png                         28565 bytes  2026-12-02 18:50
+  title_texture_12897_alpha_preview.png                     112 bytes  2026-12-02 18:50
+  title_texture_12897_preview.png                           175 bytes  2026-12-02 18:50
+  title_texture_12705_alpha_preview.png                    2495 bytes  2026-12-02 18:50
+  title_texture_12705_preview.png                         14292 bytes  2026-12-02 18:50
+  title_texture_12641_alpha_preview.png                     143 bytes  2026-12-02 18:50
+  title_texture_12641_preview.png                           271 bytes  2026-12-02 18:50
+  title_texture_12385_alpha_preview.png                    1022 bytes  2026-12-02 18:50
+  title_texture_12385_preview.png                          3293 bytes  2026-12-02 18:50
+  title_texture_12129_alpha_preview.png                     143 bytes  2026-12-02 18:50
+  title_texture_12129_preview.png                           271 bytes  2026-12-02 18:50
+  title_texture_10240_alpha_preview.png                    1805 bytes  2026-12-02 18:50
+  title_texture_10240_preview.png                         10649 bytes  2026-12-02 18:50
+  runner_texture_dump2_stdout.log                        762716 bytes  2026-12-02 18:50
+  title_texture_10240.ppm                                 98319 bytes  2026-12-02 18:49
+  title_texture_10240_alpha.pgm                           32783 bytes  2026-12-02 18:49
+  [copied] guest_frame.png
+  [copied] guest_frame_after_enter.png
+  [copied] guest_frame_after_select.png
+  [copied] guest_frame_after_x.png
+  [copied] key_down_cross.png
+  [copied] title_texture_3584.ppm
+  [copied] title_texture_7168.ppm
+  [head/tail saved] runner_texture_probe_stderr.log  (2225 bytes in the original)
+  [head/tail saved] runner_transition_trace_stderr.log  (5476 bytes in the original)
+
+================================================================================================
+5. IDENTITIES
+================================================================================================
+Runner: D:\Games\MarkOfKriRecomp\external\PS2Recomp\out\build_full_table_20261129_103036\ps2xRuntime\Release\ps2EntryRunner.exe
+  size 86695936  modified 12/02/2026 19:03:12  SHA256 A1BA40E077EA50F0E160FE9AE1ED6BFAA7AE029F9864A1F7977D1170B39D3379
+  cache CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026
+  cache MARK_OF_KRI_FULL_GENERATED_TABLE:BOOL=ON
+  cache PS2X_ENABLE_AGRESSIVE_LOGS:BOOL=ON
+Running ps2EntryRunner processes (left untouched): 0
+
+================================================================================================
+RESULT
+================================================================================================
+Collected without changing anything. Next step: write the temporary env-gated capture (marker-based, backed up, removed afterwards) against the exact code in source\ps2xRuntime.
+End time: 12/03/2026 03:09:28
+Estimated duration: 1-2 minutes
+Actual duration: 0.7 seconds
