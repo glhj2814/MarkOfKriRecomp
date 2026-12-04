@@ -1,0 +1,1049 @@
+========== PHASE 1AY UI SERVER BOUNDARY AUDIT ==========
+STARTED: 12/04/2026 07:03:45
+MODE: READ_ONLY_BOUNDED_SOURCE_REVIEW
+SOURCE_EXECUTION: NONE
+PROCESS_LAUNCHES: NONE
+SOURCE_MODIFICATIONS: NONE
+ACL_CHANGES: NONE
+ACCOUNT_CHANGES: NONE
+ESTIMATED_DURATION: 1-3 minutes
+RUNTIME_ROOT: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0
+
+========== SOURCE FILE IDENTITIES ==========
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+SIZE_BYTES: 26075
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+LINE_COUNT: 508
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\agents.py
+SIZE_BYTES: 21708
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: 1868DA162C6178FF3065E438DA8E49D5BEE3D643826E173930720F4E50DE9E09
+LINE_COUNT: 424
+
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+SIZE_BYTES: 69199
+LAST_WRITE: 12/04/2026 01:48:39
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+LINE_COUNT: 1531
+
+========== SERVER IMPORTS / REQUEST SECURITY / ROUTING ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+REQUESTED_LINES: 1-190
+    1: #!/usr/bin/env python3
+    2: """The server of colibri's chat UI: serves index.html and passes the API calls
+    3: through to a colibri gateway (`coli serve`), so the page and the API share one
+    4: origin (the gateway sends no CORS headers). Standard library only.
+    5: 
+    6:     python3 ui/server.py [--port 8790] [--backend http://127.0.0.1:8000]
+    7:     coli ui                       (the same, the backend `coli serve`'s default)
+    8: 
+    9: Besides the proxy it answers /agents (ui/agents.py: a coding agent opened in a
+   10: new terminal window, pointed at colibri) and /v1/responses (ui/responses_shim.py:
+   11: the Responses API over the gateway's chat API, for agents that speak only that).
+   12: /web/ is the chat's web search (ui/web.py: SearXNG with --searx, else DuckDuckGo).
+   13: /models/ is the Models page (ui/models.py): in this process when the gateway is on
+   14: this machine, else a models service on the engine's machine (--models-backend);
+   15: with neither it answers 404 and the page says the feature is not available.
+   16: 
+   17: Streams (chat in SSE) are passed through chunk by chunk. A confirmed client reset
+   18: or failed response write closes upstream. A client that only closes its request
+   19: write side can still read its response."""
+   20: import argparse, hmac, ipaddress, json, os, secrets, sys, time, urllib.parse
+   21: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+   22: 
+   23: sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+   24: import agents, docs, responses_shim, web   # noqa: E402
+   25: 
+   26: HERE = os.path.dirname(os.path.abspath(__file__))
+   27: PROXIED = ("/v1/", "/health", "/profile", "/experts", "/power")
+   28: MODELS = "/models/"   # the Models page: what fits this machine, search, download and switch models
+   29: HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "host", "content-length"}
+   30: LOOPBACK = ("127.0.0.1", "localhost", "::1")
+   31: SESSION_COOKIE = "coli_ui_session"
+   32: 
+   33: 
+   34: def host_name(value):
+   35:     """the name in a Host header, lower case: `name`, `name:port`, `ipv4:port` or `[ipv6]:port`"""
+   36:     value = (value or "").strip().lower()
+   37:     if value.startswith("["):
+   38:         return value[1:].split("]", 1)[0]
+   39:     if value.count(":") == 1:
+   40:         return value.rsplit(":", 1)[0]
+   41:     return value
+   42: 
+   43: 
+   44: class Handler(BaseHTTPRequestHandler):
+   45:     protocol_version = "HTTP/1.1"
+   46:     backend = None
+   47:     models_backend = None   # a models service elsewhere (--models-backend)
+   48:     models = None           # ui/models.py in this process (the gateway is on this machine)
+   49:     port = 8790
+   50:     bind_host = "127.0.0.1"  # what this server listens on (--host)
+   51:     allowed_hosts = ()       # more Host names the API paths accept (--allowed-host)
+   52:     allow_remote = False     # let a peer on another machine use the page-only routes (--allow-remote-ui)
+   53:     api_key = ""             # gateway API key (COLI_API_KEY); never sent to the browser (#2063)
+   54:     session_token = secrets.token_urlsafe(32)   # per-process HttpOnly cookie token for local dashboard loads
+   55: 
+   56:     def _gateway_key(self):
+   57:         if self.api_key:
+   58:             return self.api_key
+   59:         if self.models is not None and self.backend and (self.backend.hostname or "").lower() in LOOPBACK:
+   60:             try:
+   61:                 return (self.models.gateway_proc() or {}).get("key") or ""
+   62:             except Exception:   # noqa: BLE001
+   63:                 return ""
+   64:         return ""
+   65: 
+   66:     def _cookie_value(self, name):
+   67:         raw = self.headers.get("Cookie") or ""
+   68:         for part in raw.split(";"):
+   69:             k, sep, v = part.strip().partition("=")
+   70:             if sep and k.strip() == name:
+   71:                 return v.strip()
+   72:         return ""
+   73: 
+   74:     def _session_auth_header(self):
+   75:         """Loopback-only session cookie -> gateway Bearer header (#2063). Keeps the real API
+   76:         key out of browser JS/storage while letting the bundled local dashboard talk to an
+   77:         API-key-protected gateway on this machine. Never overrides explicit credentials and
+   78:         never grants access to remote peers or cross-site origins."""
+   79:         if self.headers.get("Authorization") or self.headers.get("x-api-key"):
+   80:             return None
+   81:         if not self._peer_local():
+   82:             return None
+   83:         if host_name(self.headers.get("Host")) not in LOOPBACK:
+   84:             return None
+   85:         origin = self.headers.get("Origin")
+   86:         if origin is not None:
+   87:             try:
+   88:                 o = urllib.parse.urlparse(origin)
+   89:             except ValueError:
+   90:                 return None
+   91:             if (o.hostname or "").lower() not in LOOPBACK:
+   92:                 return None
+   93:             if o.netloc.lower() != (self.headers.get("Host") or "").strip().lower():
+   94:                 return None
+   95:         tok = self._cookie_value(SESSION_COOKIE)
+   96:         if not tok or not self.session_token or not hmac.compare_digest(tok, self.session_token):
+   97:             return None
+   98:         key = self._gateway_key()
+   99:         return ("Bearer " + key) if key else None
+  100: 
+  101:     def _json(self, code, obj):
+  102:         b = json.dumps(obj).encode()
+  103:         self.send_response(code)
+  104:         self.send_header("Content-Type", "application/json")
+  105:         self.send_header("Content-Length", str(len(b)))
+  106:         self.send_header("Cache-Control", "no-store")
+  107:         self.end_headers()
+  108:         self.wfile.write(b)
+  109: 
+  110:     def _peer_local(self):
+  111:         """the caller is on this machine: its address, which a client cannot choose, and not a header"""
+  112:         try:
+  113:             ip = ipaddress.ip_address(str(self.client_address[0]).split("%")[0])
+  114:             if ip.version == 6 and ip.ipv4_mapped:
+  115:                 ip = ip.ipv4_mapped
+  116:             return ip.is_loopback
+  117:         except (ValueError, IndexError, TypeError):
+  118:             return False
+  119: 
+  120:     def _local_ok(self, post):
+  121:         """/agents only for this page: its own Host and Origin (no DNS rebinding, no other site),
+  122:         and on a POST a header of its own, which a page elsewhere cannot send without a CORS
+  123:         preflight this server never grants. The caller must also be on this machine: those
+  124:         headers are the caller's to write, so once the server listens beyond loopback a remote
+  125:         client sends them too (--allow-remote-ui lifts this, for a UI reached through Docker's
+  126:         port mapping or a reverse proxy, where the peer is not loopback)"""
+  127:         if not (self.allow_remote or self._peer_local()):
+  128:             self.log_error("page-only route refused for %s: this server answers only a caller on this machine "
+  129:                            "(--allow-remote-ui, or COLI_UI_ALLOW_REMOTE=1, lifts it)", self.client_address[0])
+  130:             return False
+  131:         hosts = {"127.0.0.1:%d" % self.port, "localhost:%d" % self.port}
+  132:         if self.headers.get("Host") not in hosts:
+  133:             return False
+  134:         origin = self.headers.get("Origin")
+  135:         if origin is not None and origin not in {"http://" + h for h in hosts}:
+  136:             return False
+  137:         if post and (self.headers.get("X-Colibri-UI") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+  138:             return False
+  139:         return True
+  140: 
+  141:     def _api_host_ok(self):
+  142:         """DNS-rebinding guard for the paths this server passes on to the gateway. The gateway
+  143:         refuses a Host that is not loopback, but it sees only the Host this proxy writes (the
+  144:         client's is dropped, see HOP), so without this a page on another site that re-points its
+  145:         name at 127.0.0.1 reaches the gateway through the UI port. Applies only to a server bound
+  146:         to this machine: once it listens on 0.0.0.0 or a LAN address the exposure is already
+  147:         chosen, as in the gateway's own guard."""
+  148:         if (self.bind_host or "").strip("[]").lower() not in LOOPBACK:
+  149:             return True
+  150:         name = host_name(self.headers.get("Host"))
+  151:         return name in LOOPBACK or name in self.allowed_hosts or "*" in self.allowed_hosts
+  152: 
+  153:     def _origin_ok(self):
+  154:         """A page on another site can POST to the API paths without a preflight, and this proxy drops
+  155:         the Origin before the gateway could look at it. So a request that names an Origin runs only
+  156:         for this machine's names, this request's own Host or one added with --allowed-host."""
+  157:         origin = self.headers.get("Origin")
+  158:         if origin is None:
+  159:             return True
+  160:         try:
+  161:             name = (urllib.parse.urlparse(origin).hostname or "").lower()
+  162:         except ValueError:
+  163:             return False
+  164:         return bool(name) and (name == host_name(self.headers.get("Host")) or name in LOOPBACK
+  165:                                or name in self.allowed_hosts or "*" in self.allowed_hosts)
+  166: 
+  167:     def _origin_refused(self):
+  168:         origin = self.headers.get("Origin")
+  169:         self.close_connection = True   # a body may be unread
+  170:         self._json(403, {"error": "Origin %r not allowed. Add its host with --allowed-host (or COLI_ALLOWED_HOSTS) "
+  171:                                   "if a page there should call this server." % origin})
+  172: 
+  173:     def _host_refused(self):
+  174:         name = host_name(self.headers.get("Host"))
+  175:         self.close_connection = True   # a body may be unread
+  176:         self._json(403, {"error": "Host header %r not allowed. Add it with --allowed-host %s (or COLI_ALLOWED_HOSTS), "
+  177:                                   "or --allowed-host '*' to accept any host when the UI is reached by a name it "
+  178:                                   "cannot predict." % (name, name)})
+  179: 
+  180:     def _agents(self, path):
+  181:         post = self.command == "POST"
+  182:         if not self._local_ok(post):
+  183:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  184:         if path == "/agents" and not post:
+  185:             return self._json(200, agents.detect())
+  186:         if path == "/agents/refresh" and post:
+  187:             return self._json(200, agents.detect(force=True))
+  188:         if path == "/agents/launch" and post:
+  189:             n = int(self.headers.get("Content-Length") or 0)
+  190:             if n <= 0 or n > 4096:
+
+========== SERVER ARGUMENTS / BIND / LIFECYCLE ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+REQUESTED_LINES: 390-510
+  390: 
+  391:         def gone():
+  392:             while h:
+  393:                 r = k32.WaitForSingleObject(h, 1000)
+  394:                 if r == 0:   # WAIT_OBJECT_0: it ended
+  395:                     return
+  396:                 if r != 0x102:   # not WAIT_TIMEOUT: the wait failed, its pid decides
+  397:                     break
+  398:             while _pid_runs(pid):   # no handle (gone already, or not ours to wait on)
+  399:                 time.sleep(1)
+  400:         return gone
+  401: 
+  402:     def gone():
+  403:         while os.getppid() == pid:
+  404:             time.sleep(1)
+  405:     return gone
+  406: 
+  407: 
+  408: def _pid_runs(pid):
+  409:     """Windows: the process pid still runs (a handle with the least access, its exit code)"""
+  410:     import ctypes
+  411:     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+  412:     k32.OpenProcess.restype = ctypes.c_void_p
+  413:     k32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+  414:     k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+  415:     h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+  416:     if not h:
+  417:         return False
+  418:     code = ctypes.c_uint32(0)
+  419:     ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+  420:     k32.CloseHandle(h)
+  421:     return bool(ok) and code.value == 259   # STILL_ACTIVE
+  422: 
+  423: 
+  424: def main():
+  425:     ap = argparse.ArgumentParser()
+  426:     ap.add_argument("--port", type=int, default=8790)
+  427:     ap.add_argument("--host", default="127.0.0.1")
+  428:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+  429:                     help="the colibri gateway (coli serve)")
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  431:                     help="the models service on the engine's machine (python3 ui/models.py there), "
+  432:                          "when the gateway is elsewhere")
+  433:     ap.add_argument("--models-dir", action="append", default=[],
+  434:                     help="where models are, for the Models page (default: colibri's own folder)")
+  435:     ap.add_argument("--searx", default=os.environ.get("COLIBRI_SEARX", ""),
+  436:                     help="a SearXNG instance for web search (default: DuckDuckGo's HTML results)")
+  437:     ap.add_argument("--allowed-host", action="append",
+  438:                     default=[h.strip() for h in os.environ.get("COLI_ALLOWED_HOSTS", "").split(",") if h.strip()],
+  439:                     help="a Host name the gateway's API paths accept besides loopback, for a UI reached through a "
+  440:                          "reverse proxy or a tunnel name (repeatable; or COLI_ALLOWED_HOSTS; '*' accepts any)")
+  441:     ap.add_argument("--allow-remote-ui", action="store_true",
+  442:                     default=os.environ.get("COLI_UI_ALLOW_REMOTE") == "1",
+  443:                     help="let a caller on another machine use the page-only routes (/agents, /models, /web, "
+  444:                          "/doc/extract): they download and switch models and open agents, and are answered "
+  445:                          "only to this machine unless this is set (or COLI_UI_ALLOW_REMOTE=1)")
+  446:     ap.add_argument("--exit-with-parent", type=int, default=0, metavar="PID",
+  447:                     help="exit when the process PID (`coli web`, this UI's parent) ends, however it ends "
+  448:                          "(coli stop, Ctrl-C, a crash)")
+  449:     ap.add_argument("--exit-with-stdin", action="store_true",
+  450:                     help="exit when stdin closes (an older `coli web`; on Windows: when the parent ends)")
+  451:     a = ap.parse_args()
+  452:     if a.exit_with_parent or a.exit_with_stdin:
+  453:         import threading
+  454:         if a.exit_with_parent or os.name == "nt":
+  455:             # No read of stdin: on Windows a read that waits on the pipe holds it, and what else
+  456:             # touches that pipe waits with it, a child process that inherits it among them.
+  457:             gone = _parent_watch(a.exit_with_parent or os.getppid())
+  458:         else:
+  459:             def gone():
+  460:                 try:
+  461:                     while sys.stdin.read(4096):
+  462:                         pass
+  463:                 except (OSError, ValueError):
+  464:                     pass
+  465: 
+  466:         def watch():
+  467:             gone()
+  468:             # `coli web` is gone. The Models page may have stopped it to start the gateway on
+  469:             # another model (models.LIFE): then this UI follows the new gateway's process instead
+  470:             life = getattr(Handler.models, "LIFE", None) or {}
+  471:             while life.get("switching") or life.get("pid"):
+  472:                 if not life.get("switching") and not _alive(life["pid"]):
+  473:                     break
+  474:                 time.sleep(1)
+  475:             os._exit(0)
+  476:         threading.Thread(target=watch, daemon=True).start()
+  477:     web.SEARX = a.searx
+  478:     Handler.backend = urllib.parse.urlparse(a.backend)
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  480:     Handler.port = a.port
+  481:     Handler.bind_host = a.host
+  482:     Handler.allowed_hosts = tuple(h.strip().lower() for h in a.allowed_host if h and h.strip())
+  483:     if "*" in Handler.allowed_hosts:
+  484:         print("WARNING: --allowed-host '*' accepts ANY Host header (DNS-rebinding guard disabled)", file=sys.stderr)
+  485:     Handler.allow_remote = a.allow_remote_ui
+  486:     Handler.api_key = os.environ.get("COLI_API_KEY") or ""
+  487:     Handler.session_token = secrets.token_urlsafe(32)
+  488:     if a.allow_remote_ui and a.host.strip("[]").lower() not in LOOPBACK:
+  489:         print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+  490:               "open agents here, with no key" % (a.host, a.port), file=sys.stderr)
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+  492:         try:   # the gateway is on this machine: the Models page is served from here
+  493:             import models
+  494:             models.start(a.backend, a.models_dir)
+  495:             Handler.models = models
+  496:         except Exception as e:   # noqa: BLE001 - a tree without colibri's setup modules: no Models page
+  497:             print("colibri UI: no Models page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+  498:     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+  499:     srv.daemon_threads = True
+  500:     print("colibri UI: http://%s:%d  (the gateway: %s)" % (a.host, a.port, a.backend), flush=True)
+  501:     try:
+  502:         srv.serve_forever()
+  503:     except KeyboardInterrupt:
+  504:         pass
+  505: 
+  506: 
+  507: if __name__ == "__main__":
+  508:     main()
+
+========== AGENT MODULE IMPORTS / HELPERS ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\agents.py
+REQUESTED_LINES: 1-90
+    1: """The coding agents this machine has, and one of them opened in a new terminal window already
+    2: pointed at colibri: the "Agenti" card in the UI's Settings. Standard library only.
+    3: 
+    4: Windows agents are found on the user's own PATH, read from the registry through PowerShell
+    5: (a process that WSL starts does not see a PATH the user changed later), and open in a cmd
+    6: window; WSL agents open in a wsl.exe window. The UI runs in WSL or on Windows itself (coli ui
+    7: from a Windows prompt, the desktop window): there WSL's agents are found and opened through
+    8: wsl.exe in its default distribution, whose home this process writes through the
+    9: wsl.localhost share. Each gets colibri through its own options and environment, never by
+   10: rewriting the user's settings. The exception is pi, whose providers live
+   11: only in ~/.pi/agent/models.json: there the provider that points at colibri gets the server's
+   12: model added (the file copied aside first, nothing else in it touched).
+   13: 
+   14: Safety: server.py answers on 127.0.0.1 only and checks Host, Origin and a header of its own
+   15: before it calls launch(). launch() takes an agent from the list below, a model the colibri
+   16: server lists, a folder that exists and an API key of plain characters; nothing from the
+   17: request reaches a command line unchecked, and the scripts it writes go to directories of
+   18: this user's own."""
+   19: import json, os, re, shutil, subprocess, threading, time, urllib.request
+   20: 
+   21: AGENTS = [
+   22:     {"id": "pi", "name": "Pi"},
+   23:     {"id": "codex", "name": "Codex"},
+   24:     {"id": "claude", "name": "Claude Code"},
+   25:     {"id": "opencode", "name": "opencode"},
+   26:     {"id": "openclaw", "name": "OpenClaw"},
+   27:     {"id": "hermes", "name": "Hermes"},
+   28: ]
+   29: WIRED = {"pi", "codex", "claude", "opencode", "openclaw", "hermes"}   # the ones launch() knows how to point at colibri
+   30: MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+   31: KEY_RE = re.compile(r"^[A-Za-z0-9._-]{0,200}$")
+   32: WINDIR_RE = re.compile(r"^[A-Za-z]:\\[^\"%&|<>^!\r\n]*$")   # nothing cmd would read as syntax
+   33: ON_WIN = os.name == "nt"   # the UI on Windows itself: WSL only through wsl.exe
+   34: _cache = {"t": 0.0, "v": None}
+   35: _lock = threading.Lock()
+   36: _last_launch = [0.0]
+   37: 
+   38: 
+   39: def _cwd():
+   40:     return None if ON_WIN else ("/mnt/c" if os.path.isdir("/mnt/c") else None)
+   41: 
+   42: 
+   43: def _run(cmd, timeout=20):
+   44:     try:
+   45:         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+   46:                            cwd=_cwd(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL)
+   47:         return r.stdout
+   48:     except (OSError, subprocess.SubprocessError):
+   49:         return ""
+   50: 
+   51: 
+   52: def _wslpath(p, to_unix=True):
+   53:     """a Windows path as this process opens it, or (to_unix=False) the other way; on Windows
+   54:     itself both are the path"""
+   55:     if ON_WIN:
+   56:         return p or None
+   57:     out = _run(["wslpath", "-u" if to_unix else "-w", p], 10).strip()
+   58:     return out or None
+   59: 
+   60: 
+   61: _PS = r"""
+   62: [Console]::OutputEncoding = [Text.Encoding]::UTF8
+   63: $m = [Environment]::GetEnvironmentVariable('Path','Machine'); $u = [Environment]::GetEnvironmentVariable('Path','User')
+   64: $env:Path = "$m;$u"
+   65: $r = @{}
+   66: foreach ($n in 'pi','codex','claude','opencode','openclaw','hermes') {
+   67:   foreach ($x in '.exe','.cmd') { $c = Get-Command "$n$x" -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $r[$n] = $c.Source; break } }
+   68: }
+   69: [pscustomobject]@{ path = $env:Path; home = $env:USERPROFILE; temp = $env:TEMP; found = $r } | ConvertTo-Json -Compress
+   70: """
+   71: 
+   72: 
+   73: def _detect_windows():
+   74:     if not shutil.which("powershell.exe"):
+   75:         return None
+   76:     out = _run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PS], 30)
+   77:     try:
+   78:         return json.loads(out.strip().splitlines()[-1])
+   79:     except (ValueError, IndexError):
+   80:         return None
+   81: 
+   82: 
+   83: # an interactive login shell: the user's PATH as a terminal has it (nvm, ~/.local/bin), and an
+   84: # alias where an installer left one (claude's ~/.claude/local)
+   85: # (no double quotes: on Windows it is one argument of wsl.exe's command line)
+   86: _WSL_FIND = ("for a in pi codex claude opencode openclaw hermes; do p=$(type -P $a) || "
+   87:              "{ p=${BASH_ALIASES[$a]}; p=${p%% *}; p=${p/#\\~/$HOME}; test -x ${p:-/nonexistent} || p=; }; "
+   88:              "test ${#p} -gt 0 && echo COLI_AGENT $a=$p; done; "
+   89:              "echo COLI_HOME=$HOME; echo COLI_DISTRO=$WSL_DISTRO_NAME; echo COLI_SHARE=$(wslpath -w /)")
+   90: 
+
+========== AGENT LAUNCH DISPATCH / WINDOWS / WSL ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\agents.py
+REQUESTED_LINES: 220-430
+  220:     d = os.path.join(home_unix, ".colibri", "agents", "hermes")
+  221:     os.makedirs(d, mode=0o700, exist_ok=True)
+  222:     y = "model:\n  default: %s\n  provider: custom\n  base_url: %s\n  api_key: %s\n  context_length: %d\n" % (
+  223:         json.dumps(model), json.dumps(base_v1), json.dumps(key or "colibri"), ctx)
+  224:     with open(os.path.join(d, "config.yaml"), "w", encoding="utf-8") as f:
+  225:         f.write(y)
+  226:     return d
+  227: 
+  228: 
+  229: def _plan(agent, where, model, ctx, key, backend, ui):
+  230:     """(environment, argv after the program) that point the agent at colibri"""
+  231:     base_v1 = backend.rstrip("/") + "/v1"
+  232:     key = key or "colibri"
+  233:     out = max(1024, min(32768, ctx // 2))
+  234:     if agent == "claude":   # the gateway's /v1/messages: Anthropic's API over colibri
+  235:         env = {"ANTHROPIC_BASE_URL": backend.rstrip("/"), "ANTHROPIC_AUTH_TOKEN": key, "ANTHROPIC_MODEL": model,
+  236:                "ANTHROPIC_SMALL_FAST_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+  237:                "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+  238:                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"}
+  239:         return env, []
+  240:     if agent == "opencode":   # a provider of its own in the environment, the user's config untouched
+  241:         conf = {"provider": {"colibri-ui": {"npm": "@ai-sdk/openai-compatible", "name": "colibri",
+  242:                                             "options": {"baseURL": base_v1, "apiKey": key},
+  243:                                             "models": {model: {"name": model, "limit": {"context": ctx, "output": out}}}}},
+  244:                 "model": "colibri-ui/" + model}
+  245:         return {"OPENCODE_CONFIG_CONTENT": json.dumps(conf, separators=(",", ":"))}, ["-m", "colibri-ui/" + model]
+  246:     if agent == "codex":   # Codex speaks only the Responses API: server.py translates it to colibri's chat API
+  247:         prov = '{name="colibri",base_url="%s/v1",env_key="COLIBRI_API_KEY",wire_api="responses"}' % ui.rstrip("/")
+  248:         return {"COLIBRI_API_KEY": key}, ["-c", "model_provider=colibri_ui", "-c", "model_providers.colibri_ui=" + prov,
+  249:                                           "-c", "model_context_window=%d" % ctx, "-m", model]
+  250:     if agent in ("pi", "openclaw", "hermes"):
+  251:         return {}, None   # filled by launch(): they need files of their own
+  252:     raise ValueError("agent not wired")
+  253: 
+  254: 
+  255: def launch(agent, model, folder, key, backend, ui):
+  256:     """Open `agent` in a new terminal window, pointed at colibri's `backend` with `model`, in
+  257:     `folder` (a Windows path). Returns (ok, message)."""
+  258:     if time.time() - _last_launch[0] < 2:
+  259:         return False, "un momento: un agente si sta giÃ  aprendo"
+  260:     info = detect()
+  261:     a = next((x for x in info["agents"] if x["id"] == agent), None)
+  262:     if not a:
+  263:         return False, "agente sconosciuto"
+  264:     if not a["installed"]:
+  265:         return False, "%s non Ã¨ installato su questa macchina" % a["name"]
+  266:     if not a["wired"]:
+  267:         return False, "%s Ã¨ installato, ma non so ancora collegarlo a colibri da qui" % a["name"]
+  268:     if not isinstance(model, str) or not MODEL_RE.match(model):
+  269:         return False, "nome del modello non valido"
+  270:     if not isinstance(key, str) or not KEY_RE.match(key):
+  271:         return False, "chiave API non valida (solo lettere, cifre, punto, trattino e trattino basso)"
+  272:     models = _models(backend)
+  273:     if model not in models:
+  274:         return False, "il server colibri non ha il modello %s" % model
+  275:     ctx = models[model]
+  276:     if not isinstance(folder, str) or not WINDIR_RE.match(folder):
+  277:         return False, "cartella non valida (un percorso Windows, es. C:\\Users\\nome\\progetto)"
+  278:     hfolder = _wslpath(folder)   # as this process opens it
+  279:     if not hfolder or not os.path.isdir(hfolder):
+  280:         return False, "la cartella %s non esiste" % folder
+  281:     wsl = info.get("wsl") or {}
+  282:     ufolder = None
+  283:     if a["where"] == "wsl":   # as WSL has it
+  284:         ufolder = _wsl_path_of(wsl, folder) if ON_WIN else hfolder
+  285:         if not ufolder:
+  286:             return False, "WSL non trova la cartella %s" % folder
+  287:         url = ui if agent == "codex" else backend   # the one the agent talks to (_plan)
+  288:         if ON_WIN and not _wsl_reaches(wsl, url):
+  289:             return False, ("%s Ã¨ in WSL, ma da WSL %s non si raggiunge: colibri gira su Windows e WSL non vede "
+  290:                            "il suo 127.0.0.1. Con networkingMode=mirrored in %%USERPROFILE%%\\.wslconfig "
+  291:                            "(poi wsl --shutdown) WSL lo vede" % (a["name"], url))
+  292:     env, argv = _plan(agent, a["where"], model, ctx, key, backend, ui)
+  293:     # the agent's home: as the agent has it, and as this process writes its files
+  294:     if a["where"] == "windows":
+  295:         home_a = info["win"].get("home")
+  296:         home_h = _wslpath(home_a or "")
+  297:     else:
+  298:         home_a = wsl.get("home") or (None if ON_WIN else os.path.expanduser("~"))
+  299:         home_h = _wsl_host(wsl, home_a) if home_a else None
+  300:     if agent in ("pi", "openclaw", "hermes") and not (home_a and home_h):
+  301:         return False, "non trovo la cartella home"
+  302:     if agent == "pi":
+  303:         mj = os.path.join(home_h, ".pi", "agent", "models.json")
+  304:         prov = _pi_provider(mj, backend.rstrip("/") + "/v1", model, ctx, key)
+  305:         argv = ["--provider", prov, "--model", model]
+  306:     elif agent in ("openclaw", "hermes"):
+  307:         base_v1 = backend.rstrip("/") + "/v1"
+  308:         if agent == "openclaw":
+  309:             _openclaw_profile(home_h, base_v1, model, ctx, key)
+  310:             env, argv = {"DO_NOT_TRACK": "1"}, ["--profile", "colibri", "chat"]
+  311:         else:
+  312:             d = _hermes_home(home_h, base_v1, model, ctx, key)
+  313:             env = {"HERMES_HOME": home_a.rstrip("/") + "/.colibri/agents/hermes" if a["where"] == "wsl"
+  314:                    else (_wslpath(d, to_unix=False) or d)}
+  315:             argv = []
+  316:     title = "colibri - " + a["name"]
+  317:     banner = "colibri: %s con %s su %s" % (a["name"], model, backend)
+  318:     if a["where"] == "windows":
+  319:         ok, msg = _open_windows(agent, a["path"], argv, env, folder, title, banner, info["win"])
+  320:     else:
+  321:         ok, msg = _open_wsl(agent, a["path"], argv, env, ufolder, title, banner, info["win"], wsl)
+  322:     if ok:
+  323:         _last_launch[0] = time.time()
+  324:     return ok, msg
+  325: 
+  326: 
+  327: def _win_dir(win):
+  328:     """(the Windows folder for the scripts, its WSL path), or (None, None)"""
+  329:     temp = win.get("temp")
+  330:     utemp = _wslpath(temp) if temp else None
+  331:     if not utemp:
+  332:         return None, None
+  333:     d = os.path.join(utemp, "colibri-agents")
+  334:     os.makedirs(d, exist_ok=True)
+  335:     return _wslpath(d, to_unix=False), d
+  336: 
+  337: 
+  338: def _start(win, agent, title, command):
+  339:     """a new console window running `command` (a Windows command line): through a .cmd of its
+  340:     own, since `start` takes its title only in quotes, which a command line WSL builds does
+  341:     not carry through to cmd.exe"""
+  342:     wd, d = _win_dir(win)
+  343:     if not d:
+  344:         return False, "non trovo la cartella temporanea di Windows"
+  345:     opener = os.path.join(d, agent + "-open.cmd")
+  346:     with open(opener, "w", encoding="utf-8", newline="\r\n") as f:
+  347:         f.write('@echo off\nstart "%s" %s\n' % (title, command))
+  348:     w = wd + "\\" + agent + "-open.cmd"
+  349:     if not re.match(r"^[A-Za-z]:\\[A-Za-z0-9\\._-]+$", w):
+  350:         return False, "la cartella temporanea di Windows ha caratteri che non so passare a cmd.exe"
+  351:     try:
+  352:         subprocess.Popen(["cmd.exe", "/c", w], cwd=_cwd(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+  353:                          stderr=subprocess.DEVNULL, start_new_session=True)
+  354:     except OSError as e:
+  355:         return False, "non riesco ad aprire la finestra: %s" % e
+  356:     return True, None
+  357: 
+  358: 
+  359: def _open_windows(agent, path, argv, env, folder, title, banner, win):
+  360:     wd, d = _win_dir(win)
+  361:     if not d:
+  362:         return False, "non trovo la cartella temporanea di Windows"
+  363:     lines = ["@echo off", "title " + title]
+  364:     if win.get("path"):
+  365:         lines.append('set "PATH=%s;%s"' % (os.path.dirname(path.replace("\\", "/")).replace("/", "\\"), win["path"]))
+  366:     for k, v in env.items():
+  367:         lines.append('set "%s=%s"' % (k, v))
+  368:     lines += ['cd /d "%s"' % folder, "echo " + banner.replace("%", "%%"),
+  369:               'call "%s" %s' % (path, " ".join('"%s"' % x for x in argv))]
+  370:     script = os.path.join(d, agent + ".cmd")
+  371:     with open(script, "w", encoding="utf-8", newline="\r\n") as f:
+  372:         f.write("\n".join(lines) + "\n")
+  373:     ok, err = _start(win, agent, title, 'cmd.exe /k "%s\\%s.cmd"' % (wd, agent))
+  374:     return (True, "aperto in una nuova finestra") if ok else (False, err)
+  375: 
+  376: 
+  377: def _sq(s):
+  378:     return "'" + s.replace("'", "'\\''") + "'"
+  379: 
+  380: 
+  381: def _wsl_cmd(wsl):
+  382:     d = wsl.get("distro")
+  383:     return ["wsl.exe"] + (["-d", d] if d else [])
+  384: 
+  385: 
+  386: def _wsl_path_of(wsl, winpath):
+  387:     """a Windows path as WSL has it (wslpath in the distribution), or None"""
+  388:     out = _run(_wsl_cmd(wsl) + ["-e", "wslpath", "-u", winpath], 15).strip()
+  389:     return out if out.startswith("/") else None
+  390: 
+  391: 
+  392: def _wsl_reaches(wsl, url):
+  393:     """WSL reaches url's port on 127.0.0.1 (from Windows only with WSL's mirrored network)"""
+  394:     m = re.match(r"^https?://(?:127\.0\.0\.1|localhost)(?::(\d+))?(?:/|$)", url)
+  395:     if not m:
+  396:         return True
+  397:     port = m.group(1) or ("443" if url.startswith("https") else "80")
+  398:     return "ok" in _run(_wsl_cmd(wsl) + ["-e", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/%s && echo ok" % port], 15)
+  399: 
+  400: 
+  401: def _open_wsl(agent, path, argv, env, ufolder, title, banner, win, wsl):
+  402:     home = wsl.get("home") if ON_WIN else os.path.expanduser("~")
+  403:     script = (home or "").rstrip("/") + "/.cache/colibri-agents/" + agent + ".sh"   # as WSL has it
+  404:     hscript = _wsl_host(wsl, script) if home else None
+  405:     if not hscript:
+  406:         return False, "non trovo la cartella home di WSL"
+  407:     os.makedirs(os.path.dirname(hscript), mode=0o700, exist_ok=True)
+  408:     lines = ["#!/bin/bash", "printf '\\033]0;%s\\007' " + _sq(title),
+  409:              "export PATH=%s:\"$PATH\"" % _sq(os.path.dirname(path))]
+  410:     for k, v in env.items():
+  411:         lines.append("export %s=%s" % (k, _sq(v)))
+  412:     lines += ["cd %s || exit 1" % _sq(ufolder), "echo " + _sq(banner),
+  413:               " ".join([_sq(path)] + [_sq(x) for x in argv]), "exec bash -l"]
+  414:     with open(hscript, "w", encoding="utf-8", newline="\n") as f:
+  415:         f.write("\n".join(lines) + "\n")
+  416:     if ON_WIN:   # written through the share: the mode as WSL has it
+  417:         _run(_wsl_cmd(wsl) + ["-e", "chmod", "700", os.path.dirname(script), script], 15)
+  418:     else:
+  419:         os.chmod(script, 0o700)
+  420:     distro = wsl.get("distro") or os.environ.get("WSL_DISTRO_NAME") or ("" if ON_WIN else "Ubuntu")
+  421:     if not re.match(r"^[A-Za-z0-9._-]*$", distro) or not re.match(r"^[A-Za-z0-9/._-]+$", script):
+  422:         return False, "il nome della distribuzione WSL o la cartella home hanno caratteri che non so passare a cmd.exe"
+  423:     ok, err = _start(win, agent, title, "wsl.exe %s-- bash -l %s" % ("-d %s " % distro if distro else "", script))
+  424:     return (True, "aperto in una nuova finestra (WSL)") if ok else (False, err)
+
+========== MODELS API HANDLER / SERVER STARTUP ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+REQUESTED_LINES: 1375-1535
+ 1375:     return job
+ 1376: 
+ 1377: 
+ 1378: # ------------------------------------------------------------------ the API
+ 1379: def get(path, q):
+ 1380:     """(status, body) for GET /models/..."""
+ 1381:     if path == "/models/machine":
+ 1382:         return 200, MACHINE or refresh_machine()
+ 1383:     if path == "/models/catalog":
+ 1384:         inst = installed_rows()           # first: it calibrates the estimates
+ 1385:         rows = catalog_rows()
+ 1386:         return 200, {"machine": MACHINE, "eta": CAL["eta"], "cal": CAL, "catalog": rows, "installed": inst,
+ 1387:                      "best": best_per_tier(rows + [r for r in inst if r.get("tiers")]),
+ 1388:                      "in_use": gateway_model_dir(), "in_use_tier": gateway_tier(), "roots": roots(),
+ 1389:                      "can_switch": LINUX, "gguf_arches": sorted(gguf_arches())}
+ 1390:     if path == "/models/search":
+ 1391:         return 200, {"q": q.get("q", ""), "results": hf_search(q.get("q", ""))}
+ 1392:     if path == "/models/files":
+ 1393:         if not CAL["from"]:
+ 1394:             installed_rows()
+ 1395:         return 200, gguf_files(q["repo"])
+ 1396:     if path == "/models/jobs":
+ 1397:         with _jlock:
+ 1398:             return 200, {"jobs": [job_view(j) for j in sorted(JOBS.values(), key=lambda j: -j["started"])]}
+ 1399:     return 404, {"error": "not found"}
+ 1400: 
+ 1401: 
+ 1402: def post(path, b):
+ 1403:     """(status, body) for POST /models/..."""
+ 1404:     if path == "/models/machine/measure":
+ 1405:         if not gw_idle():
+ 1406:             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
+ 1407:         return 200, refresh_machine(measure=True)
+ 1408:     if path == "/models/download":
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1410:     if path == "/models/use":
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1412:     m = re.fullmatch(r"/models/jobs/([0-9a-f]+)/cancel", path)
+ 1413:     if m and m.group(1) in JOBS:
+ 1414:         JOBS[m.group(1)]["cancel"] = True
+ 1415:         return 200, {"ok": True}
+ 1416:     return 404, {"error": "not found"}
+ 1417: 
+ 1418: 
+ 1419: def handle(method, path, query, body):
+ 1420:     """one request, its errors as a status the page shows"""
+ 1421:     try:
+ 1422:         if method == "GET":
+ 1423:             return get(path, dict(urllib.parse.parse_qsl(query)))
+ 1424:         b = json.loads(body or b"{}")
+ 1425:         if not isinstance(b, dict):
+ 1426:             raise ValueError("a JSON object")
+ 1427:         return post(path, b)
+ 1428:     except (KeyError, ValueError) as e:
+ 1429:         return 400, {"error": str(e)[:400]}
+ 1430:     except RuntimeError as e:
+ 1431:         return 409, {"error": str(e)[:400]}
+ 1432:     except Exception as e:   # noqa: BLE001 - the network's, the disk's: said to the page
+ 1433:         return 502, {"error": "%s: %s" % (type(e).__name__, str(e)[:400])}
+ 1434: 
+ 1435: 
+ 1436: # ------------------------------------------------------------------ in the background
+ 1437: def warm_geometry():
+ 1438:     for r in installed():
+ 1439:         try:
+ 1440:             local_geometry(r["path"])
+ 1441:         except Exception:   # noqa: BLE001
+ 1442:             pass
+ 1443:     for e in setup_catalog.catalog():          # bytes per token for every catalog model, once
+ 1444:         if e.modality == "text":
+ 1445:             try:
+ 1446:                 catalog_geometry(e)
+ 1447:             except Exception:   # noqa: BLE001 - offline: the catalog's own sizes
+ 1448:                 pass
+ 1449: 
+ 1450: 
+ 1451: def background():
+ 1452:     try:
+ 1453:         refresh_machine()
+ 1454:     except Exception:   # noqa: BLE001
+ 1455:         pass
+ 1456:     threading.Thread(target=warm_geometry, daemon=True).start()
+ 1457:     while True:
+ 1458:         time.sleep(20)
+ 1459:         try:
+ 1460:             sample_measured()
+ 1461:             if not (MACHINE.get("bench") or {}).get("ram_bw_gbs"):
+ 1462:                 refresh_machine()
+ 1463:             else:                       # the cheap part: free RAM and disk
+ 1464:                 mem = setup_hw.detect_memory()
+ 1465:                 with _mlock:
+ 1466:                     MACHINE["ram_avail_gb"] = round((mem.get("available") or 0) / GB, 1)
+ 1467:                     MACHINE["disk_free_gb"] = round(shutil.disk_usage(setup_hw.existing_ancestor(roots()[0])).free / GB, 1)
+ 1468:         except Exception:   # noqa: BLE001 - the next round tries again
+ 1469:             pass
+ 1470: 
+ 1471: 
+ 1472: _started = []
+ 1473: 
+ 1474: 
+ 1475: def start(backend, models_dirs=(), state=None):
+ 1476:     if not _started:
+ 1477:         configure(backend, models_dirs, state)
+ 1478:         threading.Thread(target=background, daemon=True).start()
+ 1479:         _started.append(True)
+ 1480: 
+ 1481: 
+ 1482: class Handler(BaseHTTPRequestHandler):
+ 1483:     """alone on the engine's machine, for `coli ui --models-backend`: 127.0.0.1 only, a loopback
+ 1484:     Host, and on a POST the page's own header (no other site, no DNS rebinding)"""
+ 1485:     server_version = "colibri-models/1"
+ 1486: 
+ 1487:     def log_message(self, *a):
+ 1488:         pass
+ 1489: 
+ 1490:     def _send(self, code, obj):
+ 1491:         data = json.dumps(obj, ensure_ascii=False).encode()
+ 1492:         self.send_response(code)
+ 1493:         self.send_header("Content-Type", "application/json; charset=utf-8")
+ 1494:         self.send_header("Content-Length", str(len(data)))
+ 1495:         self.send_header("Cache-Control", "no-store")
+ 1496:         self.end_headers()
+ 1497:         self.wfile.write(data)
+ 1498: 
+ 1499:     def _go(self):
+ 1500:         u = urllib.parse.urlsplit(self.path)
+ 1501:         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]   # any port: an ssh tunnel moves it
+ 1502:         post = self.command == "POST"
+ 1503:         if host not in ("127.0.0.1", "localhost") or (post and self.headers.get("X-Colibri-UI") != "1"):
+ 1504:             return self._send(403, {"error": "solo dalla pagina di colibri"})
+ 1505:         n = int(self.headers.get("Content-Length") or 0)
+ 1506:         if n > 65536:
+ 1507:             return self._send(413, {"error": "too large"})
+ 1508:         self._send(*handle(self.command, u.path, u.query, self.rfile.read(n) if n else b""))
+ 1509: 
+ 1510:     do_GET = do_POST = _go
+ 1511: 
+ 1512: 
+ 1513: def main():
+ 1514:     ap = argparse.ArgumentParser(description="the Models page's service, alone on the engine's machine")
+ 1515:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+ 1516:                     help="the colibri gateway (coli serve) on this machine")
+ 1517:     ap.add_argument("--models-dir", action="append", default=[], help="where models are (default: colibri's own folder)")
+ 1518:     ap.add_argument("--port", type=int, default=8791)
+ 1519:     a = ap.parse_args()
+ 1520:     start(a.backend, a.models_dir)
+ 1521:     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+ 1522:     srv.daemon_threads = True
+ 1523:     print("colibri models service on 127.0.0.1:%d (the gateway: %s)" % (a.port, CFG.gateway), flush=True)
+ 1524:     try:
+ 1525:         srv.serve_forever()
+ 1526:     except KeyboardInterrupt:
+ 1527:         pass
+ 1528: 
+ 1529: 
+ 1530: if __name__ == "__main__":
+ 1531:     main()
+
+========== UI SERVER STARTUP OWNER SEARCH ==========
+SEARCH_ROOTS: runtime root, ui, c
+MAX_FILES: 500
+MAX_DEPTH: 5
+PYTHON_FILES_ENUMERATED: 46
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\cluster.py:11: from http.server import ThreadingHTTPServer
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\cluster.py:134: ThreadingHTTPServer.__init__(self, address, _Handler)
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\image_engine.py:218: spawn = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\image_engine.py:221: self.process = subprocess.Popen(
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\model_fit.py:186: children.append(subprocess.Popen([sys.executable, "-c", _CHILD, str(nbytes), str(seconds)],
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\openai_server.py:35: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\openai_server.py:7602: spawn_flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\openai_server.py:7603: self.process = subprocess.Popen(
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\openai_server.py:8579: class APIServer(ThreadingHTTPServer):
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\openai_server.py:8582: # SEC: ThreadingHTTPServer spawns one thread per TCP connection with no
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_download.py:406: subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors) as process:
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py:887: process = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py:1590: process = subprocess.Popen(cmd, env=env)
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py:1610: # hidden console instead of opening one (DETACHED_PROCESS would).
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\setup_flow.py:1657: process = subprocess.Popen(cmd, **kwargs)
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\tools\eval_glm.py:563: proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\agents.py:352: subprocess.Popen(["cmd.exe", "/c", w], cwd=_cwd(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py:39: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py:217: # This UI as `coli web`'s child: it exits when that process does (server.py, --exit-with-parent),
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py:1240: {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py:1242: return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py:1521: srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:6: python3 ui/server.py [--port 8790] [--backend http://127.0.0.1:8000]
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:21: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:52: allow_remote = False     # let a peer on another machine use the page-only routes (--allow-remote-ui)
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:125: client sends them too (--allow-remote-ui lifts this, for a UI reached through Docker's
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:129: "(--allow-remote-ui, or COLI_UI_ALLOW_REMOTE=1, lifts it)", self.client_address[0])
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:441: ap.add_argument("--allow-remote-ui", action="store_true",
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:446: ap.add_argument("--exit-with-parent", type=int, default=0, metavar="PID",
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:489: print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py:498: srv = ThreadingHTTPServer((a.host, a.port), Handler)
+STARTUP_SEARCH_HITS: 31
+
+========== SERVER REQUEST / AUTHENTICATION / DISPATCH REFERENCES ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py
+    4: origin (the gateway sends no CORS headers). Standard library only.
+    9: Besides the proxy it answers /agents (ui/agents.py: a coding agent opened in a
+   11: the Responses API over the gateway's chat API, for agents that speak only that).
+   13: /models/ is the Models page (ui/models.py): in this process when the gateway is on
+   14: this machine, else a models service on the engine's machine (--models-backend);
+   24: import agents, docs, responses_shim, web   # noqa: E402
+   28: MODELS = "/models/"   # the Models page: what fits this machine, search, download and switch models
+   29: HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "host", "content-length"}
+   30: LOOPBACK = ("127.0.0.1", "localhost", "::1")
+   31: SESSION_COOKIE = "coli_ui_session"
+   34: def host_name(value):
+   35:     """the name in a Host header, lower case: `name`, `name:port`, `ipv4:port` or `[ipv6]:port`"""
+   47:     models_backend = None   # a models service elsewhere (--models-backend)
+   48:     models = None           # ui/models.py in this process (the gateway is on this machine)
+   50:     bind_host = "127.0.0.1"  # what this server listens on (--host)
+   51:     allowed_hosts = ()       # more Host names the API paths accept (--allowed-host)
+   52:     allow_remote = False     # let a peer on another machine use the page-only routes (--allow-remote-ui)
+   54:     session_token = secrets.token_urlsafe(32)   # per-process HttpOnly cookie token for local dashboard loads
+   59:         if self.models is not None and self.backend and (self.backend.hostname or "").lower() in LOOPBACK:
+   61:                 return (self.models.gateway_proc() or {}).get("key") or ""
+   74:     def _session_auth_header(self):
+   75:         """Loopback-only session cookie -> gateway Bearer header (#2063). Keeps the real API
+   78:         never grants access to remote peers or cross-site origins."""
+   79:         if self.headers.get("Authorization") or self.headers.get("x-api-key"):
+   83:         if host_name(self.headers.get("Host")) not in LOOPBACK:
+   85:         origin = self.headers.get("Origin")
+   86:         if origin is not None:
+   88:                 o = urllib.parse.urlparse(origin)
+   91:             if (o.hostname or "").lower() not in LOOPBACK:
+   93:             if o.netloc.lower() != (self.headers.get("Host") or "").strip().lower():
+   95:         tok = self._cookie_value(SESSION_COOKIE)
+   96:         if not tok or not self.session_token or not hmac.compare_digest(tok, self.session_token):
+   99:         return ("Bearer " + key) if key else None
+  113:             ip = ipaddress.ip_address(str(self.client_address[0]).split("%")[0])
+  121:         """/agents only for this page: its own Host and Origin (no DNS rebinding, no other site),
+  125:         client sends them too (--allow-remote-ui lifts this, for a UI reached through Docker's
+  127:         if not (self.allow_remote or self._peer_local()):
+  129:                            "(--allow-remote-ui, or COLI_UI_ALLOW_REMOTE=1, lifts it)", self.client_address[0])
+  131:         hosts = {"127.0.0.1:%d" % self.port, "localhost:%d" % self.port}
+  132:         if self.headers.get("Host") not in hosts:
+  134:         origin = self.headers.get("Origin")
+  135:         if origin is not None and origin not in {"http://" + h for h in hosts}:
+  141:     def _api_host_ok(self):
+  143:         refuses a Host that is not loopback, but it sees only the Host this proxy writes (the
+  148:         if (self.bind_host or "").strip("[]").lower() not in LOOPBACK:
+  150:         name = host_name(self.headers.get("Host"))
+  151:         return name in LOOPBACK or name in self.allowed_hosts or "*" in self.allowed_hosts
+  153:     def _origin_ok(self):
+  155:         the Origin before the gateway could look at it. So a request that names an Origin runs only
+  156:         for this machine's names, this request's own Host or one added with --allowed-host."""
+  157:         origin = self.headers.get("Origin")
+  158:         if origin is None:
+  161:             name = (urllib.parse.urlparse(origin).hostname or "").lower()
+  164:         return bool(name) and (name == host_name(self.headers.get("Host")) or name in LOOPBACK
+  165:                                or name in self.allowed_hosts or "*" in self.allowed_hosts)
+  167:     def _origin_refused(self):
+  168:         origin = self.headers.get("Origin")
+  170:         self._json(403, {"error": "Origin %r not allowed. Add its host with --allowed-host (or COLI_ALLOWED_HOSTS) "
+  171:                                   "if a page there should call this server." % origin})
+  173:     def _host_refused(self):
+  174:         name = host_name(self.headers.get("Host"))
+  176:         self._json(403, {"error": "Host header %r not allowed. Add it with --allowed-host %s (or COLI_ALLOWED_HOSTS), "
+  177:                                   "or --allowed-host '*' to accept any host when the UI is reached by a name it "
+  180:     def _agents(self, path):
+  184:         if path == "/agents" and not post:
+  185:             return self._json(200, agents.detect())
+  186:         if path == "/agents/refresh" and post:
+  187:             return self._json(200, agents.detect(force=True))
+  188:         if path == "/agents/launch" and post:
+  198:             ok, msg = agents.launch(req.get("agent"), req.get("model"), req.get("folder"), req.get("key") or "",
+  218:         if (self._peer_local() and host_name(self.headers.get("Host")) in LOOPBACK
+  219:                 and self.session_token and self._gateway_key()):
+  221:                              "%s=%s; HttpOnly; SameSite=Strict; Path=/" % (SESSION_COOKIE, self.session_token))
+  231:                    if k.lower() not in HOP and k.lower() not in ("origin", "cookie")}
+  233:             auth = self._session_auth_header()
+  235:                 headers["Authorization"] = auth
+  300:     def _models(self):
+  301:         """the Models page: only for this page, like /agents (it downloads and restarts the server)"""
+  305:         if self.models_backend is not None:
+  306:             return self._proxy(self.models_backend)
+  307:         if self.models is None:
+  308:             return self._json(404, {"error": {"message": "no models service on this server (--models-backend)"}})
+  313:         code, obj = self.models.handle(self.command, u.path, u.query, self.rfile.read(n) if n else b"")
+  336:         if (path.startswith(PROXIED) or path == "/v1/responses") and not self._api_host_ok():
+  337:             return self._host_refused()
+  339:                 and not self._origin_ok()):
+  340:             return self._origin_refused()
+  346:             responses_shim.serve(self, self.backend, auth=self._session_auth_header())   # Codex: the Responses API over colibri's chat API
+  347:         elif path == "/agents" or path.startswith("/agents/"):
+  348:             self._agents(path)
+  351:         elif path.startswith(MODELS):
+  352:             self._models()
+  360:     def do_OPTIONS(self):
+  367:     """a process that runs: the gateway a model switch started is this process's child, and once
+  427:     ap.add_argument("--host", default="127.0.0.1")
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  431:                     help="the models service on the engine's machine (python3 ui/models.py there), "
+  433:     ap.add_argument("--models-dir", action="append", default=[],
+  434:                     help="where models are, for the Models page (default: colibri's own folder)")
+  437:     ap.add_argument("--allowed-host", action="append",
+  438:                     default=[h.strip() for h in os.environ.get("COLI_ALLOWED_HOSTS", "").split(",") if h.strip()],
+  439:                     help="a Host name the gateway's API paths accept besides loopback, for a UI reached through a "
+  440:                          "reverse proxy or a tunnel name (repeatable; or COLI_ALLOWED_HOSTS; '*' accepts any)")
+  441:     ap.add_argument("--allow-remote-ui", action="store_true",
+  442:                     default=os.environ.get("COLI_UI_ALLOW_REMOTE") == "1",
+  443:                     help="let a caller on another machine use the page-only routes (/agents, /models, /web, "
+  444:                          "/doc/extract): they download and switch models and open agents, and are answered "
+  445:                          "only to this machine unless this is set (or COLI_UI_ALLOW_REMOTE=1)")
+  468:             # `coli web` is gone. The Models page may have stopped it to start the gateway on
+  469:             # another model (models.LIFE): then this UI follows the new gateway's process instead
+  470:             life = getattr(Handler.models, "LIFE", None) or {}
+  471:             while life.get("switching") or life.get("pid"):
+  472:                 if not life.get("switching") and not _alive(life["pid"]):
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  481:     Handler.bind_host = a.host
+  482:     Handler.allowed_hosts = tuple(h.strip().lower() for h in a.allowed_host if h and h.strip())
+  483:     if "*" in Handler.allowed_hosts:
+  484:         print("WARNING: --allowed-host '*' accepts ANY Host header (DNS-rebinding guard disabled)", file=sys.stderr)
+  485:     Handler.allow_remote = a.allow_remote_ui
+  487:     Handler.session_token = secrets.token_urlsafe(32)
+  488:     if a.allow_remote_ui and a.host.strip("[]").lower() not in LOOPBACK:
+  489:         print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+  490:               "open agents here, with no key" % (a.host, a.port), file=sys.stderr)
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+  492:         try:   # the gateway is on this machine: the Models page is served from here
+  493:             import models
+  494:             models.start(a.backend, a.models_dir)
+  495:             Handler.models = models
+  496:         except Exception as e:   # noqa: BLE001 - a tree without colibri's setup modules: no Models page
+  497:             print("colibri UI: no Models page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+  498:     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+  500:     print("colibri UI: http://%s:%d  (the gateway: %s)" % (a.host, a.port, a.backend), flush=True)
+MATCHED_LINES: 132
+
+========== AGENT PROCESS-CREATION AND DISPATCH REFERENCES ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\agents.py
+   39: def _cwd():
+   43: def _run(cmd, timeout=20):
+   52: def _wslpath(p, to_unix=True):
+   73: def _detect_windows():
+   92: def _wsl_host(wsl, p):
+  100: def _detect_wsl():
+  128: def detect(force=False):
+  147: def _models(backend):
+  161: def _pi_provider(models_json, base_v1, model, ctx, key):
+  197: def _write_json(path, obj):
+  205: def _openclaw_profile(home_unix, base_v1, model, ctx, key):
+  217: def _hermes_home(home_unix, base_v1, model, ctx, key):
+  229: def _plan(agent, where, model, ctx, key, backend, ui):
+  255: def launch(agent, model, folder, key, backend, ui):
+  327: def _win_dir(win):
+  338: def _start(win, agent, title, command):
+  352:         subprocess.Popen(["cmd.exe", "/c", w], cwd=_cwd(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+  353:                          stderr=subprocess.DEVNULL, start_new_session=True)
+  359: def _open_windows(agent, path, argv, env, folder, title, banner, win):
+  377: def _sq(s):
+  381: def _wsl_cmd(wsl):
+  386: def _wsl_path_of(wsl, winpath):
+  392: def _wsl_reaches(wsl, url):
+  401: def _open_wsl(agent, path, argv, env, ufolder, title, banner, win, wsl):
+MATCHED_LINES: 24
+
+========== MODELS PROCESS-CREATION AND DISPATCH REFERENCES ==========
+FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py
+ 1150: def start_catalog_download(model_id):
+ 1176: def start_gguf_download(repo, stem):
+ 1235: def launch(argv, cwd, env, log):
+ 1240:         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+ 1242:     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+ 1267: def switch_model(path, force=False, tier=None):
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1475: def start(backend, models_dirs=(), state=None):
+MATCHED_LINES: 9
+
+========== AUDIT QUESTIONS ==========
+1. Which exact CLI function creates or starts ui/server.py?
+2. Is the UI server a child of the CLI process, and what happens when its parent exits?
+3. Which request handler dispatches agent launch?
+4. What exact checks protect that handler: loopback, Origin, custom header, session token, or API key?
+5. Does --allow-remote-ui relax only network restrictions or also request-origin checks?
+6. Can the Models API invoke switch_model and therefore detached gateway processes?
+7. Can server, agent launcher, and model gateway all be started inside one Job Object?
+8. Which routes remain reachable without a session token?
+
+========== PRELIMINARY SECURITY STATUS ==========
+UI_SERVER_CREATION_OWNER: TO_BE_CONFIRMED_FROM_CALL_SITES
+AGENT_LAUNCH_REQUEST_AUTH: TO_BE_CONFIRMED_FROM_HANDLER
+REMOTE_UI_SECURITY_EFFECT: TO_BE_CONFIRMED_FROM_CHECKS
+MODELS_GATEWAY_DETACHED_LAUNCH: SOURCE_CONFIRMED_IN_PHASE_1AX
+JOB_OBJECT_INTEGRATION: NOT_IMPLEMENTED
+TARGET_TOKEN_PARENT_VERIFICATION: STILL_REQUIRED
+AGENT_LAUNCH_AUTHORIZATION: NOT_GRANTED
+MODEL_OR_BUILD_EXECUTION_AUTHORIZATION: NOT_GRANTED
+
+ACTUAL_DURATION_SECONDS: 0.93
+REPORT_PATH: D:\Games\MarkOfKriRecomp\audits\ColibriWorkflow\runs\20261204_070345_PHASE1AY\PHASE1AY_REPORT.txt
