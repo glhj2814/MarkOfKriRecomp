@@ -1,0 +1,219 @@
+uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels &span)
+{
+    // WritePixelFor pixel by pixel waits on each pixel's address lookups and loads before the next pixel
+    // starts. A batched primitive's pixels in one row are distinct colour and depth words that nothing else
+    // in the chunk touches (colour and depth never share pages in a batch), so the addresses and loads of
+    // the whole span go first and only the stores keep their order.
+    const GSDrawState &state = *pipe.state;
+    const auto &ctx = state.context;
+    const int n = span.count;
+    constexpr uint32_t fpsm = FramePsm;
+    constexpr uint32_t zpsm = DepthPsm;
+    const u32 fbp = pipe.fbp;
+    const u32 fbw = pipe.fbw;
+    const u32 zbp = pipe.zbp;
+    const bool rowInScissor = y >= ctx.scissor.y0 && y <= ctx.scissor.y1;
+
+    uint32_t frameOff[SpanPixels::kMax];
+    uint32_t depthOff[SpanPixels::kMax];
+    uint32_t frameRaw[SpanPixels::kMax];
+    uint32_t depthRaw[SpanPixels::kMax];
+    uint8_t mask[SpanPixels::kMax]; // bit0 rgb, bit1 alpha, bit2 depth; 0 skips the pixel
+    for (int i = 0; i < n; ++i)
+    {
+        const int x = span.x[i];
+        if (pipe.fge)
+        {
+            const uint8_t fog = span.fog[i];
+            const uint32_t inverseFog = 255u - fog;
+            auto applyFog = [&](uint8_t input, uint8_t fogColor) -> uint8_t
+            {
+                return static_cast<uint8_t>(((static_cast<uint32_t>(fog) * input) >> 8) + ((inverseFog * fogColor) >> 8));
+            };
+            span.r[i] = applyFog(span.r[i], state.fogR);
+            span.g[i] = applyFog(span.g[i], state.fogG);
+            span.b[i] = applyFog(span.b[i], state.fogB);
+        }
+        const PixelWriteMask writeMask = classifyAlphaTest(ctx.test, span.a[i], static_cast<uint8_t>(fpsm));
+        const bool inside = rowInScissor && x >= ctx.scissor.x0 && x <= ctx.scissor.x1;
+        mask[i] = inside ? static_cast<uint8_t>((writeMask.writeRgb ? 1u : 0u) | (writeMask.writeAlpha ? 2u : 0u) | (writeMask.writeDepth ? 4u : 0u)) : 0u;
+        frameOff[i] = GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(FramePsm)>(fbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
+        depthOff[i] = GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(DepthPsm)>(zbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        frameRaw[i] = readTarget(fpsm, m_vram + frameOff[i]);
+        depthRaw[i] = readTarget(zpsm, m_vram + depthOff[i]);
+    }
+
+    // Blended colour for every pixel, as if it passes and blends; the ordered loop below decides which
+    // pixels use it. Integer arithmetic only, so lanes compute exactly what the scalar formula does.
+    uint8_t blendR[SpanPixels::kMax];
+    uint8_t blendG[SpanPixels::kMax];
+    uint8_t blendB[SpanPixels::kMax];
+    const bool blends = state.prim.abe;
+    if (blends)
+    {
+        int i = 0;
+#if defined(__ARM_NEON)
+        auto selectMasks = [](uint8_t sel, int32x4_t &source, int32x4_t &dest)
+        {
+            source = vdupq_n_s32(sel == 0 ? -1 : 0);
+            dest = vdupq_n_s32(sel == 1 ? -1 : 0);
+        };
+        int32x4_t aS, aD, bS, bD, dS, dD;
+        selectMasks(pipe.asel, aS, aD);
+        selectMasks(pipe.bsel, bS, bD);
+        selectMasks(pipe.dsel, dS, dD);
+        const int32x4_t zero = vdupq_n_s32(0);
+        const int32x4_t max = vdupq_n_s32(255);
+        auto pick = [](int32x4_t s, int32x4_t d, int32x4_t cs, int32x4_t cd)
+        {
+            return vorrq_s32(vandq_s32(s, cs), vandq_s32(d, cd));
+        };
+        auto widen = [](const uint8_t *p)
+        {
+            const uint32_t word = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+                                  (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+            return vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(word))))));
+        };
+        for (; i + 4 <= n; i += 4)
+        {
+            const uint32x4_t fb = vld1q_u32(frameRaw + i);
+            // Destination channels as WritePixelFor sees them (RGB24 reads alpha as 0x80).
+            const int32x4_t dr = vreinterpretq_s32_u32(vandq_u32(fb, vdupq_n_u32(0xFFu)));
+            const int32x4_t dg = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(fb, 8), vdupq_n_u32(0xFFu)));
+            const int32x4_t db = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(fb, 16), vdupq_n_u32(0xFFu)));
+            const int32x4_t da = fpsm == GS_PSM_CT24 ? vdupq_n_s32(0x80) : vreinterpretq_s32_u32(vshrq_n_u32(fb, 24));
+            const int32x4_t sr = widen(span.r + i);
+            const int32x4_t sg = widen(span.g + i);
+            const int32x4_t sb = widen(span.b + i);
+            const int32x4_t sa = widen(span.a + i);
+            const int32x4_t cAlpha = pipe.csel == 0 ? sa : pipe.csel == 1 ? da : vdupq_n_s32(pipe.fix);
+            auto channel = [&](int32x4_t cs, int32x4_t cd)
+            {
+                const int32x4_t a = pick(aS, aD, cs, cd);
+                const int32x4_t b = pick(bS, bD, cs, cd);
+                const int32x4_t d = pick(dS, dD, cs, cd);
+                const int32x4_t v = vaddq_s32(vshrq_n_s32(vmulq_s32(vsubq_s32(a, b), cAlpha), 7), d);
+                return vminq_s32(vmaxq_s32(v, zero), max);
+            };
+            const int32x4_t br = channel(sr, dr);
+            const int32x4_t bg = channel(sg, dg);
+            const int32x4_t bb = channel(sb, db);
+            const uint16x4_t r16 = vmovn_u32(vreinterpretq_u32_s32(br));
+            const uint16x4_t g16 = vmovn_u32(vreinterpretq_u32_s32(bg));
+            const uint16x4_t b16 = vmovn_u32(vreinterpretq_u32_s32(bb));
+            uint16_t rr[4], gg[4], bbv[4];
+            vst1_u16(rr, r16);
+            vst1_u16(gg, g16);
+            vst1_u16(bbv, b16);
+            for (int k = 0; k < 4; ++k)
+            {
+                blendR[i + k] = static_cast<uint8_t>(rr[k]);
+                blendG[i + k] = static_cast<uint8_t>(gg[k]);
+                blendB[i + k] = static_cast<uint8_t>(bbv[k]);
+            }
+        }
+#endif
+        for (; i < n; ++i)
+        {
+            const u32 fbrgba = fpsm == GS_PSM_CT24 ? (frameRaw[i] | 0x80000000u) : frameRaw[i];
+            const int dr = static_cast<int>(fbrgba & 0xFF);
+            const int dg = static_cast<int>((fbrgba >> 8) & 0xFF);
+            const int db = static_cast<int>((fbrgba >> 16) & 0xFF);
+            const int da = static_cast<int>((fbrgba >> 24) & 0xFF);
+            auto pickRGB = [](uint8_t sel, int cs, int cd) -> int
+            {
+                if (sel == 0)
+                    return cs;
+                if (sel == 1)
+                    return cd;
+                return 0;
+            };
+            const int a = span.a[i];
+            const int cAlpha = (pipe.csel == 0) ? a : (pipe.csel == 1) ? da : pipe.fix;
+            blendR[i] = clampU8(((pickRGB(pipe.asel, span.r[i], dr) - pickRGB(pipe.bsel, span.r[i], dr)) * cAlpha >> 7) + pickRGB(pipe.dsel, span.r[i], dr));
+            blendG[i] = clampU8(((pickRGB(pipe.asel, span.g[i], dg) - pickRGB(pipe.bsel, span.g[i], dg)) * cAlpha >> 7) + pickRGB(pipe.dsel, span.g[i], dg));
+            blendB[i] = clampU8(((pickRGB(pipe.asel, span.b[i], db) - pickRGB(pipe.bsel, span.b[i], db)) * cAlpha >> 7) + pickRGB(pipe.dsel, span.b[i], db));
+        }
+    }
+
+    uint32_t written = 0u;
+    const uint32_t ztestMethod = pipe.ztestMethod;
+    for (int i = 0; i < n; ++i)
+    {
+        if (mask[i] == 0u)
+            continue;
+        const bool writeRgb = (mask[i] & 1u) != 0u;
+        const bool writeAlpha = (mask[i] & 2u) != 0u;
+        const bool writeDepth = (mask[i] & 4u) != 0u;
+        const bool writesFramebuffer = writeRgb || writeAlpha;
+        const int x = span.x[i];
+        const int z = span.z[i];
+        uint8_t r = span.r[i], g = span.g[i], b = span.b[i], a = span.a[i];
+        const bool preserveDestinationAlpha = writeRgb && !writeAlpha && fpsm == GS_PSM_CT32;
+        const bool frmw = pipe.destinationAlphaTestNeedsRead ||
+                          (writesFramebuffer && ((ctx.frame.fbmsk != 0) || state.prim.abe || preserveDestinationAlpha));
+        u32 rawFramebufferPixel = 0;
+        u32 fbrgba = 0;
+        if (frmw)
+        {
+            rawFramebufferPixel = frameRaw[i];
+            fbrgba = rawFramebufferPixel;
+            if (fpsm == GS_PSM_CT24)
+                fbrgba |= 0x80000000u;
+        }
+        if (!passesDestinationAlphaTest(ctx.test, static_cast<uint8_t>(fpsm), rawFramebufferPixel))
+            continue;
+        bool zpass = false;
+        switch (ztestMethod)
+        {
+        case 0:
+            zpass = false;
+            break;
+        case 1:
+            zpass = true;
+            break;
+        case 2:
+            zpass = static_cast<uint32_t>(z) >= depthRaw[i];
+            break;
+        case 3:
+            zpass = static_cast<uint32_t>(z) > depthRaw[i];
+            break;
+        }
+        if (!zpass)
+            continue;
+
+        if (writesFramebuffer)
+        {
+            // A blending primitive reads the frame (frmw), so the blend above used this pixel's destination.
+            if (blends && !(state.pabe && (a & 0x80u) == 0u))
+            {
+                r = blendR[i];
+                g = blendG[i];
+                b = blendB[i];
+            }
+            if (writeAlpha && pipe.fbaSetsAlpha)
+                a = static_cast<uint8_t>(a | 0x80u);
+            u32 pixel = pack32(r, g, b, a);
+            if (ctx.frame.fbmsk != 0)
+                pixel = (pixel & ~ctx.frame.fbmsk) | (fbrgba & ctx.frame.fbmsk);
+            if (preserveDestinationAlpha)
+                pixel = (pixel & 0x00FFFFFFu) | (fbrgba & 0xFF000000u);
+            uint8_t *framePixel = m_vram + frameOff[i];
+            if (pipe.undo)
+                RecordUndo(pipe, framePixel, x, y);
+            writeTarget(fpsm, framePixel, pixel);
+        }
+        if (writeDepth && !ctx.zbuf.zmask)
+        {
+            uint8_t *depthPixel = m_vram + depthOff[i];
+            if (pipe.undo)
+                RecordUndo(pipe, depthPixel, x, y);
+            writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+        }
+        ++written;
+    }
+    return written;
+}

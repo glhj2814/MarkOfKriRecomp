@@ -1,0 +1,66 @@
+bool GSCpuBackend::ClearFramebufferNow(const GSContext &context, uint32_t rgba)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Other);
+    if (!m_vram || context.frame.fbw == 0u)
+        return false;
+
+    const uint32_t x0 = context.scissor.x0;
+    const uint32_t x1 = std::max<uint32_t>(x0, context.scissor.x1);
+    const uint32_t y0 = context.scissor.y0;
+    const uint32_t y1 = std::max<uint32_t>(y0, context.scissor.y1);
+    uint8_t r = static_cast<uint8_t>(rgba);
+    uint8_t g = static_cast<uint8_t>(rgba >> 8u);
+    uint8_t b = static_cast<uint8_t>(rgba >> 16u);
+    uint8_t a = static_cast<uint8_t>(rgba >> 24u);
+    if ((context.fba & 1ull) != 0ull && context.frame.psm != GS_PSM_CT24)
+        a |= 0x80u;
+
+    const uint32_t fbp = GSInternal::framePageBaseToBlock(context.frame.fbp);
+    const uint32_t fbw = std::max<uint32_t>(context.frame.fbw, 1u);
+    if (context.frame.psm != GS_PSM_CT32 && context.frame.psm != GS_PSM_CT24 && context.frame.psm != GS_PSM_CT16 &&
+        context.frame.psm != GS_PSM_CT16S)
+        return false;
+    // WriteVramUnlocked snapshots the texture cache's live page before the first write to it. A row writes
+    // exactly the pages of its span and the live page keeps its bytes until then, so checking every row up
+    // front is the same, and leaves the rows free to be written directly and in parallel.
+    for (uint32_t y = y0; y <= y1; ++y)
+    {
+        uint32_t livePage = 0u;
+        if (!m_texturePageCache.LivePage(livePage))
+            break;
+        if (spanHasPage(pageSpan(fbp, fbw, context.frame.psm, x0, y, x1, y), livePage / GSMem::TexturePageCache::kPageSize))
+            m_texturePageCache.Snapshot(m_vram);
+    }
+    const WriteVramFunc write = m_writeVramFuncs[context.frame.psm & 0x3Fu];
+    const ReadVramFunc read = m_readVramFuncs[context.frame.psm & 0x3Fu];
+    const bool sixteen = context.frame.psm == GS_PSM_CT16 || context.frame.psm == GS_PSM_CT16S;
+    const uint32_t mask = sixteen ? static_cast<uint16_t>(context.frame.fbmsk) : context.frame.fbmsk;
+    const uint32_t source = sixteen ? encodeFramePixelPSMCT16(r, g, b, a)
+                                    : static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
+                                          (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
+    auto clearRows = [&](uint32_t first, uint32_t last)
+    {
+        for (uint32_t y = first; y <= last; ++y)
+            for (uint32_t x = x0; x <= x1; ++x)
+            {
+                uint32_t pixel = source;
+                if (mask != 0u)
+                    pixel = (pixel & ~mask) | (read(m_vram, fbp, fbw, x, y) & mask);
+                write(m_vram, fbp, fbw, x, y, sixteen ? (pixel & 0xFFFFu) : pixel);
+            }
+    };
+    const uint64_t pixels = static_cast<uint64_t>(y1 - y0 + 1u) * static_cast<uint64_t>(x1 - x0 + 1u);
+    if (pixels < kMinParallelPixels || RasterParticipants() <= 1u)
+    {
+        clearRows(y0, y1);
+        return true;
+    }
+    // A pixel's bytes belong to its row alone, so rows clear independently.
+    if (!m_workers || m_workers->participants() != RasterParticipants())
+        m_workers = std::make_unique<RasterWorkers>(RasterParticipants());
+    const uint32_t chunks = (y1 - y0) / 8u + 1u;
+    m_workers->runBands(chunks, [&](uint32_t chunk)
+                        { clearRows(y0 + chunk * 8u, std::min(y1, y0 + chunk * 8u + 7u)); });
+    return true;
+}
