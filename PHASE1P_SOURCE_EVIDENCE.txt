@@ -1,0 +1,2433 @@
+﻿
+========== FULL FILE: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\agents.py ==========
+Length: 21708
+SHA256: 1868DA162C6178FF3065E438DA8E49D5BEE3D643826E173930720F4E50DE9E09
+    1: """The coding agents this machine has, and one of them opened in a new terminal window already
+    2: pointed at colibri: the "Agenti" card in the UI's Settings. Standard library only.
+    3: 
+    4: Windows agents are found on the user's own PATH, read from the registry through PowerShell
+    5: (a process that WSL starts does not see a PATH the user changed later), and open in a cmd
+    6: window; WSL agents open in a wsl.exe window. The UI runs in WSL or on Windows itself (coli ui
+    7: from a Windows prompt, the desktop window): there WSL's agents are found and opened through
+    8: wsl.exe in its default distribution, whose home this process writes through the
+    9: wsl.localhost share. Each gets colibri through its own options and environment, never by
+   10: rewriting the user's settings. The exception is pi, whose providers live
+   11: only in ~/.pi/agent/models.json: there the provider that points at colibri gets the server's
+   12: model added (the file copied aside first, nothing else in it touched).
+   13: 
+   14: Safety: server.py answers on 127.0.0.1 only and checks Host, Origin and a header of its own
+   15: before it calls launch(). launch() takes an agent from the list below, a model the colibri
+   16: server lists, a folder that exists and an API key of plain characters; nothing from the
+   17: request reaches a command line unchecked, and the scripts it writes go to directories of
+   18: this user's own."""
+   19: import json, os, re, shutil, subprocess, threading, time, urllib.request
+   20: 
+   21: AGENTS = [
+   22:     {"id": "pi", "name": "Pi"},
+   23:     {"id": "codex", "name": "Codex"},
+   24:     {"id": "claude", "name": "Claude Code"},
+   25:     {"id": "opencode", "name": "opencode"},
+   26:     {"id": "openclaw", "name": "OpenClaw"},
+   27:     {"id": "hermes", "name": "Hermes"},
+   28: ]
+   29: WIRED = {"pi", "codex", "claude", "opencode", "openclaw", "hermes"}   # the ones launch() knows how to point at colibri
+   30: MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+   31: KEY_RE = re.compile(r"^[A-Za-z0-9._-]{0,200}$")
+   32: WINDIR_RE = re.compile(r"^[A-Za-z]:\\[^\"%&|<>^!\r\n]*$")   # nothing cmd would read as syntax
+   33: ON_WIN = os.name == "nt"   # the UI on Windows itself: WSL only through wsl.exe
+   34: _cache = {"t": 0.0, "v": None}
+   35: _lock = threading.Lock()
+   36: _last_launch = [0.0]
+   37: 
+   38: 
+   39: def _cwd():
+   40:     return None if ON_WIN else ("/mnt/c" if os.path.isdir("/mnt/c") else None)
+   41: 
+   42: 
+   43: def _run(cmd, timeout=20):
+   44:     try:
+   45:         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+   46:                            cwd=_cwd(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL)
+   47:         return r.stdout
+   48:     except (OSError, subprocess.SubprocessError):
+   49:         return ""
+   50: 
+   51: 
+   52: def _wslpath(p, to_unix=True):
+   53:     """a Windows path as this process opens it, or (to_unix=False) the other way; on Windows
+   54:     itself both are the path"""
+   55:     if ON_WIN:
+   56:         return p or None
+   57:     out = _run(["wslpath", "-u" if to_unix else "-w", p], 10).strip()
+   58:     return out or None
+   59: 
+   60: 
+   61: _PS = r"""
+   62: [Console]::OutputEncoding = [Text.Encoding]::UTF8
+   63: $m = [Environment]::GetEnvironmentVariable('Path','Machine'); $u = [Environment]::GetEnvironmentVariable('Path','User')
+   64: $env:Path = "$m;$u"
+   65: $r = @{}
+   66: foreach ($n in 'pi','codex','claude','opencode','openclaw','hermes') {
+   67:   foreach ($x in '.exe','.cmd') { $c = Get-Command "$n$x" -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $r[$n] = $c.Source; break } }
+   68: }
+   69: [pscustomobject]@{ path = $env:Path; home = $env:USERPROFILE; temp = $env:TEMP; found = $r } | ConvertTo-Json -Compress
+   70: """
+   71: 
+   72: 
+   73: def _detect_windows():
+   74:     if not shutil.which("powershell.exe"):
+   75:         return None
+   76:     out = _run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PS], 30)
+   77:     try:
+   78:         return json.loads(out.strip().splitlines()[-1])
+   79:     except (ValueError, IndexError):
+   80:         return None
+   81: 
+   82: 
+   83: # an interactive login shell: the user's PATH as a terminal has it (nvm, ~/.local/bin), and an
+   84: # alias where an installer left one (claude's ~/.claude/local)
+   85: # (no double quotes: on Windows it is one argument of wsl.exe's command line)
+   86: _WSL_FIND = ("for a in pi codex claude opencode openclaw hermes; do p=$(type -P $a) || "
+   87:              "{ p=${BASH_ALIASES[$a]}; p=${p%% *}; p=${p/#\\~/$HOME}; test -x ${p:-/nonexistent} || p=; }; "
+   88:              "test ${#p} -gt 0 && echo COLI_AGENT $a=$p; done; "
+   89:              "echo COLI_HOME=$HOME; echo COLI_DISTRO=$WSL_DISTRO_NAME; echo COLI_SHARE=$(wslpath -w /)")
+   90: 
+   91: 
+   92: def _wsl_host(wsl, p):
+   93:     """WSL's path p as this process opens it: itself in WSL, under the distribution's share on Windows"""
+   94:     if not ON_WIN:
+   95:         return p
+   96:     share = wsl.get("share")
+   97:     return os.path.join(share, *p.strip("/").split("/")) if share and p.startswith("/") else None
+   98: 
+   99: 
+  100: def _detect_wsl():
+  101:     """({agent: its path in WSL}, {distro, home, share}); ({}, {}) where there is no WSL"""
+  102:     if ON_WIN:
+  103:         if not shutil.which("wsl.exe"):
+  104:             return {}, {}
+  105:         out = _run(["wsl.exe", "-e", "bash", "-lic", _WSL_FIND], 30)
+  106:     elif os.environ.get("WSL_DISTRO_NAME") or os.path.exists("/proc/sys/fs/binfmt_misc/WSLInterop"):
+  107:         out = _run(["bash", "-lic", _WSL_FIND], 30)
+  108:     else:
+  109:         return {}, {}
+  110:     meta, raw = {}, {}
+  111:     for line in out.splitlines():
+  112:         line = line.strip()
+  113:         m = re.match(r"^COLI_(HOME|DISTRO|SHARE)=(.*)$", line)
+  114:         if m:
+  115:             meta[m.group(1).lower()] = m.group(2).strip()
+  116:             continue
+  117:         m = re.match(r"^COLI_AGENT (\w+)=(.+)$", line)
+  118:         if m:
+  119:             raw[m.group(1)] = m.group(2)
+  120:     if not ON_WIN:
+  121:         meta["distro"] = os.environ.get("WSL_DISTRO_NAME") or meta.get("distro") or ""
+  122:         meta["home"] = os.path.expanduser("~")
+  123:     # bash found an executable (the share does not follow WSL's links: Windows trusts it)
+  124:     found = {a: p for a, p in raw.items() if re.match(r"^/\S+$", p) and (ON_WIN or os.path.isfile(p))}
+  125:     return found, meta
+  126: 
+  127: 
+  128: def detect(force=False):
+  129:     """[{id, name, installed, where ('windows'|'wsl'|None), path, wired}], cached 30 s"""
+  130:     with _lock:
+  131:         if not force and _cache["v"] and time.time() - _cache["t"] < 30:
+  132:             return _cache["v"]
+  133:         win = _detect_windows() or {}
+  134:         wsl, wmeta = _detect_wsl()
+  135:         res = []
+  136:         for a in AGENTS:
+  137:             wp = (win.get("found") or {}).get(a["id"])
+  138:             lp = wsl.get(a["id"])
+  139:             where, path = ("windows", wp) if wp else ("wsl", lp) if lp else (None, None)
+  140:             res.append({**a, "installed": bool(path), "where": where, "path": path, "wired": a["id"] in WIRED,
+  141:                         "both": bool(wp and lp)})
+  142:         _cache.update(t=time.time(), v={"agents": res, "win": {k: win.get(k) for k in ("path", "home", "temp")},
+  143:                                         "wsl": {k: wmeta.get(k) for k in ("distro", "home", "share")}})
+  144:         return _cache["v"]
+  145: 
+  146: 
+  147: def _models(backend):
+  148:     try:
+  149:         with urllib.request.urlopen(backend.rstrip("/") + "/v1/models", timeout=10) as r:
+  150:             data = json.load(r).get("data") or []
+  151:     except (OSError, ValueError):
+  152:         return {}
+  153:     out = {}
+  154:     for d in data:
+  155:         if isinstance(d, dict) and isinstance(d.get("id"), str):
+  156:             ctx = d.get("context_length") or d.get("max_model_len") or 32768
+  157:             out[d["id"]] = int(ctx) if isinstance(ctx, (int, float)) and ctx > 0 else 32768
+  158:     return out
+  159: 
+  160: 
+  161: def _pi_provider(models_json, base_v1, model, ctx, key):
+  162:     """the provider in pi's models.json that points at base_v1 (made if none does), with model in
+  163:     it; returns its name. The file is copied aside before the first change."""
+  164:     try:
+  165:         with open(models_json, encoding="utf-8") as f:
+  166:             cfg = json.load(f)
+  167:     except FileNotFoundError:
+  168:         cfg = {}
+  169:     provs = cfg.setdefault("providers", {})
+  170:     name = next((n for n, p in provs.items() if isinstance(p, dict) and str(p.get("baseUrl", "")).rstrip("/") == base_v1), None)
+  171:     changed = False
+  172:     if name is None:
+  173:         name, suffix = "colibri", 0
+  174:         while name in provs:
+  175:             suffix += 1
+  176:             name = "colibri-ui" if suffix == 1 else "colibri-ui-%d" % suffix
+  177:         provs[name] = {"baseUrl": base_v1, "api": "openai-completions", "apiKey": key or "colibri", "models": []}
+  178:         changed = True
+  179:     ms = provs[name].setdefault("models", [])
+  180:     if not any(isinstance(m, dict) and m.get("id") == model for m in ms):
+  181:         ms.append({"id": model, "name": model + " (colibri)", "reasoning": True, "input": ["text"],
+  182:                    "contextWindow": ctx, "maxTokens": max(1024, min(32768, ctx // 2))})
+  183:         changed = True
+  184:     if changed:
+  185:         os.makedirs(os.path.dirname(models_json), exist_ok=True)
+  186:         if os.path.exists(models_json):
+  187:             bak = models_json + ".bak-colibri-ui"
+  188:             if not os.path.exists(bak):
+  189:                 shutil.copy2(models_json, bak)
+  190:         tmp = models_json + ".tmp-colibri-ui"
+  191:         with open(tmp, "w", encoding="utf-8") as f:
+  192:             json.dump(cfg, f, indent=2)
+  193:         os.replace(tmp, models_json)
+  194:     return name
+  195: 
+  196: 
+  197: def _write_json(path, obj):
+  198:     os.makedirs(os.path.dirname(path), exist_ok=True)
+  199:     tmp = path + ".tmp-colibri-ui"
+  200:     with open(tmp, "w", encoding="utf-8") as f:
+  201:         json.dump(obj, f, indent=2)
+  202:     os.replace(tmp, path)
+  203: 
+  204: 
+  205: def _openclaw_profile(home_unix, base_v1, model, ctx, key):
+  206:     """OpenClaw's own profile for colibri (--profile colibri: its state under ~/.openclaw-colibri,
+  207:     the user's ~/.openclaw untouched): colibri the only provider, no statistics, no update check"""
+  208:     cfg = {"models": {"providers": {"colibri": {"baseUrl": base_v1, "apiKey": key or "colibri", "api": "openai-completions",
+  209:                                                 "models": [{"id": model, "name": model + " (colibri)", "contextWindow": ctx,
+  210:                                                             "maxTokens": max(1024, min(32768, ctx // 2)), "reasoning": True,
+  211:                                                             "input": ["text"]}]}}},
+  212:            "agents": {"defaults": {"model": {"primary": "colibri/" + model}}},
+  213:            "telemetry": {"enabled": False}, "update": {"checkOnStart": False}}
+  214:     _write_json(os.path.join(home_unix, ".openclaw-colibri", "openclaw.json"), cfg)
+  215: 
+  216: 
+  217: def _hermes_home(home_unix, base_v1, model, ctx, key):
+  218:     """Hermes' own home for colibri (HERMES_HOME=~/.colibri/agents/hermes, the user's ~/.hermes
+  219:     untouched): colibri the only endpoint. Returns the directory."""
+  220:     d = os.path.join(home_unix, ".colibri", "agents", "hermes")
+  221:     os.makedirs(d, mode=0o700, exist_ok=True)
+  222:     y = "model:\n  default: %s\n  provider: custom\n  base_url: %s\n  api_key: %s\n  context_length: %d\n" % (
+  223:         json.dumps(model), json.dumps(base_v1), json.dumps(key or "colibri"), ctx)
+  224:     with open(os.path.join(d, "config.yaml"), "w", encoding="utf-8") as f:
+  225:         f.write(y)
+  226:     return d
+  227: 
+  228: 
+  229: def _plan(agent, where, model, ctx, key, backend, ui):
+  230:     """(environment, argv after the program) that point the agent at colibri"""
+  231:     base_v1 = backend.rstrip("/") + "/v1"
+  232:     key = key or "colibri"
+  233:     out = max(1024, min(32768, ctx // 2))
+  234:     if agent == "claude":   # the gateway's /v1/messages: Anthropic's API over colibri
+  235:         env = {"ANTHROPIC_BASE_URL": backend.rstrip("/"), "ANTHROPIC_AUTH_TOKEN": key, "ANTHROPIC_MODEL": model,
+  236:                "ANTHROPIC_SMALL_FAST_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+  237:                "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+  238:                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"}
+  239:         return env, []
+  240:     if agent == "opencode":   # a provider of its own in the environment, the user's config untouched
+  241:         conf = {"provider": {"colibri-ui": {"npm": "@ai-sdk/openai-compatible", "name": "colibri",
+  242:                                             "options": {"baseURL": base_v1, "apiKey": key},
+  243:                                             "models": {model: {"name": model, "limit": {"context": ctx, "output": out}}}}},
+  244:                 "model": "colibri-ui/" + model}
+  245:         return {"OPENCODE_CONFIG_CONTENT": json.dumps(conf, separators=(",", ":"))}, ["-m", "colibri-ui/" + model]
+  246:     if agent == "codex":   # Codex speaks only the Responses API: server.py translates it to colibri's chat API
+  247:         prov = '{name="colibri",base_url="%s/v1",env_key="COLIBRI_API_KEY",wire_api="responses"}' % ui.rstrip("/")
+  248:         return {"COLIBRI_API_KEY": key}, ["-c", "model_provider=colibri_ui", "-c", "model_providers.colibri_ui=" + prov,
+  249:                                           "-c", "model_context_window=%d" % ctx, "-m", model]
+  250:     if agent in ("pi", "openclaw", "hermes"):
+  251:         return {}, None   # filled by launch(): they need files of their own
+  252:     raise ValueError("agent not wired")
+  253: 
+  254: 
+  255: def launch(agent, model, folder, key, backend, ui):
+  256:     """Open `agent` in a new terminal window, pointed at colibri's `backend` with `model`, in
+  257:     `folder` (a Windows path). Returns (ok, message)."""
+  258:     if time.time() - _last_launch[0] < 2:
+  259:         return False, "un momento: un agente si sta giÃ  aprendo"
+  260:     info = detect()
+  261:     a = next((x for x in info["agents"] if x["id"] == agent), None)
+  262:     if not a:
+  263:         return False, "agente sconosciuto"
+  264:     if not a["installed"]:
+  265:         return False, "%s non Ã¨ installato su questa macchina" % a["name"]
+  266:     if not a["wired"]:
+  267:         return False, "%s Ã¨ installato, ma non so ancora collegarlo a colibri da qui" % a["name"]
+  268:     if not isinstance(model, str) or not MODEL_RE.match(model):
+  269:         return False, "nome del modello non valido"
+  270:     if not isinstance(key, str) or not KEY_RE.match(key):
+  271:         return False, "chiave API non valida (solo lettere, cifre, punto, trattino e trattino basso)"
+  272:     models = _models(backend)
+  273:     if model not in models:
+  274:         return False, "il server colibri non ha il modello %s" % model
+  275:     ctx = models[model]
+  276:     if not isinstance(folder, str) or not WINDIR_RE.match(folder):
+  277:         return False, "cartella non valida (un percorso Windows, es. C:\\Users\\nome\\progetto)"
+  278:     hfolder = _wslpath(folder)   # as this process opens it
+  279:     if not hfolder or not os.path.isdir(hfolder):
+  280:         return False, "la cartella %s non esiste" % folder
+  281:     wsl = info.get("wsl") or {}
+  282:     ufolder = None
+  283:     if a["where"] == "wsl":   # as WSL has it
+  284:         ufolder = _wsl_path_of(wsl, folder) if ON_WIN else hfolder
+  285:         if not ufolder:
+  286:             return False, "WSL non trova la cartella %s" % folder
+  287:         url = ui if agent == "codex" else backend   # the one the agent talks to (_plan)
+  288:         if ON_WIN and not _wsl_reaches(wsl, url):
+  289:             return False, ("%s Ã¨ in WSL, ma da WSL %s non si raggiunge: colibri gira su Windows e WSL non vede "
+  290:                            "il suo 127.0.0.1. Con networkingMode=mirrored in %%USERPROFILE%%\\.wslconfig "
+  291:                            "(poi wsl --shutdown) WSL lo vede" % (a["name"], url))
+  292:     env, argv = _plan(agent, a["where"], model, ctx, key, backend, ui)
+  293:     # the agent's home: as the agent has it, and as this process writes its files
+  294:     if a["where"] == "windows":
+  295:         home_a = info["win"].get("home")
+  296:         home_h = _wslpath(home_a or "")
+  297:     else:
+  298:         home_a = wsl.get("home") or (None if ON_WIN else os.path.expanduser("~"))
+  299:         home_h = _wsl_host(wsl, home_a) if home_a else None
+  300:     if agent in ("pi", "openclaw", "hermes") and not (home_a and home_h):
+  301:         return False, "non trovo la cartella home"
+  302:     if agent == "pi":
+  303:         mj = os.path.join(home_h, ".pi", "agent", "models.json")
+  304:         prov = _pi_provider(mj, backend.rstrip("/") + "/v1", model, ctx, key)
+  305:         argv = ["--provider", prov, "--model", model]
+  306:     elif agent in ("openclaw", "hermes"):
+  307:         base_v1 = backend.rstrip("/") + "/v1"
+  308:         if agent == "openclaw":
+  309:             _openclaw_profile(home_h, base_v1, model, ctx, key)
+  310:             env, argv = {"DO_NOT_TRACK": "1"}, ["--profile", "colibri", "chat"]
+  311:         else:
+  312:             d = _hermes_home(home_h, base_v1, model, ctx, key)
+  313:             env = {"HERMES_HOME": home_a.rstrip("/") + "/.colibri/agents/hermes" if a["where"] == "wsl"
+  314:                    else (_wslpath(d, to_unix=False) or d)}
+  315:             argv = []
+  316:     title = "colibri - " + a["name"]
+  317:     banner = "colibri: %s con %s su %s" % (a["name"], model, backend)
+  318:     if a["where"] == "windows":
+  319:         ok, msg = _open_windows(agent, a["path"], argv, env, folder, title, banner, info["win"])
+  320:     else:
+  321:         ok, msg = _open_wsl(agent, a["path"], argv, env, ufolder, title, banner, info["win"], wsl)
+  322:     if ok:
+  323:         _last_launch[0] = time.time()
+  324:     return ok, msg
+  325: 
+  326: 
+  327: def _win_dir(win):
+  328:     """(the Windows folder for the scripts, its WSL path), or (None, None)"""
+  329:     temp = win.get("temp")
+  330:     utemp = _wslpath(temp) if temp else None
+  331:     if not utemp:
+  332:         return None, None
+  333:     d = os.path.join(utemp, "colibri-agents")
+  334:     os.makedirs(d, exist_ok=True)
+  335:     return _wslpath(d, to_unix=False), d
+  336: 
+  337: 
+  338: def _start(win, agent, title, command):
+  339:     """a new console window running `command` (a Windows command line): through a .cmd of its
+  340:     own, since `start` takes its title only in quotes, which a command line WSL builds does
+  341:     not carry through to cmd.exe"""
+  342:     wd, d = _win_dir(win)
+  343:     if not d:
+  344:         return False, "non trovo la cartella temporanea di Windows"
+  345:     opener = os.path.join(d, agent + "-open.cmd")
+  346:     with open(opener, "w", encoding="utf-8", newline="\r\n") as f:
+  347:         f.write('@echo off\nstart "%s" %s\n' % (title, command))
+  348:     w = wd + "\\" + agent + "-open.cmd"
+  349:     if not re.match(r"^[A-Za-z]:\\[A-Za-z0-9\\._-]+$", w):
+  350:         return False, "la cartella temporanea di Windows ha caratteri che non so passare a cmd.exe"
+  351:     try:
+  352:         subprocess.Popen(["cmd.exe", "/c", w], cwd=_cwd(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+  353:                          stderr=subprocess.DEVNULL, start_new_session=True)
+  354:     except OSError as e:
+  355:         return False, "non riesco ad aprire la finestra: %s" % e
+  356:     return True, None
+  357: 
+  358: 
+  359: def _open_windows(agent, path, argv, env, folder, title, banner, win):
+  360:     wd, d = _win_dir(win)
+  361:     if not d:
+  362:         return False, "non trovo la cartella temporanea di Windows"
+  363:     lines = ["@echo off", "title " + title]
+  364:     if win.get("path"):
+  365:         lines.append('set "PATH=%s;%s"' % (os.path.dirname(path.replace("\\", "/")).replace("/", "\\"), win["path"]))
+  366:     for k, v in env.items():
+  367:         lines.append('set "%s=%s"' % (k, v))
+  368:     lines += ['cd /d "%s"' % folder, "echo " + banner.replace("%", "%%"),
+  369:               'call "%s" %s' % (path, " ".join('"%s"' % x for x in argv))]
+  370:     script = os.path.join(d, agent + ".cmd")
+  371:     with open(script, "w", encoding="utf-8", newline="\r\n") as f:
+  372:         f.write("\n".join(lines) + "\n")
+  373:     ok, err = _start(win, agent, title, 'cmd.exe /k "%s\\%s.cmd"' % (wd, agent))
+  374:     return (True, "aperto in una nuova finestra") if ok else (False, err)
+  375: 
+  376: 
+  377: def _sq(s):
+  378:     return "'" + s.replace("'", "'\\''") + "'"
+  379: 
+  380: 
+  381: def _wsl_cmd(wsl):
+  382:     d = wsl.get("distro")
+  383:     return ["wsl.exe"] + (["-d", d] if d else [])
+  384: 
+  385: 
+  386: def _wsl_path_of(wsl, winpath):
+  387:     """a Windows path as WSL has it (wslpath in the distribution), or None"""
+  388:     out = _run(_wsl_cmd(wsl) + ["-e", "wslpath", "-u", winpath], 15).strip()
+  389:     return out if out.startswith("/") else None
+  390: 
+  391: 
+  392: def _wsl_reaches(wsl, url):
+  393:     """WSL reaches url's port on 127.0.0.1 (from Windows only with WSL's mirrored network)"""
+  394:     m = re.match(r"^https?://(?:127\.0\.0\.1|localhost)(?::(\d+))?(?:/|$)", url)
+  395:     if not m:
+  396:         return True
+  397:     port = m.group(1) or ("443" if url.startswith("https") else "80")
+  398:     return "ok" in _run(_wsl_cmd(wsl) + ["-e", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/%s && echo ok" % port], 15)
+  399: 
+  400: 
+  401: def _open_wsl(agent, path, argv, env, ufolder, title, banner, win, wsl):
+  402:     home = wsl.get("home") if ON_WIN else os.path.expanduser("~")
+  403:     script = (home or "").rstrip("/") + "/.cache/colibri-agents/" + agent + ".sh"   # as WSL has it
+  404:     hscript = _wsl_host(wsl, script) if home else None
+  405:     if not hscript:
+  406:         return False, "non trovo la cartella home di WSL"
+  407:     os.makedirs(os.path.dirname(hscript), mode=0o700, exist_ok=True)
+  408:     lines = ["#!/bin/bash", "printf '\\033]0;%s\\007' " + _sq(title),
+  409:              "export PATH=%s:\"$PATH\"" % _sq(os.path.dirname(path))]
+  410:     for k, v in env.items():
+  411:         lines.append("export %s=%s" % (k, _sq(v)))
+  412:     lines += ["cd %s || exit 1" % _sq(ufolder), "echo " + _sq(banner),
+  413:               " ".join([_sq(path)] + [_sq(x) for x in argv]), "exec bash -l"]
+  414:     with open(hscript, "w", encoding="utf-8", newline="\n") as f:
+  415:         f.write("\n".join(lines) + "\n")
+  416:     if ON_WIN:   # written through the share: the mode as WSL has it
+  417:         _run(_wsl_cmd(wsl) + ["-e", "chmod", "700", os.path.dirname(script), script], 15)
+  418:     else:
+  419:         os.chmod(script, 0o700)
+  420:     distro = wsl.get("distro") or os.environ.get("WSL_DISTRO_NAME") or ("" if ON_WIN else "Ubuntu")
+  421:     if not re.match(r"^[A-Za-z0-9._-]*$", distro) or not re.match(r"^[A-Za-z0-9/._-]+$", script):
+  422:         return False, "il nome della distribuzione WSL o la cartella home hanno caratteri che non so passare a cmd.exe"
+  423:     ok, err = _start(win, agent, title, "wsl.exe %s-- bash -l %s" % ("-d %s " % distro if distro else "", script))
+  424:     return (True, "aperto in una nuova finestra (WSL)") if ok else (False, err)
+
+========== MATCH CONTEXT: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\server.py ==========
+Lines: 508
+SHA256: 6FF4B9B71F54BD19C4CBCB3BDBECCD9F1A440F0026E8998549396BC68BEBD2C6
+Matching lines: 27
+----- MATCH SEPARATOR -----
+    1: #!/usr/bin/env python3
+    2: """The server of colibri's chat UI: serves index.html and passes the API calls
+    3: through to a colibri gateway (`coli serve`), so the page and the API share one
+    4: origin (the gateway sends no CORS headers). Standard library only.
+    5: 
+    6:     python3 ui/server.py [--port 8790] [--backend http://127.0.0.1:8000]
+    7:     coli ui                       (the same, the backend `coli serve`'s default)
+    8: 
+    9: Besides the proxy it answers /agents (ui/agents.py: a coding agent opened in a
+   10: new terminal window, pointed at colibri) and /v1/responses (ui/responses_shim.py:
+   11: the Responses API over the gateway's chat API, for agents that speak only that).
+   12: /web/ is the chat's web search (ui/web.py: SearXNG with --searx, else DuckDuckGo).
+   13: /models/ is the Models page (ui/models.py): in this process when the gateway is on
+   14: this machine, else a models service on the engine's machine (--models-backend);
+   15: with neither it answers 404 and the page says the feature is not available.
+   16: 
+   17: Streams (chat in SSE) are passed through chunk by chunk. A confirmed client reset
+   18: or failed response write closes upstream. A client that only closes its request
+   19: write side can still read its response."""
+   20: import argparse, hmac, ipaddress, json, os, secrets, sys, time, urllib.parse
+   21: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+   22: 
+   23: sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+   24: import agents, docs, responses_shim, web   # noqa: E402
+   25: 
+   26: HERE = os.path.dirname(os.path.abspath(__file__))
+   27: PROXIED = ("/v1/", "/health", "/profile", "/experts", "/power")
+   28: MODELS = "/models/"   # the Models page: what fits this machine, search, download and switch models
+   29: HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "host", "content-length"}
+   30: LOOPBACK = ("127.0.0.1", "localhost", "::1")
+   31: SESSION_COOKIE = "coli_ui_session"
+   32: 
+   33: 
+   34: def host_name(value):
+   35:     """the name in a Host header, lower case: `name`, `name:port`, `ipv4:port` or `[ipv6]:port`"""
+   36:     value = (value or "").strip().lower()
+   37:     if value.startswith("["):
+   38:         return value[1:].split("]", 1)[0]
+   94:                 return None
+   95:         tok = self._cookie_value(SESSION_COOKIE)
+   96:         if not tok or not self.session_token or not hmac.compare_digest(tok, self.session_token):
+   97:             return None
+   98:         key = self._gateway_key()
+   99:         return ("Bearer " + key) if key else None
+  100: 
+  101:     def _json(self, code, obj):
+  102:         b = json.dumps(obj).encode()
+  103:         self.send_response(code)
+  104:         self.send_header("Content-Type", "application/json")
+  105:         self.send_header("Content-Length", str(len(b)))
+  106:         self.send_header("Cache-Control", "no-store")
+  107:         self.end_headers()
+  108:         self.wfile.write(b)
+  109: 
+  110:     def _peer_local(self):
+  111:         """the caller is on this machine: its address, which a client cannot choose, and not a header"""
+  112:         try:
+  113:             ip = ipaddress.ip_address(str(self.client_address[0]).split("%")[0])
+  114:             if ip.version == 6 and ip.ipv4_mapped:
+  115:                 ip = ip.ipv4_mapped
+  116:             return ip.is_loopback
+  117:         except (ValueError, IndexError, TypeError):
+  118:             return False
+  119: 
+  120:     def _local_ok(self, post):
+  121:         """/agents only for this page: its own Host and Origin (no DNS rebinding, no other site),
+  122:         and on a POST a header of its own, which a page elsewhere cannot send without a CORS
+  123:         preflight this server never grants. The caller must also be on this machine: those
+  124:         headers are the caller's to write, so once the server listens beyond loopback a remote
+  125:         client sends them too (--allow-remote-ui lifts this, for a UI reached through Docker's
+  126:         port mapping or a reverse proxy, where the peer is not loopback)"""
+  127:         if not (self.allow_remote or self._peer_local()):
+  128:             self.log_error("page-only route refused for %s: this server answers only a caller on this machine "
+  129:                            "(--allow-remote-ui, or COLI_UI_ALLOW_REMOTE=1, lifts it)", self.client_address[0])
+  130:             return False
+  131:         hosts = {"127.0.0.1:%d" % self.port, "localhost:%d" % self.port}
+  132:         if self.headers.get("Host") not in hosts:
+  133:             return False
+  134:         origin = self.headers.get("Origin")
+  135:         if origin is not None and origin not in {"http://" + h for h in hosts}:
+  136:             return False
+  137:         if post and (self.headers.get("X-Colibri-UI") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+  138:             return False
+  139:         return True
+  140: 
+  141:     def _api_host_ok(self):
+  142:         """DNS-rebinding guard for the paths this server passes on to the gateway. The gateway
+  143:         refuses a Host that is not loopback, but it sees only the Host this proxy writes (the
+  144:         client's is dropped, see HOP), so without this a page on another site that re-points its
+  145:         name at 127.0.0.1 reaches the gateway through the UI port. Applies only to a server bound
+  146:         to this machine: once it listens on 0.0.0.0 or a LAN address the exposure is already
+  147:         chosen, as in the gateway's own guard."""
+  148:         if (self.bind_host or "").strip("[]").lower() not in LOOPBACK:
+  149:             return True
+  150:         name = host_name(self.headers.get("Host"))
+  151:         return name in LOOPBACK or name in self.allowed_hosts or "*" in self.allowed_hosts
+  152: 
+  153:     def _origin_ok(self):
+  154:         """A page on another site can POST to the API paths without a preflight, and this proxy drops
+  155:         the Origin before the gateway could look at it. So a request that names an Origin runs only
+  156:         for this machine's names, this request's own Host or one added with --allowed-host."""
+  157:         origin = self.headers.get("Origin")
+  166: 
+  167:     def _origin_refused(self):
+  168:         origin = self.headers.get("Origin")
+  169:         self.close_connection = True   # a body may be unread
+  170:         self._json(403, {"error": "Origin %r not allowed. Add its host with --allowed-host (or COLI_ALLOWED_HOSTS) "
+  171:                                   "if a page there should call this server." % origin})
+  172: 
+  173:     def _host_refused(self):
+  174:         name = host_name(self.headers.get("Host"))
+  175:         self.close_connection = True   # a body may be unread
+  176:         self._json(403, {"error": "Host header %r not allowed. Add it with --allowed-host %s (or COLI_ALLOWED_HOSTS), "
+  177:                                   "or --allowed-host '*' to accept any host when the UI is reached by a name it "
+  178:                                   "cannot predict." % (name, name)})
+  179: 
+  180:     def _agents(self, path):
+  181:         post = self.command == "POST"
+  182:         if not self._local_ok(post):
+  183:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  184:         if path == "/agents" and not post:
+  185:             return self._json(200, agents.detect())
+  186:         if path == "/agents/refresh" and post:
+  187:             return self._json(200, agents.detect(force=True))
+  188:         if path == "/agents/launch" and post:
+  189:             n = int(self.headers.get("Content-Length") or 0)
+  190:             if n <= 0 or n > 4096:
+  191:                 return self._json(400, {"ok": False, "message": "richiesta non valida"})
+  192:             try:
+  193:                 req = json.loads(self.rfile.read(n))
+  194:                 assert isinstance(req, dict)
+  195:             except (ValueError, AssertionError):
+  196:                 return self._json(400, {"ok": False, "message": "richiesta non valida"})
+  197:             backend = "%s://%s" % (self.backend.scheme, self.backend.netloc)
+  198:             ok, msg = agents.launch(req.get("agent"), req.get("model"), req.get("folder"), req.get("key") or "",
+  199:                                     backend, "http://127.0.0.1:%d" % self.port)
+  200:             return self._json(200 if ok else 400, {"ok": ok, "message": msg})
+  201:         return self._json(404, {"error": "no such route"})
+  202: 
+  203:     def log_message(self, fmt, *args):
+  204:         sys.stderr.write("[ui] %s - %s\n" % (self.address_string(), fmt % args))
+  205: 
+  206:     def _static(self):
+  207:         path = urllib.parse.urlparse(self.path).path
+  208:         name = "index.html" if path in ("/", "/index.html") else None
+  209:         if name is None:
+  210:             self.send_error(404)
+  211:             return
+  212:         with open(os.path.join(HERE, name), "rb") as f:
+  213:             body = f.read()
+  214:         self.send_response(200)
+  215:         self.send_header("Content-Type", "text/html; charset=utf-8")
+  216:         self.send_header("Content-Length", str(len(body)))
+  217:         self.send_header("Cache-Control", "no-store")
+  218:         if (self._peer_local() and host_name(self.headers.get("Host")) in LOOPBACK
+  219:                 and self.session_token and self._gateway_key()):
+  220:             self.send_header("Set-Cookie",
+  221:                              "%s=%s; HttpOnly; SameSite=Strict; Path=/" % (SESSION_COOKIE, self.session_token))
+  222:         self.end_headers()
+  223:         self.wfile.write(body)
+  224: 
+  225:     def _proxy(self, u=None):
+  226:         is_gateway = u is None
+  227:         u = u or self.backend
+  228:         length = int(self.headers.get("Content-Length") or 0)
+  229:         body = self.rfile.read(length) if length else None
+  230:         headers = {k: v for k, v in self.headers.items()
+  231:                    if k.lower() not in HOP and k.lower() not in ("origin", "cookie")}
+  232:         if is_gateway:
+  233:             auth = self._session_auth_header()
+  234:             if auth:
+  235:                 headers["Authorization"] = auth
+  236:         conn = responses_shim.gateway_connection(u)
+  237: 
+  238:         def unavailable(error):
+  239:             msg = ('{"error":{"message":"colibri non risponde su %s: %s"}}' % (u.netloc, error)).encode()
+  240:             self.send_response(502)
+  241:             self.send_header("Content-Type", "application/json")
+  242:             self.send_header("Content-Length", str(len(msg)))
+  243:             self.end_headers()
+  244:             self.wfile.write(msg)
+  245: 
+  246:         try:
+  247:             conn.request(self.command, self.path, body=body, headers=headers)
+  248:         except OSError as error:
+  249:             conn.close()
+  250:             return unavailable(error)
+  251:         with responses_shim._cancel_on_disconnect(self, conn) as disconnected:
+  252:             try:
+  253:                 resp = conn.getresponse()
+  254:             except OSError as error:
+  255:                 if disconnected.is_set():
+  256:                     self.close_connection = True
+  257:                     return
+  258:                 return unavailable(error)
+  259:             try:
+  260:                 self.send_response(resp.status, resp.reason)
+  261:                 for k, v in resp.getheaders():
+  262:                     if k.lower() not in HOP:
+  263:                         self.send_header(k, v)
+  264:                 self.send_header("Transfer-Encoding", "chunked")
+  265:                 self.send_header("Cache-Control", "no-store")
+  266:                 self.end_headers()
+  267:                 while True:
+  268:                     chunk = resp.read1(65536)
+  269:                     if not chunk:
+  270:                         break
+  271:                     self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+  272:                     self.wfile.flush()
+  273:                 self.wfile.write(b"0\r\n\r\n")
+  274:                 self.wfile.flush()
+  275:             except (BrokenPipeError, ConnectionResetError):
+  276:                 self.close_connection = True
+  277:             finally:
+  278:                 resp.close()
+  279:         if disconnected.is_set():
+  280:             self.close_connection = True
+  281: 
+  282:     def _web(self, path):
+  283:         """the chat's web search: /web/status, /web/search?q=&n=, /web/page?url=&max="""
+  284:         if not self._local_ok(False):
+  285:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  286:         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+  287:         try:
+  288:             if path == "/web/status":
+  289:                 return self._json(200, web.status())
+  290:             if path == "/web/search":
+  291:                 return self._json(200, web.search(q.get("q", ""), int(q.get("n", 6))))
+  292:             if path == "/web/page":
+  293:                 return self._json(200, web.page(q.get("url", ""), int(q.get("max", 5000))))
+  294:         except ValueError as e:
+  295:             return self._json(400, {"error": str(e)})
+  296:         except Exception as e:   # noqa: BLE001 - the network's errors, said to the page
+  297:             return self._json(502, {"error": "%s: %s" % (type(e).__name__, e)})
+  298:         return self._json(404, {"error": "no such route"})
+  299: 
+  300:     def _models(self):
+  301:         """the Models page: only for this page, like /agents (it downloads and restarts the server)"""
+  302:         post = self.command == "POST"
+  303:         if not self._local_ok(post):
+  304:             return self._json(403, {"error": "solo dalla pagina di colibri su questa macchina"})
+  305:         if self.models_backend is not None:
+  306:             return self._proxy(self.models_backend)
+  307:         if self.models is None:
+  308:             return self._json(404, {"error": {"message": "no models service on this server (--models-backend)"}})
+  309:         n = int(self.headers.get("Content-Length") or 0)
+  310:         if n > 65536:
+  311:             return self._json(413, {"error": "richiesta troppo grande"})
+  312:         u = urllib.parse.urlparse(self.path)
+  313:         code, obj = self.models.handle(self.command, u.path, u.query, self.rfile.read(n) if n else b"")
+  314:         return self._json(code, obj)
+  315: 
+  333: 
+  334:     def _route(self):
+  335:         path = urllib.parse.urlparse(self.path).path
+  336:         if (path.startswith(PROXIED) or path == "/v1/responses") and not self._api_host_ok():
+  337:             return self._host_refused()
+  338:         if ((path.startswith(PROXIED) or path == "/v1/responses") and self.command not in ("GET", "HEAD")
+  339:                 and not self._origin_ok()):
+  340:             return self._origin_refused()
+  341:         if path == "/doc/extract" and self.command == "POST":
+  342:             self._doc()
+  343:         elif path.startswith("/web/") and self.command == "GET":
+  344:             self._web(path)
+  345:         elif path == "/v1/responses" and self.command == "POST":
+  346:             responses_shim.serve(self, self.backend, auth=self._session_auth_header())   # Codex: the Responses API over colibri's chat API
+  347:         elif path == "/agents" or path.startswith("/agents/"):
+  348:             self._agents(path)
+  349:         elif path.startswith(PROXIED):
+  350:             self._proxy()
+  351:         elif path.startswith(MODELS):
+  352:             self._models()
+  353:         elif self.command == "GET":
+  354:             self._static()
+  355:         else:
+  356:             self.send_error(405)
+  357: 
+  358:     do_GET = do_POST = do_DELETE = do_PUT = _route
+  359: 
+  360:     def do_OPTIONS(self):
+  361:         self.send_response(204)
+  362:         self.send_header("Content-Length", "0")
+  429:                     help="the colibri gateway (coli serve)")
+  430:     ap.add_argument("--models-backend", default=os.environ.get("COLIBRI_MODELS_BACKEND", ""),
+  431:                     help="the models service on the engine's machine (python3 ui/models.py there), "
+  432:                          "when the gateway is elsewhere")
+  433:     ap.add_argument("--models-dir", action="append", default=[],
+  434:                     help="where models are, for the Models page (default: colibri's own folder)")
+  435:     ap.add_argument("--searx", default=os.environ.get("COLIBRI_SEARX", ""),
+  436:                     help="a SearXNG instance for web search (default: DuckDuckGo's HTML results)")
+  437:     ap.add_argument("--allowed-host", action="append",
+  438:                     default=[h.strip() for h in os.environ.get("COLI_ALLOWED_HOSTS", "").split(",") if h.strip()],
+  439:                     help="a Host name the gateway's API paths accept besides loopback, for a UI reached through a "
+  440:                          "reverse proxy or a tunnel name (repeatable; or COLI_ALLOWED_HOSTS; '*' accepts any)")
+  441:     ap.add_argument("--allow-remote-ui", action="store_true",
+  442:                     default=os.environ.get("COLI_UI_ALLOW_REMOTE") == "1",
+  443:                     help="let a caller on another machine use the page-only routes (/agents, /models, /web, "
+  444:                          "/doc/extract): they download and switch models and open agents, and are answered "
+  445:                          "only to this machine unless this is set (or COLI_UI_ALLOW_REMOTE=1)")
+  446:     ap.add_argument("--exit-with-parent", type=int, default=0, metavar="PID",
+  447:                     help="exit when the process PID (`coli web`, this UI's parent) ends, however it ends "
+  448:                          "(coli stop, Ctrl-C, a crash)")
+  449:     ap.add_argument("--exit-with-stdin", action="store_true",
+  450:                     help="exit when stdin closes (an older `coli web`; on Windows: when the parent ends)")
+  451:     a = ap.parse_args()
+  452:     if a.exit_with_parent or a.exit_with_stdin:
+  453:         import threading
+  454:         if a.exit_with_parent or os.name == "nt":
+  455:             # No read of stdin: on Windows a read that waits on the pipe holds it, and what else
+  456:             # touches that pipe waits with it, a child process that inherits it among them.
+  457:             gone = _parent_watch(a.exit_with_parent or os.getppid())
+  458:         else:
+  476:         threading.Thread(target=watch, daemon=True).start()
+  477:     web.SEARX = a.searx
+  478:     Handler.backend = urllib.parse.urlparse(a.backend)
+  479:     Handler.models_backend = urllib.parse.urlparse(a.models_backend) if a.models_backend else None
+  480:     Handler.port = a.port
+  481:     Handler.bind_host = a.host
+  482:     Handler.allowed_hosts = tuple(h.strip().lower() for h in a.allowed_host if h and h.strip())
+  483:     if "*" in Handler.allowed_hosts:
+  484:         print("WARNING: --allowed-host '*' accepts ANY Host header (DNS-rebinding guard disabled)", file=sys.stderr)
+  485:     Handler.allow_remote = a.allow_remote_ui
+  486:     Handler.api_key = os.environ.get("COLI_API_KEY") or ""
+  487:     Handler.session_token = secrets.token_urlsafe(32)
+  488:     if a.allow_remote_ui and a.host.strip("[]").lower() not in LOOPBACK:
+  489:         print("WARNING: --allow-remote-ui: any machine that can reach %s:%d can download and switch models and "
+  490:               "open agents here, with no key" % (a.host, a.port), file=sys.stderr)
+  491:     if not a.models_backend and Handler.backend.hostname in ("127.0.0.1", "localhost", "::1"):
+  492:         try:   # the gateway is on this machine: the Models page is served from here
+  493:             import models
+  494:             models.start(a.backend, a.models_dir)
+  495:             Handler.models = models
+  496:         except Exception as e:   # noqa: BLE001 - a tree without colibri's setup modules: no Models page
+  497:             print("colibri UI: no Models page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+  498:     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+  499:     srv.daemon_threads = True
+  500:     print("colibri UI: http://%s:%d  (the gateway: %s)" % (a.host, a.port, a.backend), flush=True)
+  501:     try:
+  502:         srv.serve_forever()
+  503:     except KeyboardInterrupt:
+  504:         pass
+
+========== MATCH CONTEXT: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\web.py ==========
+Lines: 302
+SHA256: 8BDEA4CC0075A5FAA3354000FC9D2547DC0A9D92221C28ABBD9D11777D13B9A8
+Matching lines: 3
+----- MATCH SEPARATOR -----
+   30:             with urllib.request.urlopen(SEARX.rstrip("/") + "/healthz", timeout=3) as r:
+   31:                 if r.status == 200:
+   32:                     return {"search": True, "engine": "searxng"}
+   33:         except Exception:   # noqa: BLE001 - a down SearXNG falls back below
+   34:             pass
+   35:     return {"search": True, "engine": "duckduckgo"}
+   36: 
+   37: 
+   38: def _clean(s, n):
+   39:     return re.sub(r"\s+", " ", html.unescape(s or "")).strip()[:n]
+   40: 
+   41: 
+   42: def _searx(q, n):
+   43:     url = SEARX.rstrip("/") + "/search?" + urllib.parse.urlencode({"q": q, "format": "json", "language": "all"})
+   44:     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15) as r:
+   45:         data = json.load(r)
+   46:     out, seen = [], set()
+   47:     for x in data.get("results") or []:
+   48:         u = x.get("url")
+   49:         if not isinstance(u, str) or not u.startswith(("http://", "https://")) or u in seen:   # as _duckduckgo's
+   50:             continue
+   51:         seen.add(u)
+   52:         out.append({"title": _clean(x.get("title"), 160), "url": u, "snippet": _clean(x.get("content"), 320),
+   53:                     "engine": x.get("engine"), "date": (x.get("publishedDate") or "")[:10] or None})
+   54:         if len(out) >= n:
+   55:             break
+   56:     answers = [a if isinstance(a, str) else a.get("answer", "") for a in (data.get("answers") or [])][:2]
+   57:     return out, answers
+   58: 
+   91:     if p.hostname and p.hostname.endswith("duckduckgo.com") and p.path.startswith("/l/"):
+   92:         return urllib.parse.parse_qs(p.query).get("uddg", [u])[0]
+   93:     return u
+   94: 
+   95: 
+   96: # DuckDuckGo's two plain pages, the second where the first answers with its bot check: from some
+   97: # addresses html.duckduckgo.com returns 202 and a challenge page ("anomaly", "Unfortunately, bots
+   98: # use DuckDuckGo too") instead of results, which read as no results at all while lite answered
+   99: _DDG_PAGES = ("https://html.duckduckgo.com/html/", "https://lite.duckduckgo.com/lite/")
+  100: 
+  101: 
+  102: def _ddg_page(url, q):
+  103:     """the rows of one DuckDuckGo page, None when it answered with its bot check"""
+  104:     body = urllib.parse.urlencode({"q": q}).encode()
+  105:     req = urllib.request.Request(url, data=body, headers={"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded"})
+  106:     with urllib.request.urlopen(req, timeout=15) as r:
+  107:         status = r.status
+  108:         page = r.read(2 << 20).decode("utf-8", errors="replace")
+  109:     if status == 202 or "anomaly-modal" in page or "Unfortunately, bots use DuckDuckGo too" in page:
+  110:         return None
+  111:     p = _DDG()
+  112:     p.feed(page)
+  113:     return p.rows
+  114: 
+  115: 
+  116: def _duckduckgo(q, n):
+  117:     rows = None
+  118:     for url in _DDG_PAGES:
+  119:         rows = _ddg_page(url, q)
+  269:             return
+  270:         if self.stack:
+  271:             return
+  272:         self.all.append(data)
+  273:         if self.main:
+  274:             self.inmain.append(data)
+  275: 
+  276: 
+  277: def page(url, max_chars=5000):
+  278:     """The readable text of one page: the <article>/<main> part when it has one, else the
+  279:     whole body, scripts and navigation dropped, cut to max_chars."""
+  280:     _public_url(url)
+  281:     max_chars = max(200, min(int(max_chars), 20000))
+  282:     opener = urllib.request.build_opener(_CheckedRedirect, _PublicHTTPHandler, _PublicHTTPSHandler)
+  283:     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,text/plain;q=0.9"})
+  284:     with opener.open(req, timeout=10) as r:
+  285:         ctype = r.headers.get("Content-Type", "")
+  286:         if "html" not in ctype and "text/plain" not in ctype:
+  287:             raise ValueError("not a text page (%s)" % (ctype or "unknown type"))
+  288:         raw = r.read(3 << 20)
+  289:         final = r.geturl()
+  290:     charset = re.search(r"charset=([\w-]+)", ctype)
+  291:     text = raw.decode(charset.group(1) if charset else "utf-8", errors="replace")
+  292:     title = ""
+  293:     if "html" in ctype:
+  294:         p = _Text()
+  295:         p.feed(text)
+  296:         main = "".join(p.inmain)
+  297:         text = main if len(main.strip()) > 600 else "".join(p.all)
+
+========== MATCH CONTEXT: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\ui\models.py ==========
+Lines: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+Matching lines: 15
+----- MATCH SEPARATOR -----
+   17: 
+   18: Switching restarts the running `coli serve` with its own command, folder and environment,
+   19: only --model changed (on Linux, where /proc names the process that holds the port); when the
+   20: new model does not start, the previous one is started again. Standard library only (numpy,
+   21: when it is there, measures the RAM bandwidth)."""
+   22: import argparse
+   23: import json
+   24: import os
+   25: import random
+   26: import re
+   27: import shutil
+   28: import signal
+   29: import statistics
+   30: import struct
+   31: import subprocess
+   32: import sys
+   33: import threading
+   34: import time
+   35: import urllib.error
+   36: import urllib.parse
+   37: import urllib.request
+   38: import uuid
+   39: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+   40: 
+   41: HERE = os.path.dirname(os.path.abspath(__file__))
+   42: _UP = os.path.dirname(HERE)
+   43: # Support modules sit next to ui/ in an archive or libexec installation,
+   44: # and in c/ in a source checkout. An installed launcher lives in bin/.
+   45: COLI_DIR = _UP if os.path.isfile(os.path.join(_UP, "setup_flow.py")) else os.path.join(_UP, "c")
+   46: COLI = os.path.join(COLI_DIR, "coli")
+   47: if not os.path.isfile(COLI):
+   48:     COLI = os.path.join(os.path.dirname(os.path.dirname(COLI_DIR)), "bin", "coli")
+   49: sys.path.insert(0, COLI_DIR)
+   50: import setup_catalog  # noqa: E402
+   51: import setup_download  # noqa: E402
+   52: import setup_flow  # noqa: E402
+   53: import setup_hw  # noqa: E402
+   54: import model_fit  # noqa: E402
+   55: 
+   56: GB = 1_000_000_000
+   57: LINUX = sys.platform.startswith("linux")
+   58: # The share of the measured RAM bandwidth a decode forward reaches, until this machine's own
+   59: # turns on the CPU calibrate it (calibrate below). The one measured: Qwen3.6 int4-g64 on an
+   60: # i5-13500 writes 13.8 tok/s reading 2.5 GB a token, 0.9 of the 41 GB/s measured there; a little
+   61: # under it for the engines not measured. An estimate, not a fact.
+   62: ETA = 0.8
+   63: # The engines that quantize a checkpoint's 16-bit (and f32) dense matrices to int8 as they load
+   64: # them (qwen36.c, COLI_DENSE_I8, on by default): they hold and read half the bytes on the disk.
+   65: DENSE_I8_AT_LOAD = {"qwen36"}
+   66: # Decode on a Radeon 780M against the CPU of the same Ryzen 7 PRO 8700GE (docs/vulkan.md, "The
+   67: # chain on a Radeon 780M"). An integrated GPU reads the same RAM, so what changes is the compute;
+   68: # the ratio is applied only to that GPU. Which engines use an integrated GPU at all is
+   69: # setup_flow.VULKAN_IGPU_MEASURED, the rule `coli setup` follows.
+   70: IGPU_NAME = "780M"
+   71: IGPU_RATIO = {"qwen36": {"model": "Qwen3.6", "gpu": 9.94, "cpu": 6.01},
+   72:               "qwen38": {"model": "Qwen3.8", "gpu": 3.81, "cpu": 3.49}}
+   73: # What the MTP head gives an engine on the CPU, measured: Qwen3.6 13.7-13.9 -> 14.7-14.9 tok/s
+   74: # with one draft (#1940 on an i5-13500). A family measured here uses its own tokens per forward.
+  147:         with open(path, encoding="utf-8") as f:
+  148:             return json.load(f)
+  149:     except (OSError, ValueError):
+  150:         return default
+  151: 
+  152: 
+  153: def jsave(path, data):
+  154:     tmp = path + ".tmp"
+  155:     with open(tmp, "w", encoding="utf-8") as f:
+  156:         json.dump(data, f, indent=1)
+  157:     os.replace(tmp, path)
+  158: 
+  159: 
+  160: def http_json(url, timeout=30, headers=None):
+  161:     req = urllib.request.Request(url, headers={"User-Agent": "colibri-models/1", **(headers or {})})
+  162:     with urllib.request.urlopen(req, timeout=timeout) as r:
+  163:         return json.loads(r.read().decode("utf-8"))
+  164: 
+  165: 
+  166: def http_range(url, start, end, timeout=60):
+  167:     req = urllib.request.Request(url, headers={"User-Agent": "colibri-models/1", "Range": "bytes=%d-%d" % (start, end)})
+  168:     with urllib.request.urlopen(req, timeout=timeout) as r:
+  169:         return r.read()
+  170: 
+  171: 
+  172: def gw_json(path, timeout=5):
+  173:     key = (gateway_proc() or {}).get("key") or os.environ.get("COLI_API_KEY")
+  174:     return http_json(CFG.gateway + path, timeout=timeout, headers={"Authorization": "Bearer " + key} if key else None)
+  175: 
+  176: 
+  177: def gw_idle():
+  178:     """no turn in flight or queued: nothing running, or its scheduler empty"""
+  179:     try:
+  180:         s = gw_json("/health").get("scheduler") or {}
+  181:         return (s.get("active", 0) + s.get("queued", 0)) == 0
+  184:     except (OSError, ValueError):         # nothing listening
+  185:         return True
+  186: 
+  187: 
+  188: # ------------------------------------------------------------------ the gateway's process
+  189: def _argval(argv, flag):
+  190:     for i, a in enumerate(argv):
+  191:         if a == flag and i + 1 < len(argv):
+  192:             return argv[i + 1]
+  193:         if a.startswith(flag + "="):
+  194:             return a[len(flag) + 1:]
+  195:     return None
+  196: 
+  197: 
+  198: def coli_command(argv):
+  199:     """`serve` or `web` when argv is coli's (`coli web` serves too, with this UI as its child), else None"""
+  200:     for i, a in enumerate(argv[:3]):
+  201:         if os.path.basename(a) == "coli" and i + 1 < len(argv) and argv[i + 1] in ("serve", "web"):
+  202:             return argv[i + 1]
+  203:     return None
+  204: 
+  205: 
+  206: def serve_argv(argv):
+  207:     """the command that starts a gateway like this one again: a `coli web` becomes `coli serve`
+  208:     with its options, without the UI's own (this UI stays and follows the new process)"""
+  209:     cmd = coli_command(argv)
+  210:     if cmd != "web":
+  211:         return list(argv)
+  212:     at = next(i for i, a in enumerate(argv[:3]) if os.path.basename(a) == "coli") + 1
+ 1153:     job = new_job("download", e.name, repo=e.repo, dest=dest)
+ 1154: 
+ 1155:     def go():
+ 1156:         try:
+ 1157:             files = setup_download.list_repo_files(e.repo, e.revision, include=e.include, exclude=e.exclude,
+ 1158:                                                    token=setup_download.hf_token())
+ 1159:         except Exception as err:   # noqa: BLE001
+ 1160:             job.update(state="error", msg=str(err)[:400])
+ 1161:             return
+ 1162: 
+ 1163:         def after(j):
+ 1164:             for tool, creates in e.post_install:
+ 1165:                 if os.path.exists(os.path.join(dest, creates)):
+ 1166:                     continue
+ 1167:                 r = subprocess.run([sys.executable, os.path.join(COLI_DIR, "tools", tool + ".py"), dest],
+ 1168:                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1169:                 if r.returncode:
+ 1170:                     raise RuntimeError("tools/%s.py: %s" % (tool, (r.stderr or r.stdout)[-300:]))
+ 1171:         run_download(job, e.repo, e.revision, files, dest, after)
+ 1172:     threading.Thread(target=go, daemon=True).start()
+ 1173:     return job
+ 1174: 
+ 1175: 
+ 1176: def start_gguf_download(repo, stem):
+ 1177:     variants, mtp = gguf_variants(repo)
+ 1178:     v = next((x for x in variants if x["stem"] == stem), None)
+ 1179:     if not v:
+ 1180:         raise ValueError("%s: no variant %s" % (repo, stem))
+ 1181:     files = list(v["files"])
+ 1182:     # Qwen3.8: the MTP head ships as its own GGUF; the importer finds it next to the model
+ 1183:     extra = [m for m in mtp if v["quant"] in m["stem"].upper()] or mtp[:1]
+ 1184:     for m in extra[:1]:
+ 1185:         files += m["files"]
+ 1186:     name = slug(re.sub(r"-gguf$", "", repo.split("/")[-1], flags=re.I) + "-" + v["quant"])
+ 1187:     root = roots()[0]
+ 1188:     dest, out = os.path.join(root, "gguf", name), os.path.join(root, name)
+ 1189:     job = new_job("download", "%s %s" % (repo.split("/")[-1], v["quant"]), repo=repo, dest=out)
+ 1190: 
+ 1191:     def after(j):
+ 1192:         r = subprocess.run([sys.executable, COLI, "import", os.path.join(dest, v["files"][0]["path"]),
+ 1193:                             "--out", out, "--mode", "link"], capture_output=True, text=True, cwd=COLI_DIR,
+ 1194:                            stdin=subprocess.DEVNULL)
+ 1195:         if r.returncode:
+ 1196:             raise RuntimeError("coli import: %s" % (r.stderr or r.stdout)[-400:])
+ 1197:         j["msg"] = "importato in %s" % out
+ 1198:     threading.Thread(target=run_download, args=(job, repo, "main", files, dest, after), daemon=True).start()
+ 1199:     return job
+ 1200: 
+ 1201: 
+ 1202: def proc_children(pid):
+ 1203:     out = []
+ 1204:     for p in os.listdir("/proc"):
+ 1205:         if p.isdigit():
+ 1206:             try:
+ 1207:                 with open("/proc/%s/stat" % p) as f:
+ 1208:                     if int(f.read().rsplit(")", 1)[1].split()[1]) == pid:
+ 1226:         time.sleep(1)
+ 1227:     else:
+ 1228:         os.kill(p["pid"], signal.SIGKILL)
+ 1229:     for k in kids:                     # the engine, if the gateway left it behind
+ 1230:         if os.path.exists("/proc/%d" % k):
+ 1231:             os.kill(k, signal.SIGTERM)
+ 1232:     _gw["at"] = 0
+ 1233: 
+ 1234: 
+ 1235: def launch(argv, cwd, env, log):
+ 1236:     if os.path.exists(log):
+ 1237:         os.replace(log, log + ".prev")
+ 1238:     out = open(log, "wb")
+ 1239:     kw = {"start_new_session": True} if os.name == "posix" else \
+ 1240:         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+ 1241:     # its own session: it outlives this service, as a `coli serve` started by hand would
+ 1242:     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+ 1243: 
+ 1244: 
+ 1245: def wait_up(proc, log, job, limit_s=1800):
+ 1246:     for _ in range(limit_s // 2):
+ 1247:         time.sleep(2)
+ 1248:         if proc.poll() is not None:
+ 1249:             try:      # its last words, a traceback's frames left out
+ 1250:                 with open(log, errors="replace") as f:
+ 1251:                     said = [ln.strip() for ln in f.read()[-20000:].splitlines()
+ 1252:                             if ln.strip() and not ln.startswith((" ", "\t", "Traceback"))]
+ 1253:             except OSError:
+ 1254:                 said = []
+ 1255:             raise RuntimeError("il server si Ã¨ chiuso (codice %s): %s" % (proc.returncode, " Â· ".join(said[-2:])[-400:]))
+ 1256:         try:
+ 1298:     except BaseException:
+ 1299:         _switching.release()
+ 1300:         raise
+ 1301: 
+ 1302:     def go():
+ 1303:         try:
+ 1304:             import family_registry
+ 1305:             # what can fail before the old server stops: the user keeps a working model
+ 1306:             d = family_registry.resolve_model(path).descriptor
+ 1307:             binary = os.path.join(COLI_DIR, d.engine_artifact)
+ 1308:             if not os.path.exists(binary) and not os.path.exists(binary + ".exe"):
+ 1309:                 if not (os.path.exists(os.path.join(COLI_DIR, "Makefile")) and shutil.which("make")):
+ 1310:                     raise RuntimeError("manca il motore %s in %s" % (d.engine_artifact, COLI_DIR))
+ 1311:                 job.update(state="building", msg="compilo il motore %s (una volta sola)" % d.build_target)
+ 1312:                 r = subprocess.run(["make", "-j%d" % max(1, (os.cpu_count() or 2) // 2), d.build_target],
+ 1313:                                    cwd=COLI_DIR, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1314:                 if r.returncode or not os.path.exists(binary):
+ 1315:                     raise RuntimeError("make %s non riuscito: %s" % (d.build_target, (r.stderr or r.stdout)[-300:]))
+ 1316:             if old and old["coli"]:
+ 1317:                 argv, cwd, env = serve_argv(old["argv"]), old["cwd"], dict(old["env"])
+ 1318:                 at = argv.index("serve") + 1
+ 1319:                 argv = argv[:at] + ["--model", path] + _without(argv[at:], ("--model",))
+ 1320:             else:
+ 1321:                 argv = [sys.executable, COLI, "serve", "--model", path,
+ 1322:                         "--host", CFG.host, "--port", str(CFG.port)]
+ 1323:                 cwd, env = COLI_DIR, dict(os.environ)
+ 1324:             if tier == "ram":
+ 1325:                 argv = _without(argv, ("--gpu", "--vram")) + ["--gpu", "none"]
+ 1326:                 env["COLI_VULKAN"] = "0"
+ 1327:             elif tier == "gpu":
+ 1483:     """alone on the engine's machine, for `coli ui --models-backend`: 127.0.0.1 only, a loopback
+ 1484:     Host, and on a POST the page's own header (no other site, no DNS rebinding)"""
+ 1485:     server_version = "colibri-models/1"
+ 1486: 
+ 1487:     def log_message(self, *a):
+ 1488:         pass
+ 1489: 
+ 1490:     def _send(self, code, obj):
+ 1491:         data = json.dumps(obj, ensure_ascii=False).encode()
+ 1492:         self.send_response(code)
+ 1493:         self.send_header("Content-Type", "application/json; charset=utf-8")
+ 1494:         self.send_header("Content-Length", str(len(data)))
+ 1495:         self.send_header("Cache-Control", "no-store")
+ 1496:         self.end_headers()
+ 1497:         self.wfile.write(data)
+ 1498: 
+ 1499:     def _go(self):
+ 1500:         u = urllib.parse.urlsplit(self.path)
+ 1501:         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]   # any port: an ssh tunnel moves it
+ 1502:         post = self.command == "POST"
+ 1503:         if host not in ("127.0.0.1", "localhost") or (post and self.headers.get("X-Colibri-UI") != "1"):
+ 1504:             return self._send(403, {"error": "solo dalla pagina di colibri"})
+ 1505:         n = int(self.headers.get("Content-Length") or 0)
+ 1506:         if n > 65536:
+ 1507:             return self._send(413, {"error": "too large"})
+ 1508:         self._send(*handle(self.command, u.path, u.query, self.rfile.read(n) if n else b""))
+ 1509: 
+ 1510:     do_GET = do_POST = _go
+ 1511: 
+
+========== MATCH CONTEXT: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\mcp_server.py ==========
+Lines: 502
+SHA256: DC73803B4C5DD7D48E802FD412A1A54AA2A143F77733A1C39F735D462CA15443
+Matching lines: 15
+----- MATCH SEPARATOR -----
+   11:     recommend_models  the catalog against this machine, with the default marked
+   12:     install           build or fetch the engine and download a model, as a
+   13:                       background job that survives this server; progress is
+   14:                       reported with notifications/progress while waiting
+   15:     start / stop      the configured server (background)
+   16:     status            setup, install progress, server state, URLs, tok/s
+   17:     logs              the tail of the server, install or build log
+   18: 
+   19: Run it with `coli mcp`, or `python3 c/mcp_server.py`. docs/MCP_SERVER.md has
+   20: the client configuration.
+   21: """
+   22: import glob
+   23: import json
+   24: import os
+   25: import subprocess
+   26: import sys
+   27: import threading
+   28: import time
+   29: import traceback
+   30: 
+   31: HERE = os.path.dirname(os.path.realpath(__file__))
+   32: if HERE not in sys.path:
+   33:     sys.path.insert(0, HERE)
+   34: 
+   35: import setup_catalog  # noqa: E402
+   36: import setup_flow  # noqa: E402
+   37: import setup_hw  # noqa: E402
+   38: 
+   39: SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+   65: TOOLS = [
+   66:     {"name": "detect_hardware", "title": "Detect hardware",
+   67:      "description": ("RAM (total and free), free disk where models go, CPU name and features, "
+   68:                      "and GPUs: Vulkan devices with type and memory, NVIDIA cards via nvidia-smi."),
+   69:      "inputSchema": _schema({"target_dir": {"type": "string",
+   70:                                             "description": "folder whose free space to report "
+   71:                                                            "(default ~/colibri-models)"}})},
+   72:     {"name": "recommend_models", "title": "Recommend models",
+   73:      "description": ("Every downloadable model against this machine: download size, RAM needed, "
+   74:                      "whether it fits and why, with the recommended default marked."),
+   75:      "inputSchema": _schema({"target_dir": {"type": "string"},
+   76:                              "include_unfit": {"type": "boolean", "default": False}})},
+   77:     {"name": "install", "title": "Install a model",
+   78:      "description": ("Build or fetch the engine (Vulkan/CUDA when a GPU is usable), download the "
+   79:                      "model with resume, write the run configuration, and by default start the "
+   80:                      "server in the background. Runs as a background job; returns at once unless "
+   81:                      "wait_seconds is set. Calling it again resumes an interrupted install."),
+   82:      "inputSchema": _schema({
+   83:          "model": {"type": "string", "description": "catalog id from recommend_models "
+   84:                                                     "(default: the recommendation)"},
+   85:          "target_dir": {"type": "string", "description": "folder for models"},
+   86:          "model_dir": {"type": "string", "description": "use a model already on disk"},
+   87:          "backend": {"type": "string", "enum": ["auto", "cpu", "vulkan", "cuda"]},
+   88:          "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+   89:          "start": {"type": "boolean", "default": True},
+   90:          "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 0}})},
+   91:     {"name": "start", "title": "Start colibri",
+   92:      "description": "Start the configured server in the background; returns its URLs.",
+   93:      "inputSchema": _schema({"open_browser": {"type": "boolean", "default": False},
+  134:         if not ok:
+  135:             raise ValueError(f"{name}.{key} must be a {kind}")
+  136:         if "enum" in props[key] and value not in props[key]["enum"]:
+  137:             raise ValueError(f"{name}.{key} must be one of {props[key]['enum']}")
+  138:         if kind == "integer":
+  139:             low, high = props[key].get("minimum"), props[key].get("maximum")
+  140:             if (low is not None and value < low) or (high is not None and value > high):
+  141:                 raise ValueError(f"{name}.{key} is out of range")
+  142:     return args
+  143: 
+  144: 
+  145: # ---------------------------------------------------------------- tools
+  146: 
+  147: 
+  148: def tool_detect_hardware(args, notify):
+  149:     target = args.get("target_dir") or setup_flow.default_models_root()
+  150:     report = setup_hw.detect(target)
+  151:     report["summary"] = setup_hw.format_report(report)
+  152:     return report
+  153: 
+  154: 
+  155: def tool_recommend_models(args, notify):
+  156:     target = args.get("target_dir") or setup_flow.default_models_root()
+  157:     hw = setup_hw.detect(target, probe_gpu=False)
+  158:     rows = setup_flow._recommend_for(hw, args.get("target_dir"))
+  159:     models = [setup_catalog.as_dict(r) for r in rows if r["fits"] or args.get("include_unfit")]
+  160:     default = next((m["id"] for m in models if m["recommended"]), None)
+  161:     return {"recommended": default, "fits_means": setup_catalog.FITS_EXPLAINED,
+  162:             "ram_total_gb": round((hw["memory"].get("total") or 0) / 1e9, 1),
+  163:             "disk_free_gb": round((setup_hw.disk_free(target) or 0) / 1e9, 1),
+  164:             "target_dir": target, "models": models}
+  165: 
+  166: 
+  167: _INSTALL_PROCESS = None
+  168: _CURRENT_INSTALL = object()
+  169: 
+  170: 
+  171: def _current_install_state(process=_CURRENT_INSTALL, *, allow_external=False):
+  172:     state = setup_flow.read_state() or {}
+  173:     current = process is _CURRENT_INSTALL
+  174:     process = _INSTALL_PROCESS if current else process
+  175:     if process is not None and state.get("pid") != process.pid:
+  176:         # Only this child's state belongs to the admitted job, including when
+  177:         # it exits before its first write or another caller starts a new job.
+  178:         code = process.poll()
+  179:         if code is None:
+  180:             return {"phase": "starting", "pid": process.pid}
+  181:         if (current or allow_external) and state != process._coli_previous_state:
+  182:             # A later external CLI job may replace the durable state.
+  183:             return state
+  184:         return {"phase": "error", "pid": process.pid, "exit_code": code,
+  185:                 "error": "install process exited without its state available"}
+  186:     return state
+  187: 
+  188: 
+  189: def _install_running():
+  190:     process = _INSTALL_PROCESS
+  191:     state = _current_install_state(process, allow_external=True)
+  221:     if args.get("model"):
+  222:         cmd += ["--model", args["model"]]
+  223:     if args.get("model_dir"):
+  224:         cmd += ["--model-dir", args["model_dir"]]
+  225:     if args.get("target_dir"):
+  226:         cmd += ["--dir", args["target_dir"]]
+  227:     if args.get("backend"):
+  228:         cmd += ["--backend", args["backend"]]
+  229:     if args.get("port"):
+  230:         cmd += ["--port", str(args["port"])]
+  231:     cmd += ["--background"] if args.get("start", True) else ["--no-start"]
+  232:     log = setup_flow.log_path("install")
+  233:     os.makedirs(os.path.dirname(log), exist_ok=True)
+  234:     handle = open(log, "a", encoding="utf-8", errors="replace")
+  235:     handle.write(f"\n--- install {time.strftime('%Y-%m-%d %H:%M:%S')}: {' '.join(cmd)}\n")
+  236:     handle.flush()
+  237:     kwargs = {"stdin": subprocess.DEVNULL, "stdout": handle, "stderr": subprocess.STDOUT,
+  238:               "env": dict(os.environ, PYTHONUNBUFFERED="1")}
+  239:     if sys.platform == "win32":
+  240:         kwargs["creationflags"] = 0x00000200 | 0x08000000   # new group, hidden console
+  241:     else:
+  242:         kwargs["start_new_session"] = True   # survives the assistant closing this server
+  243:     previous_state = setup_flow.read_state() or {}
+  244:     process = setup_flow.spawn_detached(cmd, **kwargs)
+  245:     process._coli_previous_state = previous_state
+  246:     handle.close()
+  247:     # Keep admission tied to the real child while it publishes its first
+  248:     # state. A parent write here could overwrite a fast child's completion.
+  249:     _INSTALL_PROCESS = process
+  250:     return process, log, cmd
+  251: 
+  252: 
+  253: def tool_install(args, notify):
+  254:     # tools/call runs in independent threads: admission and recording the
+  255:     # spawned job's owner must be one operation, or two calls can both see no
+  256:     # running install. Waiting/progress is outside the lock so status remains
+  257:     # responsive and a second install receives the existing-job error promptly.
+  258:     with _INSTALL_LOCK:
+  259:         process, log, cmd = _launch_install(args)
+  260:     wait = int(args.get("wait_seconds") or 0)
+  261:     result = {"job": {"pid": process.pid, "log": log, "command": cmd}}
+  262:     deadline = time.monotonic() + wait
+  263:     while wait and time.monotonic() < deadline:
+  264:         code = process.poll()
+  265:         state = _current_install_state(process)
+  266:         if state.get("phase") == "download" and state.get("total"):
+  267:             notify(state.get("done", 0), state["total"],
+  280:     result["next"] = ("the install continues in the background: call status to follow it"
+  281:                       if result["exit_code"] is None else "installed: call status for the URLs")
+  282:     return result
+  283: 
+  284: 
+  285: def _stderr_out(*parts):
+  286:     _log(*parts)
+  287: 
+  288: 
+  289: # Lifecycle tools share one configured server. Serialize their state check and
+  290: # action, while leaving status and optional readiness polling responsive.
+  291: _SERVER_LOCK = threading.Lock()
+  292: 
+  293: 
+  294: def tool_start(args, notify):
+  295:     with _SERVER_LOCK:
+  296:         cfg = setup_flow.load_config()
+  297:         if not cfg or not setup_flow.config_ready(cfg):
+  298:             raise ToolError("nothing is installed yet (or the install has not finished): call install")
+  299:         # Match coli start: a source checkout pulled since the last build must not
+  300:         # keep starting the old engine. The helper leaves running/release engines alone.
+  301:         setup_flow.refresh_configured(cfg, out=_stderr_out)
+  302:         status = setup_flow.start_server(cfg, background=True,
+  303:                                          open_browser=bool(args.get("open_browser")), out=_stderr_out)
+  304:     wait = int(args.get("wait_seconds") or 0)
+  305:     deadline = time.monotonic() + wait
+  306:     while wait and time.monotonic() < deadline and status.get("state") != "ready":
+  307:         time.sleep(2.0)
+  308:         status = setup_flow.server_status(setup_flow.load_config() or cfg)
+  309:         notify(None, None, f"server: {status['state']}")
+  310:         if status["state"] == "stopped":
+  311:             status["log_tail"] = setup_flow.tail_file(setup_flow.log_path("serve"), 30)
+  312:             raise ToolError(json.dumps(status, indent=2))
+  313:     return status
+  314: 
+  315: 
+  316: def tool_stop(args, notify):
+  317:     with _SERVER_LOCK:
+  318:         cfg = setup_flow.load_config()
+  319:         if not cfg:
+  320:             raise ToolError("nothing is configured; there is nothing to stop")
+  321:         return setup_flow.stop_server(cfg, out=_stderr_out)
+  322: 
+  323: 
+  324: def tool_status(args, notify):
+  325:     report = setup_flow.status_report()
+  326:     with _INSTALL_LOCK:
+  327:         state = _current_install_state()
+  328:         running = _install_running() is not None
+  329:     if state:
+  330:         report["install"] = dict(state, running=running)
+  331:     return report
+  332: 
+  333: 
+  334: def tool_logs(args, notify):
+  335:     which = {"server": "serve"}.get(args.get("which", "server"), args.get("which", "server"))
+  336:     path = setup_flow.log_path(which)
+  337:     if which == "build":
+  338:         # one log per backend (setup_flow.build_log_name): the latest build's
+  339:         builds = glob.glob(os.path.join(glob.escape(os.path.dirname(path)), "build-*.log"))
+  340:         if builds:
+  341:             path = max(builds, key=os.path.getmtime)
+  342:     return {"log": path, "text": setup_flow.tail_file(path, int(args.get("lines") or 100))}
+  343: 
+  344: 
+  345: HANDLERS = {"detect_hardware": tool_detect_hardware, "recommend_models": tool_recommend_models,
+  346:             "install": tool_install, "start": tool_start, "stop": tool_stop,
+  347:             "status": tool_status, "logs": tool_logs}
+  348: 
+  353: def _reject_json_constant(value):
+  354:     raise ValueError(f"invalid JSON constant: {value}")
+  355: 
+  356: 
+  357: class Server:
+  358:     def __init__(self, out=None):
+  359:         self.out = out or sys.stdout
+  360:         self.lock = threading.Lock()
+  361:         self.initialized = False
+  362:         self.threads = []
+  363: 
+  364:     def send(self, message):
+  365:         line = json.dumps(message, separators=(",", ":"), ensure_ascii=True)
+  366:         with self.lock:
+  367:             self.out.write(line + "\n")
+  368:             self.out.flush()
+  369: 
+  370:     def error(self, msg_id, code, message):
+  371:         self.send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}})
+  372: 
+  373:     def result(self, msg_id, result):
+  374:         self.send({"jsonrpc": "2.0", "id": msg_id, "result": result})
+  375: 
+  376:     def handle_line(self, line):
+  377:         line = line.strip()
+  378:         if not line:
+  379:             return
+  380:         try:
+  381:             message = json.loads(line.decode("utf-8") if isinstance(line, bytes) else line,
+  419:         elif method == "tools/list":
+  420:             self.result(msg_id, {"tools": TOOLS})
+  421:         elif method == "tools/call":
+  422:             # Keep EOF draining limited to calls still in flight, rather than
+  423:             # retaining every completed worker for the lifetime of the session.
+  424:             self.threads = [worker for worker in self.threads if worker.is_alive()]
+  425:             thread = threading.Thread(target=self.call_tool, args=(msg_id, params), daemon=True)
+  426:             self.threads.append(thread)
+  427:             thread.start()
+  428:         elif method in ("resources/list", "prompts/list"):
+  429:             self.result(msg_id, {method.split("/")[0]: []})
+  430:         else:
+  431:             self.error(msg_id, METHOD_NOT_FOUND, f"method not found: {method}")
+  432: 
+  433:     def call_tool(self, msg_id, params):
+  434:         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+  435:             self.error(msg_id, INVALID_PARAMS, "tools/call needs a tool name")
+  436:             return
+  437:         name = params["name"]
+  438:         token = (params.get("_meta") or {}).get("progressToken") if isinstance(params.get("_meta"), dict) else None
+  439:         last = {"value": 0}
+  440: 
+  441:         def notify(done, total, text):
+  442:             # MCP requires progress to increase with every notification: bytes
+  443:             # when a download reports them, else one step past the last value.
+  444:             if token is None:
+  445:                 return
+  446:             value = done if done is not None and done > last["value"] else last["value"] + 1
+  447:             last["value"] = value
+
+========== MATCH CONTEXT: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0\openai_server.py ==========
+Lines: 11467
+SHA256: 8964C6542934B73537A09EBBE33015607B11A326D62E169962BBD834386EEA48
+Matching lines: 223
+----- MATCH SEPARATOR -----
+    5: import ast
+    6: import codecs
+    7: import collections
+    8: import contextlib
+    9: import hashlib
+   10: import json
+   11: import math
+   12: import os
+   13: import select
+   14: import queue
+   15: import shutil
+   16: import signal
+   17: import stat
+   18: import socket
+   19: import subprocess
+   20: import sys
+   21: import threading
+   22: import time
+   23: import uuid
+   24: import warnings
+   25: 
+   26: import audio_dmel                   # Inkling WAV decoding and DMel audio encoder
+   27: import compaction                   # context compaction memory and prompt helpers
+   28: import v4_dsml                      # vendored DeepSeek V4 DSML reference primitives
+   29: import v41_dsml                     # ...and V4.1's, whose tag names differ by a space
+   30: import image_engine                 # the qwenimage serve protocol, PNG and request rules
+   31: import power                        # the machine's watts and each turn's joules, when joules is installed
+   32: from family_registry import (FamilyConfigError, UnknownFamilyError, family_by_id,
+   33:                              display_for, family_ids, resolve_model)
+  146: 
+  147:     CONTEXT_EXCEEDED is a client mistake, not a server fault: the prompt is longer than the
+  148:     engine's context. Report it the way every OpenAI-compatible server does, so clients that
+  149:     know how to compact a conversation actually get the chance to (previously the engine
+  150:     silently truncated the prompt instead, which is #401)."""
+  151:     if fields and fields[0] == "DECIDE_INVALID":
+  152:         # A decision engine refusing the record: the caller's mistake, named by the
+  153:         # field the engine points at ("questions.q: only 3 of its 30 option markers
+  154:         # fit ..."), answered as every other /v1/systemone validation error is.
+  155:         reason = " ".join(fields[1:]) or "The decision engine refused the request."
+  156:         head = reason.split(":", 1)[0] if ":" in reason else ""
+  157:         param = head if head and " " not in head else "questions"
+  158:         return APIError(422, reason, param, "invalid_question")
+  159:     if fields and fields[0] == "CONTEXT_EXCEEDED":
+  160:         # Two spellings of the same frame. colibri and deepseek_v4 write the
+  161:         # original `CONTEXT_EXCEEDED <used> <limit>`; qwen36 and qwen38 write
+  162:         # `prompt_tokens=N requested=M capacity=C`. Reading the second by
+  163:         # position took "requested=M" (the completion budget) as the limit and
+  164:         # printed it raw: "maximum context length is requested=4 tokens", with
+  165:         # the real ceiling nowhere (#1376). Unifying the engines' spelling is
+  166:         # a separate change; the server must read both meanwhile.
+  167:         kv = dict(f.split("=", 1) for f in fields[1:] if "=" in f)
+  168:         if kv:
+  169:             limit = kv.get("capacity") or "the context"
+  170:             used = kv.get("prompt_tokens") or "?"
+  171:         else:
+  172:             limit = fields[2] if len(fields) > 2 else "the context"
+  173:             used = fields[1] if len(fields) > 1 else "?"
+  174:         error = APIError(400,
+  175:                          f"This model's maximum context length is {limit} tokens, however your "
+  432: # and tool results come back as <|observation|><tool_response>{content}</tool_response>.
+  433: # We render those markers into the prompt and parse them back into OpenAI `tool_calls`.
+  434: import re
+  435: 
+  436: BOX_START, BOX_END = "<tool_call>", "</tool_call>"
+  437: TR_OPEN,  TR_CLOSE = "<tool_response>", "</tool_response>"
+  438: THINK_OPEN, THINK_CLOSE = "<think>", "</think>"
+  439: 
+  440: _BOX_RE  = re.compile(re.escape(BOX_START) + r"(.*?)" + re.escape(BOX_END), re.DOTALL)
+  441: _ARG_RE  = re.compile(r"<arg_key>([^<]*)</arg_key><arg_value>(.*?)</arg_value>", re.DOTALL)
+  442: _NAME_RE = re.compile(r"\s*([A-Za-z0-9_.\-]+)")
+  443: _TAG_RE  = re.compile(r"</?arg_key>|</?arg_value>")
+  444: 
+  445: 
+  446: def _fallback_tool_preamble(tools):
+  447:     """Tool declaration for a family with no native tool tokens.
+  448: 
+  449:     Mirrors the GLM-5.2 block because ``parse_tool_calls`` -- the parser these
+  450:     families fall back to in ``parse_arch_tool_calls`` -- reads exactly that
+  451:     wire format. Asking for a format the parser does not accept would produce
+  452:     tool calls nobody can read back.
+  453:     """
+  454:     out = ["You have access to the following functions. Call one only when it "
+  455:            "is needed to answer the user.\n\n<tools>\n"]
+  456:     for tool in tools:
+  457:         fn = tool.get("function", tool) if isinstance(tool, dict) else {}
+  458:         out.append(json.dumps(fn, ensure_ascii=False) + "\n")
+  459:     out.append("</tools>\n\nTo call a function, reply with the call and nothing "
+  460:                "else, in this exact format:\n" + BOX_START + "{function-name}"
+  461:                "<arg_key>{arg-key}</arg_key><arg_value>{arg-value}</arg_value>"
+  462:                + BOX_END)
+  463:     return "".join(out)
+  464: 
+  465: 
+  466: def _history_tool_calls(tool_calls, index):
+  467:     """A past assistant message's tool_calls, checked as _fallback_tool_calls and
+  468:     _qwen38_tool_calls check them, for the renderers that read `function` without
+  469:     looking: GLM, GLM-5.3 and DeepSeek V4/V4.1 raised AttributeError on a
+  470:     `function` that is not an object, which do_POST answers with HTTP 500."""
+  471:     if tool_calls is None:
+  472:         return []
+  473:     if not isinstance(tool_calls, list):
+  474:         raise APIError(400, "`tool_calls` must be an array.", f"messages.{index}.tool_calls")
+  475:     for position, call in enumerate(tool_calls):
+  476:         where = f"messages.{index}.tool_calls.{position}"
+  477:         if not isinstance(call, dict):
+  478:             raise APIError(400, "Each tool call must be an object.", where)
+  479:         fn = call.get("function", call)
+  480:         if not isinstance(fn, dict):
+  481:             raise APIError(400, "`function` must be an object.", f"{where}.function")
+  482:         name = fn.get("name")
+  483:         if name is not None and not isinstance(name, str):
+  484:             raise APIError(400, "`function.name` must be a string.", f"{where}.function.name")
+  485:     return tool_calls
+  486: 
+  487: 
+  488: def _fallback_tool_calls(tool_calls, index):
+  489:     """Render assistant tool_calls in the format parse_tool_calls() reads."""
+  490:     out = []
+  491:     for position, call in enumerate(tool_calls or []):
+  492:         if not isinstance(call, dict):
+  493:             raise APIError(400, "Each tool call must be an object.",
+  494:                            f"messages.{index}.tool_calls.{position}")
+  495:         fn = call.get("function", call)
+  496:         if not isinstance(fn, dict):
+  497:             raise APIError(400, "`function` must be an object.",
+  498:                            f"messages.{index}.tool_calls.{position}.function")
+  499:         name = fn.get("name")
+  500:         if not isinstance(name, str) or not name:
+  501:             raise APIError(400, "`function.name` must be a non-empty string.",
+  502:                            f"messages.{index}.tool_calls.{position}.function.name")
+  508:                 raise APIError(400, "`function.arguments` must be a JSON object.",
+  509:                                f"messages.{index}.tool_calls.{position}.function.arguments")
+  510:         if args and not isinstance(args, dict):
+  511:             raise APIError(400, "`function.arguments` must be a JSON object.",
+  512:                            f"messages.{index}.tool_calls.{position}.function.arguments")
+  513:         out.append(BOX_START + name)
+  514:         for key, value in (args or {}).items():
+  515:             rendered = value if isinstance(value, str) else json.dumps(
+  516:                 value, ensure_ascii=False)
+  517:             out.append(f"<arg_key>{key}</arg_key><arg_value>{rendered}</arg_value>")
+  518:         out.append(BOX_END)
+  519:     return "".join(out)
+  520: 
+  521: 
+  522: def _fallback_tool_result(message, index):
+  523:     """Render a role:"tool" message as prose these templates can carry."""
+  524:     body = content_text(message.get("content"), f"messages.{index}.content")
+  525:     return TR_OPEN + body + TR_CLOSE
+  526: # A closing tag the model started but never finished ("</tool_cal", "</tool"), at end of reply.
+  527: _PARTIAL_END_RE = re.compile(r"<(?:/(?:t(?:o(?:o(?:l(?:_(?:c(?:a(?:l)?)?)?)?)?)?)?)?)?\Z")
+  528: 
+  529: # De-mangler: opt-in recovery for heavily-quantized models that drop the
+  530: # <arg_key>K</arg_key><arg_value> structure. Default OFF (never rewrites well-formed output).
+  531: _SALVAGE = os.environ.get("COLI_TOOL_SALVAGE", "0") == "1"
+  532: 
+  533: # Families whose chat template has no tool syntax at all (OLMoE) refuse
+  534: # tools[] and role:"tool" rather than invent a format. COLI_TOOL_FALLBACK=1 opts
+  535: # into a prompt-injected translation for them: the declaration block, the prior
+  536: # assistant calls and the tool results are written as ordinary turns, in the
+  537: # same wire format parse_tool_calls() already reads back (#1378). Default OFF --
+  538: # these models were never trained on tool syntax, so this trades a clean 400 for
+  539: # output the parser may or may not recognise.
+  540: _TOOL_FALLBACK = os.environ.get("COLI_TOOL_FALLBACK", "0") == "1"
+  541: 
+  542: 
+  543: # ---- raw-stream span maps ---------------------------------------------------------------
+  544: # Every transformation between the engine's raw stream and the string a client receives is
+  545: # a DELETION: the stop filter withholds a matched sequence, the thinking split routes each
+  546: # character into one bucket or the other, the tool-call parse removes box syntax. None
+  547: # writes a character its input did not hold and none reorders, so a stage can report what
+  548: # it did as an ordered list of surviving intervals -- [(in_start, in_end, out_start), ...],
+  549: # monotonic and non-overlapping -- in ITS OWN INPUT's coordinates. Output positions are
+  550: # assigned in input order with no gaps, which keeps the image of a contiguous range
+  551: # contiguous and composition associative.
+  552: 
+  553: def _append_span(spans, in_start, in_end, out_start):
+  554:     """Append one surviving interval, merging it into the previous one when the two are
+  555:     adjacent on both sides so the map stays canonical."""
+  556:     if in_end <= in_start:
+  557:         return
+  558:     if spans:
+  559:         previous_start, previous_end, previous_out = spans[-1]
+  560:         if previous_end == in_start and previous_out + (previous_end - previous_start) == out_start:
+  561:             spans[-1] = (previous_start, in_end, previous_out)
+  641: # path feeds a draft the engine then verifies, so it degrades to "no speedup" rather
+  642: # than to an enforced tool call.
+  643: #
+  644: # One constant, because it used to live in three copies (GLM-5.2, DeepSeek V4,
+  645: # DeepSeek V4.1) and be absent from four renderers that accept `required`, render the
+  646: # tools and then drop the instruction on the floor -- the "accepted in silence" outcome
+  647: # #1698 rules out. A renderer with no tool block to attach it to (Inkling, OLMoE
+  648: # without COLI_TOOL_FALLBACK) answers HTTP 400 instead, the honest third outcome. Kimi
+  649: # K3 spells its own, because its wire format carries a dedicated tool-choice message
+  650: # rather than prose.
+  651: TOOL_CHOICE_REQUIRED_INSTRUCTION = (
+  652:     "\n\nYou must call one of the functions above. Do not answer directly.")
+  653: 
+  654: 
+  655: def _tool_choice_name(tool_choice):
+  656:     """The tool name a dict `tool_choice` forces, or None.
+  657: 
+  658:     `.get` is taken only from a dict. Writing the name where the object goes --
+  659:     {"type": "function", "function": "search"} instead of
+  660:     {"function": {"name": "search"}} -- raised AttributeError in the five
+  661:     renderers that read this and in generation_options() itself, and do_POST
+  662:     answered HTTP 500 "The colibri engine failed to process the request." for a
+  663:     payload generation_options() already has a 400 for. Same shape as the
+  664:     json_schema fix (#1587): read the member, then check it.
+  665:     """
+  666:     function = tool_choice.get("function")
+  667:     return ((function if isinstance(function, dict) else {}).get("name")
+  668:             or tool_choice.get("name"))
+  669: 
+  670: 
+  671: def _tool_function(tool):
+  672:     """The function object on a tools[] entry, or {} if it is missing or not an object.
+  673: 
+  674:     OpenAI dual spelling: {"function": {"name": ...}} or a bare function object.
+  675:     .items() is taken only from a dict. Writing the name where the object goes
+  676:     ({"type": "function", "function": "search"}) raised AttributeError in the GLM
+  677:     and DeepSeek declaration blocks, and do_POST answered HTTP 500 "The colibri
+  678:     engine failed to process the request." for a payload generation_options()
+  679:     already has a 400 for. Same shape as the tool_choice fix (#1598): read the
+  680:     member, then check it.
+  681:     """
+  682:     fn = tool.get("function", tool) if isinstance(tool, dict) else {}
+  683:     return fn if isinstance(fn, dict) else {}
+  684: 
+  685: 
+  686: def _forced_tools(tools, tool_choice):
+  687:     """(tools, name) for a dict `tool_choice` that forces one function: the tools narrowed to
+  688:     that function, as GLM-5.2 and DeepSeek V4 render them; (tools, None) otherwise. A renderer
+  689:     that also has prose around its tool block names the function with forced_tool_instruction."""
+  690:     forced = _tool_choice_name(tool_choice) if isinstance(tool_choice, dict) else None
+  691:     if forced:
+  692:         tools = [t for t in (tools or []) if _tool_function(t).get("name") == forced]
+  693:     return tools, forced
+  694: 
+  695: 
+  696: def forced_tool_instruction(name):
+  697:     """The line DeepSeek V4 puts after its tool block when `tool_choice` names a function."""
+  698:     return f"\n\nYou must call the function `{name}`. Do not answer directly."
+  699: 
+  700: 
+  701: def _tool_param_order(tools):
+  702:     """name -> ordered param names (required first) from the request schema, for de-mangling."""
+  703:     out = {}
+  704:     for tool in (tools or []):
+  705:         fn = tool.get("function", tool) if isinstance(tool, dict) else {}
+  706:         name = fn.get("name")
+  707:         if not name:
+  708:             continue
+  709:         params = ((fn.get("parameters") or {}).get("properties") or {})
+  710:         required = list((fn.get("parameters") or {}).get("required") or [])
+  711:         out[name] = required + [p for p in params if p not in required]
+  712:     return out
+  713: 
+  714: 
+  715: def _declared_kinds(declared, root, depth=8):
+  716:     """The JSON types a tool parameter's schema declares, or None when it declares none.
+  717: 
+  718:     One reader for every family's tool-call parser. Besides `type` (a name or a list), the
+  719:     spellings pydantic and FastMCP write: `anyOf`/`oneOf` (Optional[int] is
+  720:     {"anyOf": [{"type": "integer"}, {"type": "null"}]}) as the union of their branches, a
+  721:     branch that declares nothing as None in the list; `allOf` as its first typed branch; and
+  722:     a `$ref` into the tool's own parameters (a nested model is {"$ref": "#/$defs/Filters"}),
+  723:     `root` being those parameters."""
+  724:     if not isinstance(declared, dict) or depth <= 0:
+  725:         return None
+  726:     kind = declared.get("type")
+  727:     if kind is not None:
+  728:         return kind if isinstance(kind, list) else [kind]
+  729:     ref = declared.get("$ref")
+  730:     if isinstance(ref, str) and ref.startswith("#/"):
+  731:         node = root
+  732:         for part in ref[2:].split("/"):
+  733:             node = node.get(part.replace("~1", "/").replace("~0", "~")) if isinstance(node, dict) else None
+  734:         return _declared_kinds(node, root, depth - 1)
+  735:     for key in ("anyOf", "oneOf"):
+  736:         branches = declared.get(key)
+  737:         if isinstance(branches, list) and branches:
+  738:             return [kind for branch in branches
+  739:                     for kind in (_declared_kinds(branch, root, depth - 1) or [None])]
+  740:     branches = declared.get("allOf")
+  741:     for branch in branches if isinstance(branches, list) else ():
+  742:         kinds = _declared_kinds(branch, root, depth - 1)
+  743:         if kinds:
+  744:             return kinds
+  745:     return None
+  746: 
+  747: 
+  748: def _strict_tool(fn):
+  749:     """A tool declared in OpenAI's strict mode: `"strict": true` on its function (or on a bare function object)."""
+  750:     return isinstance(fn, dict) and fn.get("strict") is True
+  751: 
+  752: 
+  753: def _strict_missing(fn, args):
+  754:     """The required parameters a call to fn left out, after a strict tool's nullable ones are filled into args as null.
+  755: 
+  756:     OpenAI's strict mode lists every parameter in `required` and makes the optional ones nullable
+  757:     ({"anyOf": [{"type": "string"}, {"type": "null"}]}, or "type": ["string", "null"]), and a strict-mode
+  758:     server returns each of them, null where the model had nothing to say. Qwen writes only the parameters
+  759:     it uses, as its template teaches, so a call that left one out was refused and its text stayed in the
+  760:     reply (HolmesGPT, #3184). A required parameter whose schema does not allow null is still missing, and a
+  761:     tool without `strict` fills nothing."""
+  762:     params = fn.get("parameters") if isinstance(fn, dict) else None
+  763:     params = params if isinstance(params, dict) else {}
+  764:     props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+  765:     missing = [key for key in (params.get("required") or []) if key not in args]
+  766:     if missing and _strict_tool(fn):
+  767:         for key in missing:
+  768:             kinds = _declared_kinds(props.get(key), params)
+  769:             if kinds is not None and "null" in kinds:
+  770:                 args[key] = None
+  771:         missing = [key for key in missing if key not in args]
+  772:     return missing
+  773: 
+  774: 
+  775: def _strict_fill_calls(calls, tools):
+  776:     """Every family's calls to a strict tool, with the nullable required parameters the model left out as null
+  777:     (_strict_missing). A call whose arguments are not a JSON object stays as it is."""
+  778:     strict = {}
+  779:     for tool in tools or ():
+  780:         fn = tool.get("function", tool) if isinstance(tool, dict) else None
+  781:         if _strict_tool(fn) and isinstance(fn.get("name"), str):
+  782:             strict[fn["name"]] = fn
+  783:     for call in (calls or ()) if strict else ():
+  784:         function = call.get("function") if isinstance(call, dict) else None
+  785:         fn = strict.get(function.get("name")) if isinstance(function, dict) else None
+  786:         if fn is None:
+  787:             continue
+  788:         try:
+  789:             args = json.loads(function.get("arguments") or "{}")
+  792:         if not isinstance(args, dict):
+  793:             continue
+  794:         before = len(args)
+  795:         _strict_missing(fn, args)
+  796:         if len(args) != before:
+  797:             function["arguments"] = json.dumps(args, ensure_ascii=False, allow_nan=False)
+  798:     return calls
+  799: 
+  800: 
+  801: def _declared_type(declared, root):
+  802:     """The one type the GLM-form parsers coerce to: the first declared that is not null."""
+  803:     return next((kind for kind in _declared_kinds(declared, root) or () if kind != "null"), None)
+  804: 
+  805: 
+  806: def _tool_param_types(tools):
+  807:     """name -> {param: declared JSON-schema type}. The model emits every argument as text;
+  808:     without the schema a string-typed value that happens to look numeric ("12345" for an
+  809:     order id, an SKU, a phone number) would be json.loads()'d into an int and the tool would
+  810:     receive the wrong type."""
+  811:     out = {}
+  812:     for tool in (tools or []):
+  813:         fn = tool.get("function", tool) if isinstance(tool, dict) else {}
+  814:         name = fn.get("name")
+  815:         if not name:
+  816:             continue
+  817:         props = ((fn.get("parameters") or {}).get("properties") or {})
+  818:         types = {}
+  819:         for key, spec in props.items():
+  820:             if isinstance(spec, dict):
+  821:                 types[key] = _declared_type(spec, fn.get("parameters"))
+  822:         out[name] = types
+  823:     return out
+  824: 
+  825: 
+  826: # A model can write a list or a dict the way Python prints one rather than as JSON:
+  827: # [7, 'x,y', None], a trailing comma. Where the schema declares an array or an object, such
+  828: # text is read as a Python literal, JSON's null/true/false taken too, and kept only when it
+  829: # is that container made of JSON values throughout (str keys; str, finite number, bool, None,
+  830: # list, dict). The text is parsed, never run, and only below _LITERAL_MAX characters.
+  831: _LITERAL_MAX = 1 << 18
+  832: _LITERAL_NAMES = {"null": None, "true": True, "false": False}
+  833: 
+  834: 
+  835: class _JsonNames(ast.NodeTransformer):
+  836:     def visit_Name(self, node):
+  837:         if node.id in _LITERAL_NAMES:
+  838:             return ast.copy_location(ast.Constant(_LITERAL_NAMES[node.id]), node)
+  839:         return node
+  840: 
+  858:     if not want or not isinstance(raw, str) or len(raw) > _LITERAL_MAX:
+  859:         return None
+  860:     try:
+  861:         with warnings.catch_warnings():
+  862:             warnings.simplefilter("ignore")      # an escape Python does not know is a warning
+  863:             tree = _JsonNames().visit(ast.parse(raw.strip(), mode="eval"))
+  864:             value = ast.literal_eval(tree)
+  865:     except (SyntaxError, ValueError, TypeError, MemoryError, RecursionError):
+  866:         return None
+  867:     try:
+  868:         if not isinstance(value, want) or not _json_shaped(value):
+  869:             return None
+  870:     except RecursionError:
+  871:         return None
+  872:     sys.stderr.write("[api] tool call: an %s argument written as a Python literal, read as one\n"
+  873:                      % ("array" if isinstance(value, list) else "object"))
+  874:     sys.stderr.flush()
+  875:     return value
+  876: 
+  877: 
+  878: def _coerce_arg(value, declared, literal=True):
+  879:     """Decode a raw <arg_value> according to the declared schema type.
+  880: 
+  881:     A string-typed parameter is kept verbatim -- never parsed as JSON. Everything else keeps
+  882:     the previous permissive behaviour (parse if it parses, otherwise leave as text), except
+  883:     that a declared array or object written as a Python literal is read as one unless
+  884:     `literal` is False (the strict parser)."""
+  885:     if declared == "string":
+  886:         return value
+  887:     try:
+  888:         # NaN and Infinity are Python's, not JSON: such a value stays the text it was, so the
+  889:         # call's `arguments` (dumped with allow_nan=False) is always JSON
+  890:         parsed = json.loads(value, parse_constant=_reject_json_constant)
+  891:     except (json.JSONDecodeError, TypeError):
+  892:         container = _literal_container(value, (declared,)) if literal else None
+  893:         return value if container is None else container
+  894:     if declared in ("integer", "number") and isinstance(parsed, bool):
+  895:         return value                              # `true` is not a number
+  896:     if declared and declared not in ("integer", "number", "boolean", "object", "array"):
+  897:         return value
+  898:     return parsed
+  899: 
+  900: 
+  901: def _unclosed_tail(reply, tools):
+  902:     """Body of a trailing <tool_call> that was never closed, or None.
+  903: 
+  904:     Only returned when the recovery is unambiguous, so ordinary prose that merely mentions
+  905:     "<tool_call>" can never be turned into a call. Both conditions must hold:
+  906:       * the last BOX_START is not followed by a BOX_END (a closed box is the strict parser's job);
+  907:       * the tail carries a complete <arg_key>..</arg_value> pair, OR it is exactly the name of a
+  908:         tool the client declared (the zero-argument case).
+  909:     """
+  910:     start = reply.rfind(BOX_START)
+  911:     if start < 0 or BOX_END in reply[start:]:
+  912:         return None
+  913:     inner = _PARTIAL_END_RE.sub("", reply[start + len(BOX_START):])
+  914:     if _ARG_RE.search(inner):
+  915:         return inner
+  916:     declared = {(t.get("function", t) if isinstance(t, dict) else {}).get("name")
+  917:                 for t in (tools or []) if isinstance(t, dict)}
+  918:     return inner if inner.strip() in declared else None
+  919: 
+  920: 
+  921: def _marker_cuts(text, marker):
+  922:     """Every non-overlapping occurrence of `marker`, left to right -- what
+  923:     str.replace(marker, "") removes, found as ranges instead of applied as a rewrite."""
+  924:     if not marker:
+  925:         return []                                 # find("") never advances past `index`
+  926:     cuts, index = [], text.find(marker)
+  927:     while index >= 0:
+  928:         cuts.append((index, index + len(marker)))
+  929:         index = text.find(marker, index + len(marker))
+  930:     return cuts
+  931: 
+  932: 
+  933: def _tool_call_content_spans(reply, tail, track_spans=True):
+  934:     """parse_tool_calls' content derivation as `(content, box_map, content_map)`, both maps
+  935:     in `reply`'s own coordinates.
+  936: 
+  937:     Every step is a deletion or a slice, so the whole derivation is one composed map. The
+  938:     steps are applied in order and composed in the same order, because each step's cuts are
+  939:     found in the text the previous step produced. `box_map` stops after the tool-call
+  940:     removals, which is what tells a character consumed as tool-call syntax apart from one
+  941:     consumed as thinking markup.
+  942: 
+  943:     Both maps are None for inkling, whose marker stripping is not modelled here: an inkling
+  944:     engine does not support the numeric logprobs channel, so no logprobs object can reach
+  945:     this text to be aligned. They are also None when `track_spans` is off, which is how a
+  946:     request that never asked for logprobs skips composing them.
+  947: 
+  964:         text, step = _apply_cuts(text, [(0, text.index(THINK_CLOSE) + len(THINK_CLOSE))])
+  965:         content_map = chain(content_map, step)
+  966:     for marker in (THINK_OPEN, THINK_CLOSE):
+  967:         text, step = _apply_cuts(text, _marker_cuts(text, marker))
+  968:         content_map = chain(content_map, step)
+  969:     stripped = text.strip()
+  970:     head = len(text) - len(text.lstrip())
+  971:     text, step = _apply_cuts(text, [(0, head), (head + len(stripped), len(text))])
+  972:     content_map = chain(content_map, step)
+  973:     if not track_spans:
+  974:         return text, None, None
+  975:     return text, box_map, content_map
+  976: 
+  977: 
+  978: def parse_tool_calls(reply, tools=None):
+  979:     """Return (content, tool_calls). Strict GLM parse; optional de-mangler (COLI_TOOL_SALVAGE=1)
+  980:     rescues malformed int4 output by mapping a lone payload onto the tool's primary parameter."""
+  981:     content, calls, _box_map, _content_map = _parse_tool_calls(reply, tools, False)
+  982:     return content, calls
+  983: 
+  984: 
+  985: def parse_glm_tool_calls_strict(reply, tools):
+  986:     """Parse complete GLM calls against declared schemas, without recovery or salvage.
+  987: 
+  988:     A client can opt into this when executing a malformed call would be worse than
+  989:     receiving a named model-output error. The default parser remains permissive.
+  990:     """
+  991:     def invalid(reason):
+  992:         raise APIError(502, "Invalid GLM tool call: " + reason, code="invalid_model_tool_call",
+  993:                        error_type="server_error")
+  994: 
+  995:     declared = {_tool_function(tool).get("name"): _tool_function(tool).get("parameters") or {}
+  996:                 for tool in tools}
+  997:     functions = {_tool_function(tool).get("name"): _tool_function(tool) for tool in tools}
+  998:     calls = []
+  999:     boxes = list(_BOX_RE.finditer(reply))
+ 1032:             args[key] = parsed
+ 1033:             cursor = match.end()
+ 1034:         if _strict_missing(functions[name], args):
+ 1035:             invalid("missing required argument")
+ 1036:         try:
+ 1037:             arguments = json.dumps(args, ensure_ascii=False, allow_nan=False)
+ 1038:         except ValueError:
+ 1039:             invalid("argument contains a non-finite JSON number")
+ 1040:         calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
+ 1041:                       "function": {"name": name, "arguments": arguments}})
+ 1042:     content, _box_map, _content_map = _tool_call_content_spans(reply, None, False)
+ 1043:     return content, calls
+ 1044: 
+ 1045: 
+ 1046: def parse_tool_calls_spans(reply, tools=None):
+ 1047:     """parse_tool_calls plus the tool-call stage's maps."""
+ 1048:     return _parse_tool_calls(reply, tools, True)
+ 1049: 
+ 1050: 
+ 1051: def _parse_tool_calls(reply, tools, track_spans):
+ 1052:     """The parse itself: `(content, tool_calls, box_map, content_map)`. One implementation
+ 1053:     behind both spellings, so the maps cannot drift from the text they describe."""
+ 1054:     param_order = _tool_param_order(tools)
+ 1055:     param_types = _tool_param_types(tools)
+ 1056:     calls, salvaged = [], []
+ 1057:     # #401: a box the model opened but never closed -- it ran out of budget, or the closing tag
+ 1058:     # came out mangled ("</tool_cal"). The call itself is often perfectly well-formed, but the
+ 1059:     # strict regex needs BOTH tags, so the client used to get *zero* tool_calls. Recover the tail,
+ 1060:     # but only when it is unambiguous (see _unclosed_tail) so prose can never fabricate a call.
+ 1061:     boxes = [m.group(1) for m in _BOX_RE.finditer(reply)]
+ 1062:     tail = _unclosed_tail(reply, tools)
+ 1063:     if tail is not None:
+ 1064:         boxes.append(tail)
+ 1065:     for inner in boxes:
+ 1079:                 key = (param_order.get(name) or ["input"])[0]
+ 1080:                 try:
+ 1081:                     payload = json.loads(payload, parse_constant=_reject_json_constant)
+ 1082:                 except (json.JSONDecodeError, TypeError, ValueError):
+ 1083:                     pass
+ 1084:                 args = {key: payload}
+ 1085:                 salvaged.append(name)
+ 1086:         calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
+ 1087:                       "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False, allow_nan=False)}})
+ 1088:     if tools and not calls and re.search(r"</?tool_call>|</?arg_key>|</?arg_value>", reply):
+ 1089:         # Diagnosi per la #401: il client ha dichiarato i tools e il modello ha PROVATO la
+ 1090:         # sintassi, ma il parse rigoroso non ha agganciato nulla (tipico output int4 storpiato).
+ 1091:         # EN: #401 field diagnosis: tools were declared and the model attempted the syntax,
+ 1092:         # EN: but the strict parse matched nothing (typically quantization-mangled output).
+ 1093:         sys.stderr.write("[api] tools declared and tool-call markers present, but no call "
+ 1094:                          "parsed -- output may be quantization-mangled; try COLI_TOOL_SALVAGE=1\n")
+ 1095:         sys.stderr.flush()
+ 1096:     text, box_map, content_map = _tool_call_content_spans(reply, tail, track_spans)
+ 1097:     if calls:
+ 1098:         dm, rec = len(salvaged), (1 if tail is not None else 0)
+ 1099:         sys.stderr.write("[api] tool-calls: %d total, %d strict, %d unclosed-recovered, "
+ 1100:                          "%d de-mangled [%s]%s\n"
+ 1101:                          % (len(calls), max(0, len(calls) - dm - rec), rec, dm,
+ 1102:                             "CLEAN" if dm == 0 and rec == 0 else "RECOVERED",
+ 1103:                             (" -> " + ", ".join(salvaged)) if dm else ""))
+ 1104:         sys.stderr.flush()
+ 1105:     return text, calls, box_map, content_map
+ 1106: 
+ 1107: 
+ 1108: # ---- DeepSeek V4 tool calling (DSML) -------------------------------------------------------
+ 1109: # V4 expresses tool calls as DSML blocks (see encoding/encoding_dsv4.py):
+ 1110: #   <ï½œDSMLï½œtool_calls>\n<ï½œDSMLï½œinvoke name="fn">\n
+ 1111: #   <ï½œDSMLï½œparameter name="k" string="true">v</ï½œDSMLï½œparameter>\n</ï½œDSMLï½œinvoke>\n</ï½œDSMLï½œtool_calls>
+ 1112: # preceded by "\n\n". There is no standalone "tool" role: results are <tool_result>{content}
+ 1113: # </tool_result> blocks merged into the following user turn. DSML = U+FF5C (ï½œ) + ASCII.
+ 1123:     "high": ("Reasoning Effort: High.\n"
+ 1124:              "Reason thoroughly, decompose the problem, and verify the relevant edge cases before acting. "
+ 1125:              "Avoid repeating settled points or narrating redundant alternatives. "
+ 1126:              "Keep the analysis proportional to the task. HARD LIMIT: finish reasoning within about "
+ 1127:              "1,500 tokens, close the thinking section, and then emit the next tool call or a complete "
+ 1128:              "final response. Never consume the whole output budget with reasoning.\n\n"),
+ 1129:     "max": ("Reasoning Effort: Maximum.\n"
+ 1130:             "Analyze the problem with maximum depth, trace root causes, and independently verify the "
+ 1131:             "solution from multiple relevant angles. Do not repeat settled reasoning or pursue "
+ 1132:             "irrelevant branches. Reserve sufficient tokens for the required tool call or final "
+ 1133:             "response, and always terminate reasoning before the token budget is exhausted.\n\n"),
+ 1134: }
+ 1135: 
+ 1136: 
+ 1137: def _dsv4_tools_block(tools):
+ 1138:     """V4 tool-declaration block, rendered by the vendored reference template."""
+ 1139:     schemas = []
+ 1140:     for tool in (tools or []):
+ 1141:         fn = _tool_function(tool)
+ 1142:         # Gateway-side scrub: OpenAI clients attach routing hints the model
+ 1143:         # schema must not carry.
+ 1144:         schemas.append({k: v for k, v in fn.items() if k not in ("defer_loading", "strict")})
+ 1145:     return v4_dsml.render_tools(schemas)
+ 1146: 
+ 1147: 
+ 1148: def _dsv4_tool_calls(tool_calls):
+ 1149:     """Render OpenAI-format tool_calls into a V4 DSML block (incl. the leading
+ 1150: 
+ 1151: )."""
+ 1152:     return v4_dsml.render_tool_calls(tool_calls)
+ 1153: 
+ 1154: 
+ 1155: def _dsml_arguments(calls):
+ 1156:     """The vendored DSML decoders put a parameter marked string="false" into `arguments` as
+ 1157:     the model wrote it, so a list in single quotes made the call's arguments text that is
+ 1158:     not JSON. Such arguments are read as a Python literal dict of JSON values and carried as
+ 1159:     JSON; arguments that are JSON already, or that read as nothing, stay as they were."""
+ 1160:     for call in calls:
+ 1161:         fn = call.get("function") if isinstance(call, dict) else None
+ 1162:         if not isinstance(fn, dict) or not isinstance(fn.get("arguments"), str):
+ 1163:             continue
+ 1164:         try:
+ 1165:             json.loads(fn["arguments"])
+ 1166:             continue
+ 1167:         except ValueError:
+ 1168:             pass
+ 1169:         container = _literal_container(fn["arguments"], ("object",))
+ 1170:         if container is not None:
+ 1171:             fn["arguments"] = json.dumps(container, ensure_ascii=False)
+ 1172:     return calls
+ 1173: 
+ 1174: 
+ 1175: def parse_dsv4_tool_calls(reply):
+ 1176:     """Parse DeepSeek V4 DSML tool calls out of one assistant reply.
+ 1177: 
+ 1178:     The block itself is decoded by the vendored reference parser (strict, so a
+ 1179:     malformed block degrades to no calls instead of half-parsed arguments).
+ 1180:     Gateway hardening on top: an incomplete block (e.g. length-truncated
+ 1181:     output) is cut from the visible content so raw DSML syntax never leaks,
+ 1182:     and any thinking/eos markers around the block are scrubbed.
+ 1183:     """
+ 1184:     content, calls = v4_dsml.parse_completion_text(reply)
+ 1185:     calls = _dsml_arguments(calls)
+ 1186:     if not calls:
+ 1187:         cut = len(content)
+ 1188:         for marker in ("<" + DSV4_DSML + "tool_calls", "<" + DSV4_DSML + "invoke"):
+ 1189:             pos = content.find(marker)
+ 1203: _K3_TOOLS_RE = re.compile(r"<\|open\|>tools<\|sep\|>(.*?)<\|close\|>tools<\|sep\|>", re.DOTALL)
+ 1204: _K3_CALL_RE = re.compile(
+ 1205:     r'<\|open\|>call tool="([^"]*)" index="(\d+)"<\|sep\|>(.*?)<\|close\|>call<\|sep\|>', re.DOTALL)
+ 1206: _K3_ARG_RE = re.compile(
+ 1207:     r'<\|open\|>argument key="([^"]*)" type="([^"]*)"<\|sep\|>(.*?)<\|close\|>argument<\|sep\|>',
+ 1208:     re.DOTALL)
+ 1209: _K3_JSON_RE = re.compile(r'<\|open\|>json type="object"<\|sep\|>(.*?)<\|close\|>json<\|sep\|>',
+ 1210:                          re.DOTALL)
+ 1211: 
+ 1212: 
+ 1213: def _k3_unescape_attr(s):
+ 1214:     return s.replace("&quot;", '"').replace("&amp;", "&")   # &amp; last, mirroring the escape
+ 1215: 
+ 1216: 
+ 1217: def parse_k3_tool_calls(reply, tools=None):
+ 1218:     """Return (content, tool_calls) from K3's engine-proven XTML tool block."""
+ 1219:     calls = []
+ 1220:     blocks = [m.group(1) for m in _K3_TOOLS_RE.finditer(reply)]
+ 1221:     text = _K3_TOOLS_RE.sub("", reply)
+ 1222:     # An opened-but-unclosed tools block (token budget ran out): parse the complete
+ 1223:     # calls inside it, drop the fragment from the visible text â€” same recovery
+ 1224:     # posture as the GLM path's _unclosed_tail.
+ 1225:     tail_at = text.rfind(K3_TOOLS_OPEN)
+ 1226:     if tail_at >= 0:
+ 1227:         blocks.append(text[tail_at + len(K3_TOOLS_OPEN):])
+ 1228:         text = text[:tail_at]
+ 1229:     for block in blocks:
+ 1230:         for m in _K3_CALL_RE.finditer(block):
+ 1231:             name = _k3_unescape_attr(m.group(1))
+ 1245:                             parsed = json.loads(val)
+ 1246:                             if not _json_shaped(parsed):    # NaN, Infinity, 1e999
+ 1247:                                 raise ValueError(val)
+ 1248:                             args[key] = parsed
+ 1249:                         except (json.JSONDecodeError, ValueError):
+ 1250:                             container = _literal_container(val, (typ,))
+ 1251:                             args[key] = val if container is None else container
+ 1252:                 arguments = json.dumps(args, ensure_ascii=False, allow_nan=False)
+ 1253:             calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
+ 1254:                           "function": {"name": name, "arguments": arguments}})
+ 1255:     if THINK_CLOSE in text:
+ 1256:         text = text.split(THINK_CLOSE, 1)[1]
+ 1257:     text = text.replace(THINK_OPEN, "").replace(THINK_CLOSE, "")
+ 1258:     if calls:
+ 1259:         sys.stderr.write("[api] tool-calls: %d total (kimi_k3 XTML)\n" % len(calls))
+ 1260:         sys.stderr.flush()
+ 1261:     elif tools and K3_TOOLS_OPEN in reply:
+ 1262:         sys.stderr.write("[api] K3 tool markers present but no call parsed -- "
+ 1263:                          "possibly truncated or mangled output\n")
+ 1264:         sys.stderr.flush()
+ 1265:     return text.strip(), calls
+ 1266: 
+ 1267: 
+ 1268: def parse_dsv41_tool_calls(reply):
+ 1269:     """Parse DeepSeek V4.1 DSML tool calls out of one assistant reply.
+ 1270: 
+ 1271:     Same posture as the V4 path: the vendored reference parser decodes the block
+ 1272:     strictly, and the gateway then cuts an incomplete block out of the visible
+ 1273:     content so raw DSML never reaches the client, whatever the model did with
+ 1274:     its token budget.
+ 1275:     """
+ 1276:     content, calls = v41_dsml.parse_completion_text(reply)
+ 1277:     calls = _dsml_arguments(calls)
+ 1278:     if not calls:
+ 1279:         cut = len(content)
+ 1280:         for marker in (v41_dsml.TOOL_CALLS_PREFIX, v41_dsml.TOOL_CALL_PREFIX):
+ 1281:             pos = content.find(marker)
+ 1282:             if 0 <= pos < cut:
+ 1283:                 cut = pos
+ 1284:         if cut < len(content):
+ 1285:             content = content[:cut]
+ 1286:     for marker in (v41_dsml.eos_token, THINK_OPEN, THINK_CLOSE):
+ 1287:         content = content.replace(marker, "")
+ 1288:     return content.strip(), calls
+ 1289: 
+ 1290: 
+ 1291: def parse_arch_tool_calls(reply, tools, tool_reply=None):
+ 1292:     """Architecture-appropriate tool-call parser. Returns (content, tool_calls)."""
+ 1293:     content, calls, _box_map, _content_map = _parse_arch_tool_calls(
+ 1294:         reply, tools, tool_reply, False)
+ 1295:     return content, calls
+ 1296: 
+ 1297: 
+ 1298: def parse_arch_tool_calls_spans(reply, tools, tool_reply=None):
+ 1299:     """parse_arch_tool_calls plus the tool-call stage's maps."""
+ 1300:     return _parse_arch_tool_calls(reply, tools, tool_reply, True)
+ 1301: 
+ 1302: 
+ 1303: def _parse_arch_tool_calls(reply, tools, tool_reply, track_spans):
+ 1304:     """The family's parse, its calls to a strict tool with the nullable parameters the model left out as
+ 1305:     null (_strict_fill_calls, #3184)."""
+ 1306:     content, calls, box_map, content_map = _parse_family_tool_calls(reply, tools, tool_reply, track_spans)
+ 1307:     return content, _strict_fill_calls(calls, tools), box_map, content_map
+ 1308: 
+ 1309: 
+ 1310: def _parse_family_tool_calls(reply, tools, tool_reply, track_spans):
+ 1311:     """parse_arch_tool_calls plus the tool-call stage's maps: `(content, tool_calls,
+ 1312:     box_map, content_map)`.
+ 1313: 
+ 1314:     Only the glm/default and mimo parsers report maps; the others return None for both. A
+ 1315:     request that opted into the numeric logprobs channel is refused with a named 400 on any
+ 1316:     other architecture, so no reply reaching those branches can carry a logprobs object for
+ 1317:     a map to align."""
+ 1318:     if ARCH == "deepseek_v4":
+ 1319:         return parse_dsv4_tool_calls(reply) + (None, None)
+ 1320:     if ARCH == "deepseek_v41":
+ 1321:         return parse_dsv41_tool_calls(reply) + (None, None)
+ 1322:     if ARCH == "kimi":
+ 1323:         if tool_reply is not None:
+ 1324:             _sideband_text, calls = parse_k3_tool_calls(tool_reply, tools)
+ 1326:         return parse_k3_tool_calls(reply, tools) + (None, None)  # pre-#1147 engines
+ 1327:     if chat_flavor() in ("qwen36", "qwen38", "qwen3_coder", "lfm3"):
+ 1328:         return parse_qwen_tool_calls(reply, tools) + (None, None)
+ 1329:     if chat_flavor() == "muse":
+ 1330:         return parse_muse_tool_calls(reply, tools) + (None, None)
+ 1331:     if chat_flavor() == "mistral_large4":
+ 1332:         return parse_mistral_tool_calls(reply, tools) + (None, None)
+ 1333:     if ARCH == "inkling" and chat_flavor() == "inkling2":
+ 1334:         return parse_inkling2_tool_calls(reply, tools) + (None, None)
+ 1335:     if ARCH == "mimo":
+ 1336:         return _parse_mimo_tool_calls(reply, tools, track_spans)
+ 1337:     return _parse_tool_calls(reply, tools, track_spans)
+ 1338: 
+ 1339: 
+ 1340: def _tool_stream_markers():
+ 1341:     """Marker(s) that open a model tool-call block, in match order (arch-specific)."""
+ 1342:     if ARCH == "deepseek_v4":
+ 1343:         return ("<" + DSV4_DSML + "tool_calls", "<" + DSV4_DSML + "invoke")
+ 1344:     if ARCH == "deepseek_v41":
+ 1345:         # V4.1's tag names lead with a space (" calls", " invoke"): building these the
+ 1346:         # V4 way would suppress nothing and leak the block into delta.content.
+ 1347:         return (v41_dsml.TOOL_CALLS_PREFIX, v41_dsml.TOOL_CALL_PREFIX)
+ 1348:     if ARCH == "kimi":
+ 1349:         return (K3_TOOLS_OPEN,)
+ 1350:     if chat_flavor() == "muse":
+ 1351:         return (MUSE_ATEM_OPEN,)
+ 1352:     if chat_flavor() == "mistral_large4":
+ 1353:         return (ML4_CALLS,)
+ 1354:     if ARCH == "inkling" and chat_flavor() == "inkling2":
+ 1355:         return (INK2_CALL_OPEN,)
+ 1356:     return (BOX_START,)
+ 1357: 
+ 1358: 
+ 1359: def _tool_cut(buf):
+ 1360:     """Earliest position of a tool-call marker in buf, or -1."""
+ 1361:     found = -1
+ 1362:     for marker in _tool_stream_markers():
+ 1363:         pos = buf.find(marker)
+ 1364:         if pos >= 0 and (found < 0 or pos < found):
+ 1365:             found = pos
+ 1366:     return found
+ 1367: 
+ 1368: 
+ 1369: def _tool_hold():
+ 1370:     """Bytes to hold back while scanning for a tool-call marker split across chunks."""
+ 1371:     return max(len(m) for m in _tool_stream_markers()) - 1
+ 1372: 
+ 1373: 
+ 1374: _TOOL_TRACE_LOCK = threading.Lock()
+ 1375: 
+ 1376: 
+ 1377: def _call_openers(text):
+ 1378:     """How many tool calls `text` opens, counted by the family's per-call marker."""
+ 1379:     # shortcut: kimi's marker opens a block, not a call; count its calls if K3 is ever traced
+ 1380:     marker = ("<function=" if chat_flavor() in ("qwen36", "qwen38", "qwen3_coder", "lfm3")
+ 1381:               else _tool_stream_markers()[-1])
+ 1382:     return text.count(marker)
+ 1383: 
+ 1384: 
+ 1385: def _tool_trace(request_id, stream, finish, stats, calls, answer, reasoning):
+ 1386:     """COLI_TOOL_TRACE=<path.jsonl> (off by default): append one JSON line per chat request
+ 1387:     with tools, so tool-call failure rates can be counted on real replies and the parsers
+ 1388:     replayed offline on the same text. A failed write is logged, never raised."""
+ 1389:     path = os.environ.get("COLI_TOOL_TRACE")
+ 1390:     if not path:
+ 1391:         return
+ 1392:     openers, thought = _call_openers(answer), _call_openers(reasoning)
+ 1393:     error = (f"{openers} call opener(s), {len(calls)} call(s) parsed" if openers > len(calls)
+ 1394:              else "call opener only in the reasoning" if thought and not calls else None)
+ 1395:     line = json.dumps({
+ 1396:         "ts": round(time.time(), 3), "request_id": request_id, "family": chat_flavor(),
+ 1397:         "stream": stream, "finish": finish, "length_limited": bool(stats["length_limited"]),
+ 1398:         "completion_tokens": stats.get("completion_tokens"),
+ 1399:         "n_calls": len(calls), "names": [c["function"]["name"] for c in calls],
+ 1400:         "openers": openers, "reasoning_openers": thought, "parse_error": error,
+ 1401:         "answer_chars": len(answer), "answer": answer[:16384],
+ 1402:         "reasoning_chars": len(reasoning), "reasoning_tail": reasoning[-2048:],
+ 1403:     }, ensure_ascii=False)
+ 1404:     try:
+ 1405:         with _TOOL_TRACE_LOCK, open(path, "a", encoding="utf-8") as trace:
+ 1406:             trace.write(line + "\n")
+ 1407:     except OSError as exc:
+ 1408:         sys.stderr.write(f"[api] COLI_TOOL_TRACE: cannot append to {path}: {exc}\n")
+ 1409:         sys.stderr.flush()
+ 1410: 
+ 1411: 
+ 1412: class ToolTextStream:
+ 1413:     """A streamed answer's text with a tool call's syntax kept out of it, for every family and
+ 1414:     for both API surfaces (/v1/chat/completions and /v1/messages each had this loop).
+ 1415: 
+ 1416:     The Qwen form parses its calls as they stream (QwenToolStream). Kimi K3's calls come on
+ 1417:     the engine's side channel: once it has spoken, the text is all text. Every other family
+ 1418:     writes a marker: text up to it goes out, a marker-length tail is held so one split across
+ 1419:     chunks is still caught, and nothing after the marker is text. The calls themselves are
+ 1420:     parsed from the whole reply by the caller."""
+ 1421: 
+ 1422:     def __init__(self, emit, tools, sideband):
+ 1423:         self.emit = emit
+ 1424:         self.tools = tools
+ 1425:         self.sideband = sideband
+ 1426:         self.qwen = (QwenToolStream(emit, tools) if chat_flavor() in
+ 1427:                      ("qwen36", "qwen38", "qwen3_coder", "lfm3") else None)
+ 1428:         self.buf = ""
+ 1429:         self.in_tool = False
+ 1430:         self.hold = _tool_hold()
+ 1431:         self.raw = []                    # the answer as fed: the GLM form's prose after a call (finish)
+ 1432:         self.emitted = 0                 # its characters released so far, from the start
+ 1433: 
+ 1434:     def feed(self, chunk):
+ 1435:         if self.qwen is not None:
+ 1436:             self.qwen.feed(chunk)
+ 1753:             self.on_text(tail)
+ 1754: 
+ 1755:     finish = close
+ 1756: 
+ 1757: 
+ 1758: def ink_completion_text(text):
+ 1759:     """InklingMarkerStrip over a whole continuation."""
+ 1760:     out = []
+ 1761:     strip = InklingMarkerStrip(out.append)
+ 1762:     strip.feed(text or "")
+ 1763:     strip.close()
+ 1764:     return "".join(out)
+ 1765: 
+ 1766: 
+ 1767: def parse_inkling2_tool_calls(reply, tools=None):
+ 1768:     """The calls Inkling2StreamSplit left in the content as INK2_CALL_OPEN + JSON +
+ 1769:     INK2_CALL_CLOSE back into OpenAI tool_calls; the rest is the content. A call whose JSON
+ 1770:     does not parse (cut short by the token budget), whose args are not an object, or whose
+ 1771:     name the request did not declare is dropped: its raw JSON never reaches the content."""
+ 1772:     reply = reply or ""
+ 1773:     names = {_tool_function(t).get("name") for t in (tools or [])}
+ 1774:     calls, content, pos = [], [], 0
+ 1775:     while True:
+ 1776:         i = reply.find(INK2_CALL_OPEN, pos)
+ 1777:         if i < 0:
+ 1778:             content.append(reply[pos:])
+ 1779:             break
+ 1780:         content.append(reply[pos:i])
+ 1781:         j = reply.find(INK2_CALL_CLOSE, i + 1)
+ 1785:             obj = json.loads(body)
+ 1786:         except ValueError:
+ 1787:             continue
+ 1788:         if not isinstance(obj, dict) or not isinstance(obj.get("name"), str):
+ 1789:             continue
+ 1790:         args = obj.get("args", {})
+ 1791:         if not isinstance(args, dict) or not _json_shaped(args) or (tools and obj["name"] not in names):
+ 1792:             continue
+ 1793:         calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
+ 1794:                       "function": {"name": obj["name"], "arguments": json.dumps(args, ensure_ascii=False, allow_nan=False)}})
+ 1795:     text = "".join(content).replace(INK2_CALL_OPEN, "").replace(INK2_CALL_CLOSE, "")
+ 1796:     return text.strip(), calls
+ 1797: 
+ 1798: 
+ 1799: def ink_split(text, tools=None):
+ 1800:     """Inkling's (content, reasoning) split for the checkpoint's flavor: Inkling-2's keeps a
+ 1801:     declared tool's calls for parse_inkling2_tool_calls."""
+ 1802:     if chat_flavor() == "inkling2":
+ 1803:         return split_inkling2(text, keep_calls=bool(tools))
+ 1804:     return split_inkling(text)
+ 1805: 
+ 1806: 
+ 1807: def ink_stream_split(on_content, on_reasoning=None, on_reasoning_end=None, tools=None):
+ 1808:     """The streaming twin of ink_split."""
+ 1809:     if chat_flavor() == "inkling2":
+ 1810:         return Inkling2StreamSplit(on_content, on_reasoning, on_reasoning_end, keep_calls=bool(tools))
+ 1811:     return InklingStreamSplit(on_content, on_reasoning, on_reasoning_end)
+ 1812: 
+ 1813: 
+ 1814: def split_inkling(text):
+ 1815:     """Split raw Inkling output into (content, reasoning). Thinking blocks
+ 1816:     (<|content_thinking|>â€¦<|content_text|>) become reasoning â€” including an
+ 1817:     UNTERMINATED trailing block (budget ran out mid-thought), which partitions
+ 1818:     to everything after the opener â€” so a think-only generation surfaces its
+ 1819:     reasoning instead of collapsing to an empty answer."""
+ 1820:     reasoning = []
+ 1821:     while INK_THINK in text:
+ 1901:             idx += 1; skip()
+ 1902:             vstart = idx
+ 1903:             value, idx = dec.raw_decode(s, idx)
+ 1904:             text = value if isinstance(value, str) else s[vstart:idx]
+ 1905:             out.append((key, _k3_xtml_type(value), text))
+ 1906:             skip()
+ 1907:             if idx >= len(s): return None
+ 1908:             c = s[idx]; idx += 1; skip()
+ 1909:             if c == "}": return out if idx == len(s) else None
+ 1910:             if c != ",": return None
+ 1911:     except (json.JSONDecodeError, ValueError):
+ 1912:         return None
+ 1913: 
+ 1914: 
+ 1915: def _k3_call_records(tool_calls, where):
+ 1916:     """K3CHAT1 records for one assistant message's tool_calls (F/V or J per call)."""
+ 1917:     parts = []
+ 1918:     for ci, tc in enumerate(tool_calls):
+ 1919:         if not isinstance(tc, dict):
+ 1920:             raise APIError(400, "Each tool call must be an object.", f"{where}.{ci}")
+ 1921:         fn = tc.get("function", tc)
+ 1922:         name = fn.get("name") if isinstance(fn, dict) else None
+ 1923:         if not isinstance(name, str) or not name or len(name.encode("utf-8")) > 256:
+ 1924:             raise APIError(400, "Tool call needs a function name (<=256 bytes).",
+ 1925:                            f"{where}.{ci}.function.name")
+ 1926:         args = _k3_parse_arguments(fn.get("arguments") if isinstance(fn, dict) else None)
+ 1927:         nb = name.encode("utf-8")
+ 1928:         if args is None:
+ 1929:             js = fn.get("arguments")
+ 1933:         else:
+ 1934:             if len(args) > 64:
+ 1935:                 raise APIError(400, "Too many arguments for one tool call (max 64).",
+ 1936:                                f"{where}.{ci}.function.arguments")
+ 1937:             parts.append(f"F {len(nb)} {len(args)}\n{name}")
+ 1938:             for key, typ, text in args:
+ 1939:                 kb, tb, vb = key.encode("utf-8"), typ.encode("utf-8"), text.encode("utf-8")
+ 1940:                 if len(kb) < 1 or len(kb) > 256:
+ 1941:                     raise APIError(400, "Argument keys must be 1..256 bytes.",
+ 1942:                                    f"{where}.{ci}.function.arguments")
+ 1943:                 parts.append(f"V {len(kb)} {len(tb)} {len(vb)}\n{key}{typ}{text}")
+ 1944:     return parts
+ 1945: 
+ 1946: 
+ 1947: def _k3_order_tool_results(messages):
+ 1948:     """Re-sort each run of tool messages into the preceding assistant's tool_calls order,
+ 1949:     resolving names from tool_call_id â€” the reference renderer's normalization. A run with
+ 1950:     any unresolvable id is left untouched (order-based name fallback still applies)."""
+ 1951:     out, index_map, i = [], {}, 0
+ 1952:     while i < len(messages):
+ 1953:         msg = messages[i]
+ 1954:         if isinstance(msg, dict) and msg.get("role") == "assistant":
+ 1955:             index_map = {}
+ 1956:             calls = msg.get("tool_calls")
+ 1957:             if calls is not None and not isinstance(calls, list):
+ 1958:                 raise APIError(400, "`tool_calls` must be an array.",
+ 1959:                                f"messages.{i}.tool_calls")
+ 1960:             for pos, tc in enumerate(calls or [], start=1):
+ 1961:                 if isinstance(tc, dict) and tc.get("id") is not None:
+TRUNCATED MATCHES: 168 additional matching lines not expanded.
