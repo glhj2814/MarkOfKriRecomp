@@ -1,0 +1,2477 @@
+========== PHASE 1BG HANDLER AND IMPORTER BOUNDARY AUDIT ==========
+STARTED: 2026-12-04 07:33:35
+MODE: READ_ONLY_BOUNDED_SOURCE_REVIEW
+SOURCE_EXECUTION: NONE
+PROCESS_LAUNCHES: NONE
+SOURCE_MODIFICATIONS: NONE
+ACL_CHANGES: NONE
+ACCOUNT_CHANGES: NONE
+CONFIG_SECRET_VALUES: NEVER_PRINTED
+RUNTIME: C:\Users\iotab\AppData\Local\colibri\runtime\colibri-v2.3.0
+ESTIMATED_DURATION: 2-6 minutes
+
+========== SOURCE REVIEW: ui\models.py ==========
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+MATCH_COUNT: 67
+
+--- LINES 15-61 ---
+   15: that model, on the CPU or with the GPU; "estimate" is the bytes a token reads over the
+   16: bandwidth measured here, never shown as measured.
+   17: 
+   18: Switching restarts the running `coli serve` with its own command, folder and environment,
+   19: only --model changed (on Linux, where /proc names the process that holds the port); when the
+   20: new model does not start, the previous one is started again. Standard library only (numpy,
+   21: when it is there, measures the RAM bandwidth)."""
+   22: import argparse
+   23: import json
+   24: import os
+   25: import random
+   26: import re
+   27: import shutil
+   28: import signal
+   29: import statistics
+   30: import struct
+   31: import subprocess
+   32: import sys
+   33: import threading
+   34: import time
+   35: import urllib.error
+   36: import urllib.parse
+   37: import urllib.request
+   38: import uuid
+   39: from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+   40: 
+   41: HERE = os.path.dirname(os.path.abspath(__file__))
+   42: _UP = os.path.dirname(HERE)
+   43: # Support modules sit next to ui/ in an archive or libexec installation,
+   44: # and in c/ in a source checkout. An installed launcher lives in bin/.
+   45: COLI_DIR = _UP if os.path.isfile(os.path.join(_UP, "setup_flow.py")) else os.path.join(_UP, "c")
+   46: COLI = os.path.join(COLI_DIR, "coli")
+   47: if not os.path.isfile(COLI):
+   48:     COLI = os.path.join(os.path.dirname(os.path.dirname(COLI_DIR)), "bin", "coli")
+   49: sys.path.insert(0, COLI_DIR)
+   50: import setup_catalog  # noqa: E402
+   51: import setup_download  # noqa: E402
+   52: import setup_flow  # noqa: E402
+   53: import setup_hw  # noqa: E402
+   54: import model_fit  # noqa: E402
+   55: 
+   56: GB = 1_000_000_000
+   57: LINUX = sys.platform.startswith("linux")
+   58: # The share of the measured RAM bandwidth a decode forward reaches, until this machine's own
+   59: # turns on the CPU calibrate it (calibrate below). The one measured: Qwen3.6 int4-g64 on an
+   60: # i5-13500 writes 13.8 tok/s reading 2.5 GB a token, 0.9 of the 41 GB/s measured there; a little
+   61: # under it for the engines not measured. An estimate, not a fact.
+
+--- LINES 72-99 ---
+   72:               "qwen38": {"model": "Qwen3.8", "gpu": 3.81, "cpu": 3.49}}
+   73: # What the MTP head gives an engine on the CPU, measured: Qwen3.6 13.7-13.9 -> 14.7-14.9 tok/s
+   74: # with one draft (#1940 on an i5-13500). A family measured here uses its own tokens per forward.
+   75: MTP_GAIN = {"qwen36": 14.8 / 13.8}
+   76: # How capable a family is, for the best model each way it can run (higher first).
+   77: FAMILY_RANK = {"olmoe": 10, "qwen36": 30, "glm53": 40, "qwen38": 50, "deepseek_v4": 50, "mimo": 60,
+   78:                "deepseek_v41": 60, "glm": 80, "inkling": 90, "kimi": 100}   # setup_catalog's ranks
+   79: # A GGUF's general.architecture -> the engine family that reads it (tools/gguf_import.py ARCHES)
+   80: GGUF_FAMILY = {"qwen35moe": "qwen36", "qwen35": "qwen36", "qwen3moe": "qwen36", "qwen3": "qwen36",
+   81:                "flint": "qwen36", "muse-spark": "qwen36", "lfm3": "qwen36", "qwen4exp": "qwen38",
+   82:                "deepseek4": "deepseek_v4", "deepseek41": "deepseek_v41", "inkling": "inkling",
+   83:                "glm5-next": "glm53", "glm-dsa": "glm", "mistral-large4": "glm", "mimo2": "mimo",
+   84:                "kimi-k3": "kimi", "olmoe": "olmoe"}
+   85: 
+   86: 
+   87: def gguf_arches():
+   88:     """the architectures colibri imports: the importer's own table"""
+   89:     try:
+   90:         sys.path.insert(0, os.path.join(COLI_DIR, "tools"))
+   91:         import gguf_import
+   92:         return set(gguf_import.ARCHES)
+   93:     except Exception:   # noqa: BLE001 - a tree without tools/: the table above
+   94:         return set(GGUF_FAMILY)
+   95: 
+   96: 
+   97: # ------------------------------------------------------------------ configuration
+   98: class Cfg:
+   99:     gateway = "http://127.0.0.1:8000"
+
+--- LINES 348-363 ---
+  348:             "models_dir": root, "os": osi.get("pretty_name"), "wsl": bool(osi.get("wsl"))}
+  349: 
+  350: 
+  351: def measure_ram_bw(seconds=1.5):
+  352:     """One thread per core summing its own 64 MiB array: the DRAM read bandwidth a decode sees.
+  353:     numpy's sum runs outside the GIL; in plain Python the threads would take turns."""
+  354:     try:
+  355:         import numpy as np
+  356:     except ImportError:   # the setup's own probe: a process a core, memchr over its buffer
+  357:         v = model_fit.measure_ram_bandwidth(avail_bytes=(setup_hw.detect_memory() or {}).get("available"))
+  358:         if not v:
+  359:             raise RuntimeError("la banda della RAM non si misura qui") from None
+  360:         return v
+  361:     n = os.cpu_count() or 4
+  362:     per = 64 << 20
+  363:     arrs = [np.ones(per // 8, dtype=np.float64) for _ in range(n)]
+
+--- LINES 368-382 ---
+  368: 
+  369:     def work(i):
+  370:         a, c = arrs[i], 0
+  371:         while time.time() < stop:
+  372:             a.sum()
+  373:             c += 1
+  374:         counts[i] = c
+  375:     th = [threading.Thread(target=work, args=(i,)) for i in range(n)]
+  376:     t0 = time.time()
+  377:     for t in th:
+  378:         t.start()
+  379:     for t in th:
+  380:         t.join()
+  381:     return sum(counts) * per / (time.time() - t0) / GB
+  382: 
+
+--- LINES 397-411 ---
+  397:                     best = (s, p)
+  398:     return best[1]
+  399: 
+  400: 
+  401: def measure_disk(seconds=2.0, block=1 << 20, threads=16):
+  402:     """Random 1 MiB direct reads (past the page cache) from the biggest model file, 16 in
+  403:     flight: how fast experts come from the SSD. Linux only (O_DIRECT)."""
+  404:     import mmap
+  405:     if not LINUX:
+  406:         raise RuntimeError("le letture dirette dal disco si misurano solo su Linux")
+  407:     path = biggest_file([r for r in roots() if os.path.isdir(r)])
+  408:     if not path:
+  409:         raise RuntimeError("nessun modello sul disco da leggere: rimisura dopo il primo download")
+  410:     size = os.path.getsize(path)
+  411:     fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+
+--- LINES 413-427 ---
+  413:     stop = time.time() + seconds
+  414: 
+  415:     def work(i):
+  416:         buf, r, n = mmap.mmap(-1, block), random.Random(i), 0
+  417:         while time.time() < stop:
+  418:             n += os.preadv(fd, [buf], r.randrange(0, max(1, (size - block) // 4096)) * 4096)
+  419:         tot[i] = n
+  420:     th = [threading.Thread(target=work, args=(i,)) for i in range(threads)]
+  421:     t0 = time.time()
+  422:     try:
+  423:         for t in th:
+  424:             t.start()
+  425:         for t in th:
+  426:             t.join()
+  427:     finally:
+
+--- LINES 829-843 ---
+  829:     _inst.update(at=time.time(), rows=rows)
+  830:     return rows
+  831: 
+  832: 
+  833: def family_of(path):
+  834:     """(family id, has a GPU path, kind: text, decision or image) from colibri's own registry;
+  835:     ValueError for a folder it cannot serve"""
+  836:     import family_registry
+  837:     d = family_registry.resolve_model(path).descriptor
+  838:     caps = d.capabilities
+  839:     kind = "decision" if caps.decision else "image" if d.engine_artifact == "qwenimage" else "text"
+  840:     return d.id, d.supports_accelerator, kind
+  841: 
+  842: 
+  843: def installed_rows():
+
+--- LINES 877-892 ---
+  877: 
+  878: 
+  879: # ------------------------------------------------------------------ catalog
+  880: def catalog_rows():
+  881:     inst = {r.get("repo"): r for r in installed() if r.get("repo")}
+  882:     m, rows = MACHINE, []
+  883:     try:
+  884:         import family_registry
+  885:     except ImportError:
+  886:         family_registry = None
+  887:     for e in setup_catalog.catalog():
+  888:         status, reason = setup_catalog.assess(e, (m.get("ram_total_gb") or 0) * GB, (m.get("disk_free_gb") or 0) * GB)
+  889:         text = e.modality == "text"
+  890:         g = catalog_geometry(e, fetch=False) if text else None
+  891:         here = inst.get(e.repo)
+  892:         try:
+
+--- LINES 1054-1068 ---
+ 1054:         out.append({"stem": stem, "quant": q.group(0).upper() if q else "?", "parts": len(parts), "files": parts,
+ 1055:                     "bytes": sum(f["size"] for f in parts), "mtp": "mtp" in os.path.basename(stem).lower()})
+ 1056:     out.sort(key=lambda v: v["bytes"])
+ 1057:     return [v for v in out if not v["mtp"]], [v for v in out if v["mtp"]]
+ 1058: 
+ 1059: 
+ 1060: def gguf_files(repo):
+ 1061:     from concurrent.futures import ThreadPoolExecutor
+ 1062:     variants, mtp = gguf_variants(repo)
+ 1063:     stems = [os.path.basename(v["stem"]) for v in variants]
+ 1064:     pre = os.path.commonprefix(stems) if len(stems) > 1 else ""
+ 1065:     pre = pre[:pre.rfind("-") + 1] if "-" in pre else ""
+ 1066: 
+ 1067:     def one(v):
+ 1068:         row = dict(v, label=os.path.basename(v["stem"])[len(pre):] or v["quant"])
+
+--- LINES 1079-1093 ---
+ 1079:             row["tiers"], row["error"] = None, "header: %s" % e
+ 1080:         return row
+ 1081:     with ThreadPoolExecutor(8) as pool:      # a few MB of header each, read in parallel
+ 1082:         rows = list(pool.map(one, variants))
+ 1083:     return {"repo": repo, "variants": rows, "mtp": mtp}
+ 1084: 
+ 1085: 
+ 1086: # ------------------------------------------------------------------ jobs: download, import, switch
+ 1087: JOBS = {}
+ 1088: _jlock = threading.Lock()
+ 1089: 
+ 1090: 
+ 1091: class Cancelled(BaseException):
+ 1092:     pass
+ 1093: 
+
+--- LINES 1143-1157 ---
+ 1143:         _inst["at"] = 0
+ 1144:     except Cancelled:
+ 1145:         job.update(state="cancelled", msg="annullato: i file parziali restano e il download riprende da lÃ¬")
+ 1146:     except Exception as e:   # noqa: BLE001 - said on the page
+ 1147:         job.update(state="error", msg=str(e)[:400])
+ 1148: 
+ 1149: 
+ 1150: def start_catalog_download(model_id):
+ 1151:     e = setup_catalog.by_id(model_id)
+ 1152:     dest = os.path.join(roots()[0], e.id)
+ 1153:     job = new_job("download", e.name, repo=e.repo, dest=dest)
+ 1154: 
+ 1155:     def go():
+ 1156:         try:
+ 1157:             files = setup_download.list_repo_files(e.repo, e.revision, include=e.include, exclude=e.exclude,
+
+--- LINES 1160-1205 ---
+ 1160:             job.update(state="error", msg=str(err)[:400])
+ 1161:             return
+ 1162: 
+ 1163:         def after(j):
+ 1164:             for tool, creates in e.post_install:
+ 1165:                 if os.path.exists(os.path.join(dest, creates)):
+ 1166:                     continue
+ 1167:                 r = subprocess.run([sys.executable, os.path.join(COLI_DIR, "tools", tool + ".py"), dest],
+ 1168:                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1169:                 if r.returncode:
+ 1170:                     raise RuntimeError("tools/%s.py: %s" % (tool, (r.stderr or r.stdout)[-300:]))
+ 1171:         run_download(job, e.repo, e.revision, files, dest, after)
+ 1172:     threading.Thread(target=go, daemon=True).start()
+ 1173:     return job
+ 1174: 
+ 1175: 
+ 1176: def start_gguf_download(repo, stem):
+ 1177:     variants, mtp = gguf_variants(repo)
+ 1178:     v = next((x for x in variants if x["stem"] == stem), None)
+ 1179:     if not v:
+ 1180:         raise ValueError("%s: no variant %s" % (repo, stem))
+ 1181:     files = list(v["files"])
+ 1182:     # Qwen3.8: the MTP head ships as its own GGUF; the importer finds it next to the model
+ 1183:     extra = [m for m in mtp if v["quant"] in m["stem"].upper()] or mtp[:1]
+ 1184:     for m in extra[:1]:
+ 1185:         files += m["files"]
+ 1186:     name = slug(re.sub(r"-gguf$", "", repo.split("/")[-1], flags=re.I) + "-" + v["quant"])
+ 1187:     root = roots()[0]
+ 1188:     dest, out = os.path.join(root, "gguf", name), os.path.join(root, name)
+ 1189:     job = new_job("download", "%s %s" % (repo.split("/")[-1], v["quant"]), repo=repo, dest=out)
+ 1190: 
+ 1191:     def after(j):
+ 1192:         r = subprocess.run([sys.executable, COLI, "import", os.path.join(dest, v["files"][0]["path"]),
+ 1193:                             "--out", out, "--mode", "link"], capture_output=True, text=True, cwd=COLI_DIR,
+ 1194:                            stdin=subprocess.DEVNULL)
+ 1195:         if r.returncode:
+ 1196:             raise RuntimeError("coli import: %s" % (r.stderr or r.stdout)[-400:])
+ 1197:         j["msg"] = "importato in %s" % out
+ 1198:     threading.Thread(target=run_download, args=(job, repo, "main", files, dest, after), daemon=True).start()
+ 1199:     return job
+ 1200: 
+ 1201: 
+ 1202: def proc_children(pid):
+ 1203:     out = []
+ 1204:     for p in os.listdir("/proc"):
+ 1205:         if p.isdigit():
+
+--- LINES 1233-1249 ---
+ 1233: 
+ 1234: 
+ 1235: def launch(argv, cwd, env, log):
+ 1236:     if os.path.exists(log):
+ 1237:         os.replace(log, log + ".prev")
+ 1238:     out = open(log, "wb")
+ 1239:     kw = {"start_new_session": True} if os.name == "posix" else \
+ 1240:         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+ 1241:     # its own session: it outlives this service, as a `coli serve` started by hand would
+ 1242:     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+ 1243: 
+ 1244: 
+ 1245: def wait_up(proc, log, job, limit_s=1800):
+ 1246:     for _ in range(limit_s // 2):
+ 1247:         time.sleep(2)
+ 1248:         if proc.poll() is not None:
+ 1249:             try:      # its last words, a traceback's frames left out
+
+--- LINES 1260-1274 ---
+ 1260:             pass
+ 1261:     raise RuntimeError("il server non risponde dopo %d minuti" % (limit_s // 60))
+ 1262: 
+ 1263: 
+ 1264: _switching = threading.Lock()
+ 1265: 
+ 1266: 
+ 1267: def switch_model(path, force=False, tier=None):
+ 1268:     """Restart the gateway on another model of this disk, the way it was started (its command,
+ 1269:     folder and environment) with --model changed; `tier` ram or gpu also turns the GPU off or
+ 1270:     on. A model that does not start brings the previous one back."""
+ 1271:     path = os.path.realpath(path)
+ 1272:     if not os.path.isdir(path):
+ 1273:         raise ValueError("cartella del modello non valida")
+ 1274:     if not _switching.acquire(blocking=False):
+
+--- LINES 1297-1320 ---
+ 1297:         job = new_job("switch", os.path.basename(path), dest=path)
+ 1298:     except BaseException:
+ 1299:         _switching.release()
+ 1300:         raise
+ 1301: 
+ 1302:     def go():
+ 1303:         try:
+ 1304:             import family_registry
+ 1305:             # what can fail before the old server stops: the user keeps a working model
+ 1306:             d = family_registry.resolve_model(path).descriptor
+ 1307:             binary = os.path.join(COLI_DIR, d.engine_artifact)
+ 1308:             if not os.path.exists(binary) and not os.path.exists(binary + ".exe"):
+ 1309:                 if not (os.path.exists(os.path.join(COLI_DIR, "Makefile")) and shutil.which("make")):
+ 1310:                     raise RuntimeError("manca il motore %s in %s" % (d.engine_artifact, COLI_DIR))
+ 1311:                 job.update(state="building", msg="compilo il motore %s (una volta sola)" % d.build_target)
+ 1312:                 r = subprocess.run(["make", "-j%d" % max(1, (os.cpu_count() or 2) // 2), d.build_target],
+ 1313:                                    cwd=COLI_DIR, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1314:                 if r.returncode or not os.path.exists(binary):
+ 1315:                     raise RuntimeError("make %s non riuscito: %s" % (d.build_target, (r.stderr or r.stdout)[-300:]))
+ 1316:             if old and old["coli"]:
+ 1317:                 argv, cwd, env = serve_argv(old["argv"]), old["cwd"], dict(old["env"])
+ 1318:                 at = argv.index("serve") + 1
+ 1319:                 argv = argv[:at] + ["--model", path] + _without(argv[at:], ("--model",))
+ 1320:             else:
+
+--- LINES 1363-1377 ---
+ 1363:             _gw["at"] = 0
+ 1364:         except Exception as e:   # noqa: BLE001 - said on the page
+ 1365:             job.update(state="error", msg=str(e)[:400])
+ 1366:         finally:
+ 1367:             LIFE["switching"] = False
+ 1368:             _switching.release()
+ 1369:     try:
+ 1370:         threading.Thread(target=go, daemon=True).start()
+ 1371:     except BaseException as error:
+ 1372:         job.update(state="error", msg=str(error)[:400])
+ 1373:         _switching.release()
+ 1374:         raise
+ 1375:     return job
+ 1376: 
+ 1377: 
+
+--- LINES 1402-1426 ---
+ 1402: def post(path, b):
+ 1403:     """(status, body) for POST /models/..."""
+ 1404:     if path == "/models/machine/measure":
+ 1405:         if not gw_idle():
+ 1406:             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
+ 1407:         return 200, refresh_machine(measure=True)
+ 1408:     if path == "/models/download":
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1410:     if path == "/models/use":
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1412:     m = re.fullmatch(r"/models/jobs/([0-9a-f]+)/cancel", path)
+ 1413:     if m and m.group(1) in JOBS:
+ 1414:         JOBS[m.group(1)]["cancel"] = True
+ 1415:         return 200, {"ok": True}
+ 1416:     return 404, {"error": "not found"}
+ 1417: 
+ 1418: 
+ 1419: def handle(method, path, query, body):
+ 1420:     """one request, its errors as a status the page shows"""
+ 1421:     try:
+ 1422:         if method == "GET":
+ 1423:             return get(path, dict(urllib.parse.parse_qsl(query)))
+ 1424:         b = json.loads(body or b"{}")
+ 1425:         if not isinstance(b, dict):
+ 1426:             raise ValueError("a JSON object")
+
+--- LINES 1449-1463 ---
+ 1449: 
+ 1450: 
+ 1451: def background():
+ 1452:     try:
+ 1453:         refresh_machine()
+ 1454:     except Exception:   # noqa: BLE001
+ 1455:         pass
+ 1456:     threading.Thread(target=warm_geometry, daemon=True).start()
+ 1457:     while True:
+ 1458:         time.sleep(20)
+ 1459:         try:
+ 1460:             sample_measured()
+ 1461:             if not (MACHINE.get("bench") or {}).get("ram_bw_gbs"):
+ 1462:                 refresh_machine()
+ 1463:             else:                       # the cheap part: free RAM and disk
+
+--- LINES 1468-1528 ---
+ 1468:         except Exception:   # noqa: BLE001 - the next round tries again
+ 1469:             pass
+ 1470: 
+ 1471: 
+ 1472: _started = []
+ 1473: 
+ 1474: 
+ 1475: def start(backend, models_dirs=(), state=None):
+ 1476:     if not _started:
+ 1477:         configure(backend, models_dirs, state)
+ 1478:         threading.Thread(target=background, daemon=True).start()
+ 1479:         _started.append(True)
+ 1480: 
+ 1481: 
+ 1482: class Handler(BaseHTTPRequestHandler):
+ 1483:     """alone on the engine's machine, for `coli ui --models-backend`: 127.0.0.1 only, a loopback
+ 1484:     Host, and on a POST the page's own header (no other site, no DNS rebinding)"""
+ 1485:     server_version = "colibri-models/1"
+ 1486: 
+ 1487:     def log_message(self, *a):
+ 1488:         pass
+ 1489: 
+ 1490:     def _send(self, code, obj):
+ 1491:         data = json.dumps(obj, ensure_ascii=False).encode()
+ 1492:         self.send_response(code)
+ 1493:         self.send_header("Content-Type", "application/json; charset=utf-8")
+ 1494:         self.send_header("Content-Length", str(len(data)))
+ 1495:         self.send_header("Cache-Control", "no-store")
+ 1496:         self.end_headers()
+ 1497:         self.wfile.write(data)
+ 1498: 
+ 1499:     def _go(self):
+ 1500:         u = urllib.parse.urlsplit(self.path)
+ 1501:         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]   # any port: an ssh tunnel moves it
+ 1502:         post = self.command == "POST"
+ 1503:         if host not in ("127.0.0.1", "localhost") or (post and self.headers.get("X-Colibri-UI") != "1"):
+ 1504:             return self._send(403, {"error": "solo dalla pagina di colibri"})
+ 1505:         n = int(self.headers.get("Content-Length") or 0)
+ 1506:         if n > 65536:
+ 1507:             return self._send(413, {"error": "too large"})
+ 1508:         self._send(*handle(self.command, u.path, u.query, self.rfile.read(n) if n else b""))
+ 1509: 
+ 1510:     do_GET = do_POST = _go
+ 1511: 
+ 1512: 
+ 1513: def main():
+ 1514:     ap = argparse.ArgumentParser(description="the Models page's service, alone on the engine's machine")
+ 1515:     ap.add_argument("--backend", default=os.environ.get("COLIBRI_BACKEND", "http://127.0.0.1:8000"),
+ 1516:                     help="the colibri gateway (coli serve) on this machine")
+ 1517:     ap.add_argument("--models-dir", action="append", default=[], help="where models are (default: colibri's own folder)")
+ 1518:     ap.add_argument("--port", type=int, default=8791)
+ 1519:     a = ap.parse_args()
+ 1520:     start(a.backend, a.models_dir)
+ 1521:     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+ 1522:     srv.daemon_threads = True
+ 1523:     print("colibri models service on 127.0.0.1:%d (the gateway: %s)" % (a.port, CFG.gateway), flush=True)
+ 1524:     try:
+ 1525:         srv.serve_forever()
+ 1526:     except KeyboardInterrupt:
+ 1527:         pass
+ 1528: 
+
+========== SOURCE REVIEW: ui\models.py ==========
+SIZE: 69199
+TOTAL_LINES: 1531
+SHA256: AB4FB5251AC9734C6F8A2880933668B418D375719A2EBC38ECA90655AFBB6027
+MATCH_COUNT: 33
+
+--- LINES 69-102 ---
+   69: # setup_flow.VULKAN_IGPU_MEASURED, the rule `coli setup` follows.
+   70: IGPU_NAME = "780M"
+   71: IGPU_RATIO = {"qwen36": {"model": "Qwen3.6", "gpu": 9.94, "cpu": 6.01},
+   72:               "qwen38": {"model": "Qwen3.8", "gpu": 3.81, "cpu": 3.49}}
+   73: # What the MTP head gives an engine on the CPU, measured: Qwen3.6 13.7-13.9 -> 14.7-14.9 tok/s
+   74: # with one draft (#1940 on an i5-13500). A family measured here uses its own tokens per forward.
+   75: MTP_GAIN = {"qwen36": 14.8 / 13.8}
+   76: # How capable a family is, for the best model each way it can run (higher first).
+   77: FAMILY_RANK = {"olmoe": 10, "qwen36": 30, "glm53": 40, "qwen38": 50, "deepseek_v4": 50, "mimo": 60,
+   78:                "deepseek_v41": 60, "glm": 80, "inkling": 90, "kimi": 100}   # setup_catalog's ranks
+   79: # A GGUF's general.architecture -> the engine family that reads it (tools/gguf_import.py ARCHES)
+   80: GGUF_FAMILY = {"qwen35moe": "qwen36", "qwen35": "qwen36", "qwen3moe": "qwen36", "qwen3": "qwen36",
+   81:                "flint": "qwen36", "muse-spark": "qwen36", "lfm3": "qwen36", "qwen4exp": "qwen38",
+   82:                "deepseek4": "deepseek_v4", "deepseek41": "deepseek_v41", "inkling": "inkling",
+   83:                "glm5-next": "glm53", "glm-dsa": "glm", "mistral-large4": "glm", "mimo2": "mimo",
+   84:                "kimi-k3": "kimi", "olmoe": "olmoe"}
+   85: 
+   86: 
+   87: def gguf_arches():
+   88:     """the architectures colibri imports: the importer's own table"""
+   89:     try:
+   90:         sys.path.insert(0, os.path.join(COLI_DIR, "tools"))
+   91:         import gguf_import
+   92:         return set(gguf_import.ARCHES)
+   93:     except Exception:   # noqa: BLE001 - a tree without tools/: the table above
+   94:         return set(GGUF_FAMILY)
+   95: 
+   96: 
+   97: # ------------------------------------------------------------------ configuration
+   98: class Cfg:
+   99:     gateway = "http://127.0.0.1:8000"
+  100:     host, port = "127.0.0.1", 8000
+  101:     dirs = []            # --models-dir; empty: colibri's own models folder
+  102:     state = None
+
+--- LINES 365-385 ---
+  365:         a.sum()
+  366:     counts = [0] * n
+  367:     stop = time.time() + seconds
+  368: 
+  369:     def work(i):
+  370:         a, c = arrs[i], 0
+  371:         while time.time() < stop:
+  372:             a.sum()
+  373:             c += 1
+  374:         counts[i] = c
+  375:     th = [threading.Thread(target=work, args=(i,)) for i in range(n)]
+  376:     t0 = time.time()
+  377:     for t in th:
+  378:         t.start()
+  379:     for t in th:
+  380:         t.join()
+  381:     return sum(counts) * per / (time.time() - t0) / GB
+  382: 
+  383: 
+  384: def biggest_file(dirs, depth=3):
+  385:     best = (0, None)
+
+--- LINES 410-430 ---
+  410:     size = os.path.getsize(path)
+  411:     fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+  412:     tot = [0] * threads
+  413:     stop = time.time() + seconds
+  414: 
+  415:     def work(i):
+  416:         buf, r, n = mmap.mmap(-1, block), random.Random(i), 0
+  417:         while time.time() < stop:
+  418:             n += os.preadv(fd, [buf], r.randrange(0, max(1, (size - block) // 4096)) * 4096)
+  419:         tot[i] = n
+  420:     th = [threading.Thread(target=work, args=(i,)) for i in range(threads)]
+  421:     t0 = time.time()
+  422:     try:
+  423:         for t in th:
+  424:             t.start()
+  425:         for t in th:
+  426:             t.join()
+  427:     finally:
+  428:         os.close(fd)
+  429:     return sum(tot) / (time.time() - t0) / GB
+  430: 
+
+--- LINES 1081-1208 ---
+ 1081:     with ThreadPoolExecutor(8) as pool:      # a few MB of header each, read in parallel
+ 1082:         rows = list(pool.map(one, variants))
+ 1083:     return {"repo": repo, "variants": rows, "mtp": mtp}
+ 1084: 
+ 1085: 
+ 1086: # ------------------------------------------------------------------ jobs: download, import, switch
+ 1087: JOBS = {}
+ 1088: _jlock = threading.Lock()
+ 1089: 
+ 1090: 
+ 1091: class Cancelled(BaseException):
+ 1092:     pass
+ 1093: 
+ 1094: 
+ 1095: def new_job(kind, title, **kw):
+ 1096:     jid = uuid.uuid4().hex
+ 1097:     job = {"id": jid, "kind": kind, "title": title, "state": "queued", "done": 0, "total": 0, "rate": 0, "eta": None,
+ 1098:            "msg": "", "started": time.time(), "cancel": False, **kw}
+ 1099:     with _jlock:
+ 1100:         JOBS[jid] = job
+ 1101:     return job
+ 1102: 
+ 1103: 
+ 1104: def job_view(j):
+ 1105:     return {k: v for k, v in j.items() if k != "cancel"}
+ 1106: 
+ 1107: 
+ 1108: def slug(text):
+ 1109:     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")[:80]
+ 1110: 
+ 1111: 
+ 1112: def run_download(job, repo, revision, files, dest, after=None):
+ 1113:     try:
+ 1114:         os.makedirs(dest, exist_ok=True)
+ 1115:         total = sum(int(f["size"]) for f in files)
+ 1116:         need = total * 1.02 + 2 * GB - setup_download.bytes_present(dest, files)
+ 1117:         free = shutil.disk_usage(dest).free
+ 1118:         if free < need:
+ 1119:             raise RuntimeError("spazio insufficiente: servono %.0f GB, liberi %.0f GB" % (need / GB, free / GB))
+ 1120:         job.update(state="downloading", total=total)
+ 1121:         mark = [time.time(), 0]
+ 1122: 
+ 1123:         def progress(ev):
+ 1124:             if job["cancel"]:
+ 1125:                 raise Cancelled()
+ 1126:             now = time.time()
+ 1127:             job["done"], job["file"] = ev["done"], ev["file"]
+ 1128:             # `done` includes bytes already on disk. `fresh` is this run only,
+ 1129:             # so a resume does not report the whole model as one second of speed.
+ 1130:             fresh = ev.get("fresh", ev["done"])
+ 1131:             if now - mark[0] >= 1.0:
+ 1132:                 gained = max(0, fresh - mark[1])
+ 1133:                 rate = gained / (now - mark[0])
+ 1134:                 job["rate"] = rate if not job["rate"] else 0.7 * job["rate"] + 0.3 * rate
+ 1135:                 job["eta"] = (total - ev["done"]) / job["rate"] if job["rate"] > 0 else None
+ 1136:                 mark[0], mark[1] = now, fresh
+ 1137:         setup_download.download_repo(repo, revision, dest, files, token=setup_download.hf_token(), progress=progress)
+ 1138:         job["done"] = total
+ 1139:         if after:
+ 1140:             job["state"] = "installing"
+ 1141:             after(job)
+ 1142:         job.update(state="done", msg=job.get("msg") or "pronto")
+ 1143:         _inst["at"] = 0
+ 1144:     except Cancelled:
+ 1145:         job.update(state="cancelled", msg="annullato: i file parziali restano e il download riprende da lÃ¬")
+ 1146:     except Exception as e:   # noqa: BLE001 - said on the page
+ 1147:         job.update(state="error", msg=str(e)[:400])
+ 1148: 
+ 1149: 
+ 1150: def start_catalog_download(model_id):
+ 1151:     e = setup_catalog.by_id(model_id)
+ 1152:     dest = os.path.join(roots()[0], e.id)
+ 1153:     job = new_job("download", e.name, repo=e.repo, dest=dest)
+ 1154: 
+ 1155:     def go():
+ 1156:         try:
+ 1157:             files = setup_download.list_repo_files(e.repo, e.revision, include=e.include, exclude=e.exclude,
+ 1158:                                                    token=setup_download.hf_token())
+ 1159:         except Exception as err:   # noqa: BLE001
+ 1160:             job.update(state="error", msg=str(err)[:400])
+ 1161:             return
+ 1162: 
+ 1163:         def after(j):
+ 1164:             for tool, creates in e.post_install:
+ 1165:                 if os.path.exists(os.path.join(dest, creates)):
+ 1166:                     continue
+ 1167:                 r = subprocess.run([sys.executable, os.path.join(COLI_DIR, "tools", tool + ".py"), dest],
+ 1168:                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1169:                 if r.returncode:
+ 1170:                     raise RuntimeError("tools/%s.py: %s" % (tool, (r.stderr or r.stdout)[-300:]))
+ 1171:         run_download(job, e.repo, e.revision, files, dest, after)
+ 1172:     threading.Thread(target=go, daemon=True).start()
+ 1173:     return job
+ 1174: 
+ 1175: 
+ 1176: def start_gguf_download(repo, stem):
+ 1177:     variants, mtp = gguf_variants(repo)
+ 1178:     v = next((x for x in variants if x["stem"] == stem), None)
+ 1179:     if not v:
+ 1180:         raise ValueError("%s: no variant %s" % (repo, stem))
+ 1181:     files = list(v["files"])
+ 1182:     # Qwen3.8: the MTP head ships as its own GGUF; the importer finds it next to the model
+ 1183:     extra = [m for m in mtp if v["quant"] in m["stem"].upper()] or mtp[:1]
+ 1184:     for m in extra[:1]:
+ 1185:         files += m["files"]
+ 1186:     name = slug(re.sub(r"-gguf$", "", repo.split("/")[-1], flags=re.I) + "-" + v["quant"])
+ 1187:     root = roots()[0]
+ 1188:     dest, out = os.path.join(root, "gguf", name), os.path.join(root, name)
+ 1189:     job = new_job("download", "%s %s" % (repo.split("/")[-1], v["quant"]), repo=repo, dest=out)
+ 1190: 
+ 1191:     def after(j):
+ 1192:         r = subprocess.run([sys.executable, COLI, "import", os.path.join(dest, v["files"][0]["path"]),
+ 1193:                             "--out", out, "--mode", "link"], capture_output=True, text=True, cwd=COLI_DIR,
+ 1194:                            stdin=subprocess.DEVNULL)
+ 1195:         if r.returncode:
+ 1196:             raise RuntimeError("coli import: %s" % (r.stderr or r.stdout)[-400:])
+ 1197:         j["msg"] = "importato in %s" % out
+ 1198:     threading.Thread(target=run_download, args=(job, repo, "main", files, dest, after), daemon=True).start()
+ 1199:     return job
+ 1200: 
+ 1201: 
+ 1202: def proc_children(pid):
+ 1203:     out = []
+ 1204:     for p in os.listdir("/proc"):
+ 1205:         if p.isdigit():
+ 1206:             try:
+ 1207:                 with open("/proc/%s/stat" % p) as f:
+ 1208:                     if int(f.read().rsplit(")", 1)[1].split()[1]) == pid:
+
+--- LINES 1230-1252 ---
+ 1230:         if os.path.exists("/proc/%d" % k):
+ 1231:             os.kill(k, signal.SIGTERM)
+ 1232:     _gw["at"] = 0
+ 1233: 
+ 1234: 
+ 1235: def launch(argv, cwd, env, log):
+ 1236:     if os.path.exists(log):
+ 1237:         os.replace(log, log + ".prev")
+ 1238:     out = open(log, "wb")
+ 1239:     kw = {"start_new_session": True} if os.name == "posix" else \
+ 1240:         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+ 1241:     # its own session: it outlives this service, as a `coli serve` started by hand would
+ 1242:     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **kw)
+ 1243: 
+ 1244: 
+ 1245: def wait_up(proc, log, job, limit_s=1800):
+ 1246:     for _ in range(limit_s // 2):
+ 1247:         time.sleep(2)
+ 1248:         if proc.poll() is not None:
+ 1249:             try:      # its last words, a traceback's frames left out
+ 1250:                 with open(log, errors="replace") as f:
+ 1251:                     said = [ln.strip() for ln in f.read()[-20000:].splitlines()
+ 1252:                             if ln.strip() and not ln.startswith((" ", "\t", "Traceback"))]
+
+--- LINES 1257-1277 ---
+ 1257:             if gw_json("/health", timeout=3).get("status") == "ok":
+ 1258:                 return
+ 1259:         except (OSError, ValueError):
+ 1260:             pass
+ 1261:     raise RuntimeError("il server non risponde dopo %d minuti" % (limit_s // 60))
+ 1262: 
+ 1263: 
+ 1264: _switching = threading.Lock()
+ 1265: 
+ 1266: 
+ 1267: def switch_model(path, force=False, tier=None):
+ 1268:     """Restart the gateway on another model of this disk, the way it was started (its command,
+ 1269:     folder and environment) with --model changed; `tier` ram or gpu also turns the GPU off or
+ 1270:     on. A model that does not start brings the previous one back."""
+ 1271:     path = os.path.realpath(path)
+ 1272:     if not os.path.isdir(path):
+ 1273:         raise ValueError("cartella del modello non valida")
+ 1274:     if not _switching.acquire(blocking=False):
+ 1275:         raise RuntimeError("sto giÃ  cambiando modello: aspetta che finisca")
+ 1276:     try:
+ 1277:         # The current gateway and its health must belong to this admitted
+
+--- LINES 1302-1323 ---
+ 1302:     def go():
+ 1303:         try:
+ 1304:             import family_registry
+ 1305:             # what can fail before the old server stops: the user keeps a working model
+ 1306:             d = family_registry.resolve_model(path).descriptor
+ 1307:             binary = os.path.join(COLI_DIR, d.engine_artifact)
+ 1308:             if not os.path.exists(binary) and not os.path.exists(binary + ".exe"):
+ 1309:                 if not (os.path.exists(os.path.join(COLI_DIR, "Makefile")) and shutil.which("make")):
+ 1310:                     raise RuntimeError("manca il motore %s in %s" % (d.engine_artifact, COLI_DIR))
+ 1311:                 job.update(state="building", msg="compilo il motore %s (una volta sola)" % d.build_target)
+ 1312:                 r = subprocess.run(["make", "-j%d" % max(1, (os.cpu_count() or 2) // 2), d.build_target],
+ 1313:                                    cwd=COLI_DIR, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+ 1314:                 if r.returncode or not os.path.exists(binary):
+ 1315:                     raise RuntimeError("make %s non riuscito: %s" % (d.build_target, (r.stderr or r.stdout)[-300:]))
+ 1316:             if old and old["coli"]:
+ 1317:                 argv, cwd, env = serve_argv(old["argv"]), old["cwd"], dict(old["env"])
+ 1318:                 at = argv.index("serve") + 1
+ 1319:                 argv = argv[:at] + ["--model", path] + _without(argv[at:], ("--model",))
+ 1320:             else:
+ 1321:                 argv = [sys.executable, COLI, "serve", "--model", path,
+ 1322:                         "--host", CFG.host, "--port", str(CFG.port)]
+ 1323:                 cwd, env = COLI_DIR, dict(os.environ)
+
+--- LINES 1360-1380 ---
+ 1360:                 raise
+ 1361:             job.update(state="done", msg="in uso")
+ 1362:             _inst["at"] = 0
+ 1363:             _gw["at"] = 0
+ 1364:         except Exception as e:   # noqa: BLE001 - said on the page
+ 1365:             job.update(state="error", msg=str(e)[:400])
+ 1366:         finally:
+ 1367:             LIFE["switching"] = False
+ 1368:             _switching.release()
+ 1369:     try:
+ 1370:         threading.Thread(target=go, daemon=True).start()
+ 1371:     except BaseException as error:
+ 1372:         job.update(state="error", msg=str(error)[:400])
+ 1373:         _switching.release()
+ 1374:         raise
+ 1375:     return job
+ 1376: 
+ 1377: 
+ 1378: # ------------------------------------------------------------------ the API
+ 1379: def get(path, q):
+ 1380:     """(status, body) for GET /models/..."""
+
+--- LINES 1399-1429 ---
+ 1399:     return 404, {"error": "not found"}
+ 1400: 
+ 1401: 
+ 1402: def post(path, b):
+ 1403:     """(status, body) for POST /models/..."""
+ 1404:     if path == "/models/machine/measure":
+ 1405:         if not gw_idle():
+ 1406:             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
+ 1407:         return 200, refresh_machine(measure=True)
+ 1408:     if path == "/models/download":
+ 1409:         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
+ 1410:     if path == "/models/use":
+ 1411:         return 200, job_view(switch_model(b["path"], bool(b.get("force")), b.get("tier")))
+ 1412:     m = re.fullmatch(r"/models/jobs/([0-9a-f]+)/cancel", path)
+ 1413:     if m and m.group(1) in JOBS:
+ 1414:         JOBS[m.group(1)]["cancel"] = True
+ 1415:         return 200, {"ok": True}
+ 1416:     return 404, {"error": "not found"}
+ 1417: 
+ 1418: 
+ 1419: def handle(method, path, query, body):
+ 1420:     """one request, its errors as a status the page shows"""
+ 1421:     try:
+ 1422:         if method == "GET":
+ 1423:             return get(path, dict(urllib.parse.parse_qsl(query)))
+ 1424:         b = json.loads(body or b"{}")
+ 1425:         if not isinstance(b, dict):
+ 1426:             raise ValueError("a JSON object")
+ 1427:         return post(path, b)
+ 1428:     except (KeyError, ValueError) as e:
+ 1429:         return 400, {"error": str(e)[:400]}
+
+--- LINES 1446-1466 ---
+ 1446:                 catalog_geometry(e)
+ 1447:             except Exception:   # noqa: BLE001 - offline: the catalog's own sizes
+ 1448:                 pass
+ 1449: 
+ 1450: 
+ 1451: def background():
+ 1452:     try:
+ 1453:         refresh_machine()
+ 1454:     except Exception:   # noqa: BLE001
+ 1455:         pass
+ 1456:     threading.Thread(target=warm_geometry, daemon=True).start()
+ 1457:     while True:
+ 1458:         time.sleep(20)
+ 1459:         try:
+ 1460:             sample_measured()
+ 1461:             if not (MACHINE.get("bench") or {}).get("ram_bw_gbs"):
+ 1462:                 refresh_machine()
+ 1463:             else:                       # the cheap part: free RAM and disk
+ 1464:                 mem = setup_hw.detect_memory()
+ 1465:                 with _mlock:
+ 1466:                     MACHINE["ram_avail_gb"] = round((mem.get("available") or 0) / GB, 1)
+
+--- LINES 1468-1488 ---
+ 1468:         except Exception:   # noqa: BLE001 - the next round tries again
+ 1469:             pass
+ 1470: 
+ 1471: 
+ 1472: _started = []
+ 1473: 
+ 1474: 
+ 1475: def start(backend, models_dirs=(), state=None):
+ 1476:     if not _started:
+ 1477:         configure(backend, models_dirs, state)
+ 1478:         threading.Thread(target=background, daemon=True).start()
+ 1479:         _started.append(True)
+ 1480: 
+ 1481: 
+ 1482: class Handler(BaseHTTPRequestHandler):
+ 1483:     """alone on the engine's machine, for `coli ui --models-backend`: 127.0.0.1 only, a loopback
+ 1484:     Host, and on a POST the page's own header (no other site, no DNS rebinding)"""
+ 1485:     server_version = "colibri-models/1"
+ 1486: 
+ 1487:     def log_message(self, *a):
+ 1488:         pass
+
+========== SOURCE REVIEW: tools\gguf_import.py ==========
+SIZE: 122638
+TOTAL_LINES: 1985
+SHA256: DC07ED2C20371E252244982203893E8854E662B10B9D649D1C682077A3DCFF84
+MATCH_COUNT: 263
+
+--- LINES 2-74 ---
+    2: """Turn a GGUF model into a colibri model directory, without re-quantizing.
+    3: 
+    4: Two modes, both lossless (the ggml blocks are used or copied as they are):
+    5: 
+    6:   link  (default)  the directory holds config.json, tokenizer.json, the chat
+    7:                    template and gguf.json, which points at the GGUF where it
+    8:                    already is. No weight is copied: the engine reads the file
+    9:                    in place.
+   10:   copy             the same, plus model.colibri.gguf: every dense tensor copied
+   11:                    byte for byte, and each layer's routed experts re-laid out
+   12:                    one expert per 4 KiB-aligned slot, gate | up | down
+   13:                    contiguous, so an expert is ONE aligned read instead of
+   14:                    three scattered ones. The original metadata is copied
+   15:                    verbatim; colibri.* keys describe the new layout. Every
+   16:                    architecture with routed experts but qwen4exp (whose engine
+   17:                    reads its GGUF in place only).
+   18: 
+   19: Either way the directory is an ordinary colibri model: `coli chat`, `coli
+   20: serve`, `coli web` and the planner treat it like any other.
+   21: 
+   22: Supported architectures: qwen35moe (Qwen3.5 / Qwen3.6 MoE -> qwen36 engine), qwen35 (their
+   23: dense models -> qwen36 engine), qwen3moe (Qwen3 MoE, Qwen3-Coder -> qwen36 engine), qwen3 (the dense
+   24: Qwen3 -> qwen36 engine), flint (Flint -> qwen36 engine), muse-spark (Muse Spark Open -> qwen36
+   25: engine), lfm3 (LFM3-VL's text model -> qwen36 engine), qwen4exp (Qwen3.8-Flash-Next -> qwen38 engine), deepseek4 (DeepSeek V4
+   26: Flash -> deepseek_v4 engine), inkling (Inkling -> inkling engine), inkling2 (Inkling-2-Small and
+   27: unsloth's Inkling-2-Mini files -> inkling engine), inkling2_loop (Inkling-2-Mini as mainline llama.cpp
+   28: lays it out, unsloth's Mainline_Support files -> inkling engine), glm5-next (GLM-5.3-Flash ->
+   29: glm53 engine), glm-dsa (GLM-5.2 / GLM-5.3 -> colibri engine), mimo2 (MiMo-V2.6 -> mimo engine),
+   30: deepseek41 (DeepSeek V4.1 Flash, files with the config whole and the published K-quant and IQ ones ->
+   31: deepseek_v41 engine), olmoe (OLMoE -> olmoe engine). Qwen-Image-2.1's denoiser (unsloth's GGUFs, no
+   32: metadata: recognized by its tensors -> qwenimage engine), with a Qwen3-VL-8B-Instruct GGUF as its
+   33: text encoder (--text-encoder) and the VAE's safetensors (--vae).
+   34: 
+   35: Usage:
+   36:   python3 tools/gguf_import.py MODEL.gguf OUT_DIR [--mode link|copy]
+   37:   (MODEL may be the first part of a split model: NAME-00001-of-000NN.gguf)
+   38:   python3 tools/gguf_import.py qwen-image-2.1-Q4_K_M.gguf OUT_DIR \
+   39:           [--text-encoder Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf] [--vae qwen_image_2.1_vae_bf16.safetensors]
+   40: """
+   41: import argparse
+   42: import json
+   43: import math
+   44: import os
+   45: import re
+   46: import struct
+   47: import sys
+   48: from pathlib import Path
+   49: 
+   50: sys.path.insert(0, str(Path(__file__).resolve().parent))
+   51: from gguf_reader import GGUFReader, GGUFError  # noqa: E402
+   52: 
+   53: LAYOUT = "expert-packed-v1"
+   54: ALIGN = 4096
+   55: T_UINT32, T_STRING, T_ARRAY, T_UINT64 = 4, 8, 9, 10
+   56: GGML_I8 = 24
+   57: 
+   58: 
+   59: # ------------------------------------------------------------------ reading
+   60: def split_parts(path):
+   61:     """[path] or every part of a NAME-00001-of-000NN.gguf split, in order."""
+   62:     m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", str(path))
+   63:     if not m or int(m.group(2)) != 1:
+   64:         return [Path(path)]
+   65:     n = int(m.group(3))
+   66:     parts = [Path(f"{m.group(1)}-{i:05d}-of-{n:05d}.gguf") for i in range(1, n + 1)]
+   67:     missing = [str(p) for p in parts if not p.is_file()]
+   68:     if missing:
+   69:         sys.exit(f"split model is incomplete, missing: {', '.join(missing)}")
+   70:     return parts
+   71: 
+   72: 
+   73: def open_model(path, header_only=False):
+   74:     parts = split_parts(path)
+
+--- LINES 80-96 ---
+   80:             if t["name"] in tensors:
+   81:                 sys.exit(f"tensor {t['name']} appears in two parts")
+   82:             tensors[t["name"]] = dict(t, part=i)
+   83:     return parts, readers, meta, tensors
+   84: 
+   85: 
+   86: def kv_section(path):
+   87:     """Byte range of the metadata key/values in one GGUF file, plus the counts.
+   88:     Used to copy the metadata verbatim, types included."""
+   89:     with open(path, "rb") as f:
+   90:         head = f.read(24)
+   91:         if head[:4] != b"GGUF":
+   92:             sys.exit(f"{path}: not a GGUF file")
+   93:         version, n_t, n_kv = struct.unpack("<IQQ", head[4:24])
+   94:         pos = 24
+   95:         f.seek(pos)
+   96: 
+
+--- LINES 123-154 ---
+  123:             (t,) = struct.unpack("<I", rd(4))
+  124:             skip_value(t)
+  125:         end = pos
+  126:         f.seek(24)
+  127:         return f.read(end - 24), n_kv, version
+  128: 
+  129: 
+  130: # --------------------------------------------------------- architecture
+  131: def qwen35moe_config(meta, tensors, overrides=None):
+  132:     p = "qwen35moe."
+  133:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  134:     n_mtp = int(meta.get(p + "nextn_predict_layers", 0))
+  135:     layers = int(need("block_count")) - n_mtp
+  136:     interval = int(meta.get(p + "full_attention_interval", 4))
+  137:     head_dim = int(need("attention.key_length"))
+  138:     rope_n = int(meta.get(p + "rope.dimension_count", head_dim // 4))
+  139:     vh, kh = int(need("ssm.time_step_rank")), int(need("ssm.group_count"))
+  140:     inner = int(need("ssm.inner_size"))
+  141:     emb = tensors.get("token_embd.weight") or sys.exit("GGUF has no token_embd.weight")
+  142:     vocab = int(emb["dims"][1])
+  143:     theta = float(meta.get(p + "rope.freq_base", 10000000.0))
+  144:     cfg = {
+  145:         "model_type": "qwen3_5_moe_text",
+  146:         "architectures": ["Qwen3_5MoeForCausalLM"],
+  147:         "hidden_size": int(need("embedding_length")),
+  148:         "num_hidden_layers": layers,
+  149:         "num_attention_heads": int(need("attention.head_count")),
+  150:         # Ollama's converter writes head_count_kv per layer (0 on the DeltaNet layers): the attention layers' value
+  151:         "num_key_value_heads": max(int(v) for v in need("attention.head_count_kv")) if isinstance(need("attention.head_count_kv"), list) else int(need("attention.head_count_kv")),
+  152:         "head_dim": head_dim,
+  153:         "num_experts": int(need("expert_count")),
+  154:         "num_experts_per_tok": int(need("expert_used_count")),
+
+--- LINES 167-254 ---
+  167:         "layer_types": ["full_attention" if (i + 1) % interval == 0 else "linear_attention" for i in range(layers)],
+  168:         "full_attention_interval": interval,
+  169:         "tie_word_embeddings": False,
+  170:         "hidden_act": "silu",
+  171:     }
+  172:     return cfg, layers
+  173: 
+  174: 
+  175: def qwen35_config(meta, tensors, overrides=None):
+  176:     """A dense model of the Qwen3.5 family (llama.cpp's qwen35: Qwen3.5 0.8B to 27B, Qwen3.8 27B)
+  177:     as the qwen36 engine's config.json: the qwen35moe layout with an MLP instead of experts,
+  178:     and the embedding tied to the head when the file has no output.weight."""
+  179:     p = "qwen35."
+  180:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  181:     moe_like = {(("qwen35moe." + k[len(p):]) if k.startswith(p) else k): v for k, v in meta.items()}
+  182:     moe_like.setdefault("qwen35moe.expert_count", 1)
+  183:     moe_like.setdefault("qwen35moe.expert_used_count", 1)
+  184:     moe_like.setdefault("qwen35moe.expert_feed_forward_length", int(need("feed_forward_length")))
+  185:     cfg, layers = qwen35moe_config(moe_like, tensors, overrides)
+  186:     for k in ("num_experts", "num_experts_per_tok", "moe_intermediate_size", "shared_expert_intermediate_size"):
+  187:         cfg.pop(k, None)
+  188:     cfg.update({"model_type": "qwen3_5_text", "architectures": ["Qwen3_5ForCausalLM"],
+  189:                 "intermediate_size": int(need("feed_forward_length")),
+  190:                 "tie_word_embeddings": "output.weight" not in tensors})
+  191:     return cfg, layers
+  192: 
+  193: 
+  194: def qwen3moe_config(meta, tensors, overrides=None):
+  195:     """Qwen3 MoE (llama.cpp's qwen3moe: Qwen3-30B-A3B, Qwen3-Coder) as the qwen36 engine's
+  196:     config.json: every layer attention, no shared expert, no output gate, full rotary."""
+  197:     p = "qwen3moe."
+  198:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  199:     layers = int(need("block_count"))
+  200:     # written when the config names head_dim; else the width split over the heads
+  201:     head_dim = int(meta.get(p + "attention.key_length", int(need("embedding_length")) // int(need("attention.head_count"))))
+  202:     emb = tensors.get("token_embd.weight") or sys.exit("GGUF has no token_embd.weight")
+  203:     cfg = {
+  204:         "model_type": "qwen3_moe",
+  205:         "architectures": ["Qwen3MoeForCausalLM"],
+  206:         "hidden_size": int(need("embedding_length")),
+  207:         "num_hidden_layers": layers,
+  208:         "num_attention_heads": int(need("attention.head_count")),
+  209:         "num_key_value_heads": int(need("attention.head_count_kv")),
+  210:         "head_dim": head_dim,
+  211:         "num_experts": int(need("expert_count")),
+  212:         "num_experts_per_tok": int(need("expert_used_count")),
+  213:         "moe_intermediate_size": int(need("expert_feed_forward_length")),
+  214:         "intermediate_size": int(meta.get(p + "feed_forward_length", need("expert_feed_forward_length"))),
+  215:         "norm_topk_prob": True,
+  216:         "vocab_size": int(emb["dims"][1]),
+  217:         "rms_norm_eps": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-6)),
+  218:         "max_position_embeddings": int(meta.get(p + "context_length", 262144)),
+  219:         "rope_theta": float(meta.get(p + "rope.freq_base", 1000000.0)),
+  220:         "layer_types": ["full_attention"] * layers,
+  221:         "tie_word_embeddings": "output.weight" not in tensors,
+  222:         "hidden_act": "silu",
+  223:     }
+  224:     return cfg, layers
+  225: 
+  226: 
+  227: def qwen3_config(meta, tensors, overrides=None):
+  228:     """The dense Qwen3 (llama.cpp's qwen3: Qwen3 0.6B to 32B) as the qwen36 engine's config.json:
+  229:     qwen3moe's layers with one MLP of feed_forward_length each."""
+  230:     p = "qwen3."
+  231:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  232:     moe_like = {(("qwen3moe." + k[len(p):]) if k.startswith(p) else k): v for k, v in meta.items()}
+  233:     moe_like.setdefault("qwen3moe.expert_count", 1)
+  234:     moe_like.setdefault("qwen3moe.expert_used_count", 1)
+  235:     moe_like.setdefault("qwen3moe.expert_feed_forward_length", int(need("feed_forward_length")))
+  236:     cfg, layers = qwen3moe_config(moe_like, tensors, overrides)
+  237:     for k in ("num_experts", "num_experts_per_tok", "moe_intermediate_size", "norm_topk_prob"):
+  238:         cfg.pop(k, None)
+  239:     cfg.update({"model_type": "qwen3", "architectures": ["Qwen3ForCausalLM"],
+  240:                 "intermediate_size": int(need("feed_forward_length"))})
+  241:     return cfg, layers
+  242: 
+  243: 
+  244: def flint_config(meta, tensors, overrides=None):
+  245:     """Flint (llama.cpp's flint: RecursiveSI/flint) as the qwen36 engine's config.json, in the
+  246:     release's own form: qwen3moe's layers with a sink per head, sliding-window layers, layers
+  247:     without RoPE, dense layers in front and sigmoid routing beside an ungated shared expert."""
+  248:     p = "flint."
+  249:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  250:     layers = int(need("block_count"))
+  251:     head_dim = int(meta.get(p + "attention.key_length", int(need("embedding_length")) // int(need("attention.head_count"))))
+  252:     emb = tensors.get("token_embd.weight") or sys.exit("GGUF has no token_embd.weight")
+  253:     if int(meta.get(p + "expert_gating_func", 2)) != 2:
+  254:         sys.exit(f"GGUF {p}expert_gating_func {meta.get(p + 'expert_gating_func')}: Flint routes by sigmoid (2)")
+
+--- LINES 276-299 ---
+  276:         "vocab_size": int(emb["dims"][1]),
+  277:         "rms_norm_eps": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-6)),
+  278:         "max_position_embeddings": int(meta.get(p + "context_length", 262144)),
+  279:         "rope_theta": float(meta.get(p + "rope.freq_base", 10000.0)),
+  280:         "sliding_window": int(need("attention.sliding_window")),
+  281:         "layer_types": ["sliding_attention" if s_ else "full_attention" for s_ in sliding],
+  282:         "no_rope_layer_indices": [i for i, r in enumerate(rope) if not r],
+  283:         "softmax_type": "learnable",
+  284:         "tie_word_embeddings": "output.weight" not in tensors,
+  285:         "hidden_act": "silu",
+  286:     }
+  287:     return cfg, layers
+  288: 
+  289: 
+  290: def muse_config(meta, tensors, overrides=None):
+  291:     """Muse Spark (the GGUF arch muse-spark: meta-models/Muse-Spark-Open) as the qwen36 engine's
+  292:     config.json: the text model's keys, flat. The engine reads everything from the GGUF; this
+  293:     is what coli's planner, doctor and gateway read (the window, the experts, the KV)."""
+  294:     p = "muse-spark."
+  295:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  296:     layers = int(need("block_count"))
+  297:     emb = tensors.get("token_embd.weight") or sys.exit("GGUF has no token_embd.weight")
+  298:     if int(meta.get(p + "expert_gating_func", 2)) != 2:
+  299:         sys.exit(f"GGUF {p}expert_gating_func {meta.get(p + 'expert_gating_func')}: Muse Spark routes by sigmoid (2)")
+
+--- LINES 318-343 ---
+  318:         "rms_norm_eps": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-5)),
+  319:         "post_norm_eps": float(meta.get(p + "post_norm_epsilon", 1e-8)),
+  320:         "max_position_embeddings": int(meta.get(p + "context_length", 1048576)),
+  321:         "rope_theta": theta,
+  322:         "sliding_window": int(need("attention.sliding_window")),
+  323:         # the sliding layers take RoPE, the full ones none (the release's layer_rope_theta)
+  324:         "layer_types": ["sliding_attention" if s_ else "full_attention" for s_ in sliding],
+  325:         "layer_rope_theta": [theta if s_ else 0 for s_ in sliding],
+  326:         "output_multiplier": float(need("logit_scale")),
+  327:         "final_logit_softcapping": float(meta.get(p + "final_logit_softcapping", 0.0)),
+  328:         "tie_word_embeddings": "output.weight" not in tensors,
+  329:         "hidden_act": "silu",
+  330:     }
+  331:     return cfg, layers
+  332: 
+  333: 
+  334: def lfm3_config(meta, tensors, overrides=None):
+  335:     """LFM3 (the GGUF arch lfm3: LiquidAI/LFM3-VL's text model) as the qwen36 engine's config.json,
+  336:     in the checkpoint's text_config form. The engine reads everything from the GGUF; this is what
+  337:     coli's planner, doctor and gateway read (the layer kinds, the window, the conv's taps)."""
+  338:     p = "lfm3."
+  339:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  340:     layers = int(need("block_count"))
+  341:     emb = tensors.get("token_embd.weight") or sys.exit("GGUF has no token_embd.weight")
+  342:     kv = need("attention.head_count_kv")
+  343:     kv = list(kv) if isinstance(kv, (list, tuple)) else [int(kv)] * layers
+
+--- LINES 363-379 ---
+  363:         "conv_L_cache": int(need("shortconv.l_cache")),
+  364:         "sliding_window": int(need("attention.sliding_window")),
+  365:         "layer_types": kinds,
+  366:         # the full layers' partial rotation is in the file's rope_freqs, which the engine reads
+  367:         "rope_parameters": {
+  368:             "full_attention": {"rope_type": "default", "rope_theta": float(meta.get(p + "rope.freq_base", 1000000.0))},
+  369:             "sliding_attention": {"rope_type": "default", "rope_theta": float(meta.get(p + "rope.freq_base_swa", 10000.0))}},
+  370:         "use_sandwich_norm": True,
+  371:         "tie_word_embeddings": "output.weight" not in tensors,
+  372:         "hidden_act": "silu",
+  373:     }
+  374:     return cfg, layers
+  375: 
+  376: 
+  377: def deepseek4_config(meta, tensors, overrides=None):
+  378:     """DeepSeek V4 (llama.cpp's deepseek4: V4 Flash, Flash 0731, Pro) as the deepseek_v4 engine's
+  379:     config.json, the keys of the original checkpoint's (conversion/deepseek.py writes each from
+
+--- LINES 402-419 ---
+  402:         "topk_method": "noaux_tc",
+  403:         "hidden_size": int(need("embedding_length")),
+  404:         "num_hidden_layers": layers,
+  405:         "num_attention_heads": int(need("attention.head_count")),
+  406:         "num_key_value_heads": int(meta.get(p + "attention.head_count_kv", 1)),
+  407:         "head_dim": int(need("attention.key_length")),
+  408:         "q_lora_rank": int(need("attention.q_lora_rank")),
+  409:         "qk_rope_head_dim": int(need("rope.dimension_count")),
+  410:         "o_groups": int(need("attention.output_group_count")),
+  411:         "o_lora_rank": int(need("attention.output_lora_rank")),
+  412:         "sliding_window": int(need("attention.sliding_window")),
+  413:         "index_n_heads": int(need("attention.indexer.head_count")),
+  414:         "index_head_dim": int(need("attention.indexer.key_length")),
+  415:         "index_topk": int(need("attention.indexer.top_k")),
+  416:         "n_routed_experts": int(need("expert_count")),
+  417:         "num_experts_per_tok": int(need("expert_used_count")),
+  418:         "n_shared_experts": int(meta.get(p + "expert_shared_count", 1)),
+  419:         "moe_intermediate_size": int(need("expert_feed_forward_length")),
+
+--- LINES 664-680 ---
+  664:     if itypes is not None:
+  665:         text["indexer_types"] = ["full" if t else "shared" for t in itypes][:layers]
+  666:     return {"architectures": ["Glm5NextForConditionalGeneration"], "model_type": "glm5_next", "text_config": text}, layers
+  667: 
+  668: 
+  669: def glmdsa_shared(tensors, readers, layers):
+  670:     """Each layer's indexer as the model has it: its own ("full") where its weights are in the
+  671:     file and not the layer before's byte for byte. unsloth's GLM-5.3 files hold a shared layer's
+  672:     weights as a copy of the full layer's it reuses (zai-org's config: indexer_types, the full
+  673:     layers every index_topk_freq), and such a layer reuses that layer's selection ("shared")."""
+  674:     full = [f"blk.{i}.indexer.attn_q_b.weight" in tensors for i in range(layers)]
+  675:     if not readers:
+  676:         return full
+  677: 
+  678:     def blob(i):
+  679:         out = []
+  680:         for k in ("attn_k.weight", "proj.weight", "k_norm.weight"):
+
+--- LINES 690-706 ---
+  690:             full[i] = False
+  691:         prev = cur
+  692:     return full
+  693: 
+  694: 
+  695: def glmdsa_config(meta, tensors, overrides=None):
+  696:     """GLM-5.2 / GLM-5.3 (llama.cpp's glm-dsa) as the colibri engine's config.json, the shape
+  697:     of zai-org's (GlmMoeDsaForCausalLM). The NextN block counts in block_count only where the
+  698:     file holds it; a layer whose indexer weights are in the file, and not a copy of the layer
+  699:     before's (overrides["readers"] reads them: glmdsa_shared), indexes on its own ("full"), one
+  700:     without reuses the previous selection ("shared")."""
+  701:     p = "glm-dsa."
+  702:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+  703:     blocks = int(need("block_count"))
+  704:     nextn = int(meta.get(p + "nextn_predict_layers", 0))
+  705:     has_mtp = nextn > 0 and f"blk.{blocks - 1}.nextn.eh_proj.weight" in tensors
+  706:     layers = blocks - nextn if has_mtp else blocks
+
+--- LINES 727-743 ---
+  727:         "routed_scaling_factor": float(meta.get(p + "expert_weights_scale", 1.0)),
+  728:         "rms_norm_eps": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-5)),
+  729:         "rope_parameters": {"rope_type": "default", "rope_theta": float(meta.get(p + "rope.freq_base", 10000.0))},
+  730:         "max_position_embeddings": int(meta.get(p + "context_length", 202752)),
+  731:         "index_topk": int(need("attention.indexer.top_k")), "index_n_heads": int(need("attention.indexer.head_count")),
+  732:         "index_head_dim": int(need("attention.indexer.key_length")),
+  733:         "indexer_types": ["full" if f else "shared" for f in glmdsa_shared(tensors, (overrides or {}).get("readers"), layers)],
+  734:         "num_nextn_predict_layers": nextn if has_mtp else 0,
+  735:         "tie_word_embeddings": "output.weight" not in tensors,
+  736:         "bos_token_id": meta.get("tokenizer.ggml.bos_token_id"), "eos_token_id": meta.get("tokenizer.ggml.eos_token_id"),
+  737:     }
+  738:     return cfg, layers
+  739: 
+  740: 
+  741: def mistral_large4_config(meta, tensors, overrides=None):
+  742:     """Mistral-Large-4 (mistral-large4) as the colibri engine's config.json, the shape of
+  743:     Mistral's (MistralLarge4ForConditionalGeneration's text_config): GLM-5.2's DSA attention
+
+--- LINES 783-799 ---
+  783:             "attention_factor": 1.0},
+  784:         "max_position_embeddings": int(meta.get(p + "context_length", 1048576)),
+  785:         "index_topk": int(need("attention.indexer.top_k")), "index_n_heads": int(need("attention.indexer.head_count")),
+  786:         "index_head_dim": int(need("attention.indexer.key_length")),
+  787:         "indexer_types": ["full" if f else "shared" for f in full],
+  788:         "no_rope_layers": [1 if r else 0 for r in rope_on],
+  789:         "kv_source_layers": source,
+  790:         "final_logit_softcapping": float(meta.get(p + "final_logit_softcapping", 0.0)),
+  791:         "tie_word_embeddings": "output.weight" not in tensors,
+  792:         "bos_token_id": meta.get("tokenizer.ggml.bos_token_id"), "eos_token_id": meta.get("tokenizer.ggml.eos_token_id"),
+  793:     }
+  794:     return cfg, layers
+  795: 
+  796: 
+  797: def mimo2_config(meta, tensors, overrides=None):
+  798:     """MiMo-V2 (llama.cpp's mimo2) as the mimo engine's config.json, the shape of Xiaomi's
+  799:     (MiMoV2FlashForCausalLM): the layer kinds from the sliding-window pattern, the MoE layers
+
+--- LINES 835-851 ---
+  835:         "swa_rope_theta": float(meta.get(p + "rope.freq_base_swa", meta.get(p + "rope.freq_base", 10000.0))),
+  836:         "n_routed_experts": int(need("expert_count")), "num_experts_per_tok": int(need("expert_used_count")),
+  837:         "moe_intermediate_size": int(need("expert_feed_forward_length")),
+  838:         "n_group": 1, "topk_group": 1, "topk_method": "noaux_tc", "scoring_func": "sigmoid",
+  839:         "norm_topk_prob": bool(meta.get(p + "expert_weights_norm", True)),
+  840:         "routed_scaling_factor": float(meta.get(p + "expert_weights_scale", 1.0)),
+  841:         "layernorm_epsilon": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-6)),
+  842:         "max_position_embeddings": int(meta.get(p + "context_length", 262144)),
+  843:         "qkv_shards": 1, "tie_word_embeddings": "output.weight" not in tensors,
+  844:         "bos_token_id": meta.get("tokenizer.ggml.bos_token_id"), "eos_token_id": meta.get("tokenizer.ggml.eos_token_id"),
+  845:     }
+  846:     return cfg, layers
+  847: 
+  848: 
+  849: def deepseek41_meta_config(meta, tensors):
+  850:     """The published deepseek41 GGUFs (K-quant and IQ types) carry no config.json:
+  851:     the checkpoint's text_config from its keys (conversion writes each from one of them).
+
+--- LINES 864-885 ---
+  864:         "hidden_size": int(need("embedding_length")),
+  865:         "moe_intermediate_size": int(need("expert_feed_forward_length")),
+  866:         "num_hidden_layers": int(need("block_count")),
+  867:         "num_attention_heads": int(need("attention.head_count")),
+  868:         "num_key_value_heads": int(meta.get(p + "attention.head_count_kv", 1)),
+  869:         "head_dim": int(need("attention.key_length")),
+  870:         "qk_rope_head_dim": int(need("rope.dimension_count")),
+  871:         "q_lora_rank": int(need("attention.q_lora_rank")),
+  872:         "o_lora_rank": int(need("attention.output_lora_rank")),
+  873:         "o_groups": int(need("attention.output_group_count")),
+  874:         "hidden_act": "silu",
+  875:         "swiglu_limit": float(clamp[0]),
+  876:         "rms_norm_eps": float(need("attention.layer_norm_rms_epsilon")),
+  877:         "tie_word_embeddings": "output.weight" not in tensors,
+  878:         "max_position_embeddings": int(meta.get(p + "context_length", 1048576)),
+  879:         "rope_theta": float(meta.get(p + "rope.freq_base", 10000.0)),
+  880:         "rope_scaling": {
+  881:             "rope_type": meta.get(p + "rope.scaling.type", "yarn"),
+  882:             "factor": float(meta.get(p + "rope.scaling.factor", 1.0)),
+  883:             "beta_fast": int(meta.get(p + "rope.scaling.yarn_beta_fast", 32)),
+  884:             "beta_slow": int(meta.get(p + "rope.scaling.yarn_beta_slow", 1)),
+  885:             "original_max_position_embeddings": int(meta.get(p + "rope.scaling.original_context_length",
+
+--- LINES 1078-1105 ---
+ 1078:         "num_experts": int(need("expert_count")),
+ 1079:         "num_experts_per_tok": int(need("expert_used_count")),
+ 1080:         "intermediate_size": int(meta.get(p + "expert_feed_forward_length", need("feed_forward_length"))),
+ 1081:         "norm_topk_prob": bool(meta.get(p + "expert_weights_norm", False)),
+ 1082:         "vocab_size": int(emb["dims"][1]),
+ 1083:         "rms_norm_eps": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-5)),
+ 1084:         "max_position_embeddings": int(meta.get(p + "context_length", 4096)),
+ 1085:         "rope_theta": float(meta.get(p + "rope.freq_base", 10000.0)),
+ 1086:         "tie_word_embeddings": "output.weight" not in tensors,
+ 1087:         "hidden_act": "silu",
+ 1088:         "bos_token_id": meta.get("tokenizer.ggml.bos_token_id"), "eos_token_id": meta.get("tokenizer.ggml.eos_token_id"),
+ 1089:     }
+ 1090:     return cfg, layers
+ 1091: 
+ 1092: 
+ 1093: def qwen4exp_config(meta, tensors, overrides=None):
+ 1094:     """Qwen3.8-Flash-Next (llama.cpp's qwen4exp) as the qwen38 engine's config.json. The
+ 1095:     PLE table is one tensor here (per_layer_token_embd), so split_ngram_parts is 1; its
+ 1096:     hash constants stay in the GGUF metadata, where the engine reads them."""
+ 1097:     p = "qwen4exp."
+ 1098:     overrides = overrides or {}
+ 1099:     need = lambda k: meta[p + k] if (p + k) in meta else sys.exit(f"GGUF metadata lacks {p + k}")
+ 1100:     n_mtp = int(meta.get(p + "nextn_predict_layers", 0))
+ 1101:     layers = int(need("block_count")) - n_mtp
+ 1102:     head_dim = int(need("attention.key_length"))
+ 1103:     rope_n = int(meta.get(p + "rope.dimension_count", head_dim))
+ 1104:     vh, kh = int(need("ssm.time_step_rank")), int(need("ssm.group_count"))
+ 1105:     inner = int(need("ssm.inner_size"))
+
+--- LINES 1121-1138 ---
+ 1121:     kproj = tensors.get(f"blk.{attn[0]}.indexer.k_proj.weight") if attn else None
+ 1122:     if kproj is None:
+ 1123:         sys.exit("GGUF has no indexer k_proj")
+ 1124:     ple_layers = list(meta.get(p + "ple.layers", []))
+ 1125:     ngram, per = int(need("ple.ngram_size")), int(need("ple.heads_per_ngram"))
+ 1126:     row = int(need("embedding_length_per_layer_input"))
+ 1127:     theta = float(meta.get(p + "rope.freq_base", 10000000.0))
+ 1128:     cfg = {
+ 1129:         "model_type": "qwen4_exp_text",
+ 1130:         "architectures": ["Qwen4ExpForCausalLM"],
+ 1131:         "hidden_size": int(need("embedding_length")),
+ 1132:         "num_hidden_layers": layers,
+ 1133:         "vocab_size": int(emb["dims"][1]),
+ 1134:         "max_position_embeddings": int(meta.get(p + "context_length", 262144)),
+ 1135:         "eos_token_id": int(meta.get(p + "ple.eos_token_id", meta.get("tokenizer.ggml.eos_token_id", -1))),
+ 1136:         "rms_norm_eps": float(meta.get(p + "attention.layer_norm_rms_epsilon", 1e-6)),
+ 1137:         "rope_parameters": {"rope_type": "default", "rope_theta": theta, "partial_rotary_factor": rope_n / head_dim},
+ 1138:         "partial_rotary_factor": rope_n / head_dim,
+
+--- LINES 1159-1203 ---
+ 1159:         "layer_types": ["linear_attention" if r else "full_attention" for r in recurrent],
+ 1160:         "ple_layer_ids": [int(i) + 1 for i in ple_layers],
+ 1161:         "ngram_size": ngram,
+ 1162:         "heads_per_ngram": per,
+ 1163:         "ple_conv_kernel_size": int(need("ple.conv_kernel")),
+ 1164:         "ple_embed_dim": row * (ngram - 1) * per,
+ 1165:         "split_ngram_parts": 1,
+ 1166:         "hidden_act": "silu",
+ 1167:         "output_gate_type": "sigmoid",
+ 1168:         "attention_bias": False,
+ 1169:         "tie_word_embeddings": False,
+ 1170:     }
+ 1171:     return cfg, layers
+ 1172: 
+ 1173: 
+ 1174: COPY_UNREAD = {"qwen4exp"}   # their engine does not read the colibri container (copy mode)
+ 1175: ARCHES = {"qwen35moe": qwen35moe_config, "qwen35": qwen35_config, "qwen3moe": qwen3moe_config, "qwen3": qwen3_config, "flint": flint_config, "muse-spark": muse_config, "lfm3": lfm3_config, "deepseek4": deepseek4_config, "inkling": inkling_config, "inkling2": inkling2_config, "inkling2_loop": inkling2_loop_config, "glm5-next": glm5next_config, "glm-dsa": glmdsa_config, "mistral-large4": mistral_large4_config, "mimo2": mimo2_config, "deepseek41": deepseek41_config, "kimi-k3": kimik3_config, "olmoe": olmoe_config, "qwen4exp": qwen4exp_config}
+ 1176: 
+ 1177: # unsloth ships Qwen3.8-Flash-Next's MTP head apart, in an MTP/ folder of the repository:
+ 1178: # shared-* borrow token_embd and output from the model (the engine always does), the
+ 1179: # others carry copies. Their README recommends shared-Q8_0.
+ 1180: MTP_PREFERENCE = ("shared-Q8_0", "Q8_0", "shared-Q4_K_M", "Q4_K_M", "shared-BF16", "BF16")
+ 1181: 
+ 1182: 
+ 1183: def mtp_candidates(src):
+ 1184:     """mtp-*.gguf next to the model: its folder, the parent, an MTP/ folder in either; best first."""
+ 1185:     seen, found = set(), []
+ 1186:     for d in (src.parent, src.parent / "MTP", src.parent.parent, src.parent.parent / "MTP"):
+ 1187:         for f in sorted(d.glob("mtp-*.gguf")) if d.is_dir() else ():
+ 1188:             if f.resolve() not in seen:
+ 1189:                 seen.add(f.resolve()); found.append(f)
+ 1190:     rank = lambda f: next((i for i, tag in enumerate(MTP_PREFERENCE) if f.name.endswith(f"-{tag}.gguf")), len(MTP_PREFERENCE))
+ 1191:     return sorted(found, key=rank)
+ 1192: 
+ 1193: 
+ 1194: def mtp_head_ok(path, meta, layers):
+ 1195:     """'' when path is an MTP head for this model (the model's architecture, qwen4exp, qwen35 or qwen35moe,
+ 1196:     one nextn layer at blk.<layers>), else why not."""
+ 1197:     arch = meta.get("general.architecture")
+ 1198:     p = f"{arch}."
+ 1199:     try:
+ 1200:         r = GGUFReader(str(path))
+ 1201:     except (GGUFError, OSError) as e:
+ 1202:         return str(e)
+ 1203:     try:
+
+--- LINES 1246-1277 ---
+ 1246:           "projection_hidden_dim": int((shapes.get("mm.up.weight") or shapes["mm.1.weight"])[1]),
+ 1247:           "hidden_size": int(meta["clip.vision.embedding_length"]),
+ 1248:           "num_hidden_layers": int(meta["clip.vision.block_count"]),
+ 1249:           "num_attention_heads": int(meta["clip.vision.attention.head_count"]),
+ 1250:           "intermediate_size": int(meta["clip.vision.feed_forward_length"]),
+ 1251:           # the table [D, G, G] in ggml's order, or [D, G * G] (Inkling-2-Mini's mmproj)
+ 1252:           "posemb_grid_size": int(pos[-1]) if len(pos) == 3 else math.isqrt(int(pos[-1])),
+ 1253:           "layer_norm_eps": float("%.7g" % float(meta.get("clip.vision.attention.layer_norm_epsilon", 1e-5)))}   # f32's 1e-5
+ 1254:     cfg_path = Path(out_dir) / "config.json"
+ 1255:     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+ 1256:     cfg["vision_config"] = vc
+ 1257:     cfg_path.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+ 1258: 
+ 1259: 
+ 1260: def write_pixtral_preprocessor(out_dir, mmproj):
+ 1261:     """preprocessor_config.json for tools/mistral_image.py, from the mmproj's own numbers."""
+ 1262:     with GGUFReader(mmproj) as r:
+ 1263:         meta = r.metadata
+ 1264:     conf = {"patch_size": int(meta["clip.vision.patch_size"]),
+ 1265:             "spatial_merge_size": int(meta.get("clip.vision.spatial_merge_size", 2)),
+ 1266:             "longest_edge": int(meta["clip.vision.image_size"]),
+ 1267:             "image_mean": [float(v) for v in meta["clip.vision.image_mean"]],
+ 1268:             "image_std": [float(v) for v in meta["clip.vision.image_std"]]}
+ 1269:     (Path(out_dir) / "preprocessor_config.json").write_text(json.dumps(conf, indent=1), encoding="utf-8")
+ 1270: 
+ 1271: 
+ 1272: def mmproj_of(path, arch):
+ 1273:     """Whether path is an mmproj this arch's engine reads: (True, '') or (False, why)."""
+ 1274:     try:
+ 1275:         with GGUFReader(path) as r:
+ 1276:             meta = r.metadata
+ 1277:     except (OSError, GGUFError) as problem:
+
+--- LINES 1296-1313 ---
+ 1296: 
+ 1297: 
+ 1298: def dspark_candidates(src):
+ 1299:     """dspark-*.gguf next to the model, to name (main links one only with --mtp): its folder, the
+ 1300:     parent, a dspark/ folder in either; Q8_0 first."""
+ 1301:     seen, found = set(), []
+ 1302:     for d in (src.parent, src.parent / "dspark", src.parent.parent, src.parent.parent / "dspark"):
+ 1303:         for f in sorted(d.glob("dspark-*.gguf")) if d.is_dir() else ():
+ 1304:             if f.resolve() not in seen:
+ 1305:                 seen.add(f.resolve()); found.append(f)
+ 1306:     rank = lambda f: next((i for i, tag in enumerate(DSPARK_PREFERENCE) if f.name.endswith(f"-{tag}.gguf")), len(DSPARK_PREFERENCE))
+ 1307:     return sorted(found, key=rank)
+ 1308: 
+ 1309: 
+ 1310: def dspark_head(path, meta):
+ 1311:     """(the text_config keys of DeepSeek V4.1's DSpark head, '') when path is one for this
+ 1312:     deepseek41 model (arch dflash: its stages as blk.<s>, its own tensors beside them), else
+ 1313:     (None, why not). The draft's noise token and Markov rank are the model's keys."""
+
+--- LINES 1316-1357 ---
+ 1316:     except (GGUFError, OSError) as e:
+ 1317:         return None, str(e)
+ 1318:     try:
+ 1319:         hm, t = r.metadata, {x["name"]: x for x in r.tensors}
+ 1320:         if hm.get("general.architecture") != "dflash":
+ 1321:             return None, f"architecture {hm.get('general.architecture')!r}, not dflash"
+ 1322:         p, q = "dflash.", "deepseek41."
+ 1323:         for k in ("embedding_length", "attention.head_count", "attention.key_length", "attention.q_lora_rank",
+ 1324:                   "attention.output_lora_rank", "attention.output_group_count", "attention.sliding_window",
+ 1325:                   "expert_feed_forward_length", "hyper_connection.count"):
+ 1326:             if int(hm.get(p + k, -1)) != int(meta.get(q + k, -2)):
+ 1327:                 return None, f"{k} {hm.get(p + k)} does not match the model's {meta.get(q + k)}"
+ 1328:         for k, mk in (("expert_count", "dspark.expert_count"), ("expert_used_count", "dspark.expert_used_count"),
+ 1329:                       ("block_size", "dspark.block_size")):
+ 1330:             if mk and q + mk in meta and int(hm.get(p + k, -1)) != int(meta[q + mk]):
+ 1331:                 return None, f"{k} {hm.get(p + k)} does not match the model's dspark.{k.split('.')[-1]} {meta[q + mk]}"
+ 1332:         targets = [int(x) for x in hm.get(p + "target_layers") or []]
+ 1333:         if q + "dspark.target_layers" in meta and targets != [int(x) for x in meta[q + "dspark.target_layers"]]:
+ 1334:             return None, "its target layers are not the model's"
+ 1335:         stages = int(hm.get(p + "block_count", 0))
+ 1336:         if stages < 1 or not targets or (q + "dspark.noise_token_id") not in meta:
+ 1337:             return None, "no stages, no target layers, or the model has no dspark.noise_token_id"
+ 1338:         need = ["fc.weight", "enc.output_norm.weight", "output_norm.weight", "conf_proj.weight",
+ 1339:                 "markov_w1.weight", "markov_w2.weight"] + [f"blk.{s}.ffn_gate_exps.weight" for s in range(stages)]
+ 1340:         if any(n not in t for n in need):
+ 1341:             return None, f"no {next(n for n in need if n not in t)}"
+ 1342:         if int(t["fc.weight"]["dims"][0]) != len(targets) * int(meta[q + "embedding_length"]):
+ 1343:             return None, "fc.weight does not read its target layers"
+ 1344:         rank = int(t["markov_w1.weight"]["dims"][0])
+ 1345:         if q + "dspark.markov_rank" in meta and rank != int(meta[q + "dspark.markov_rank"]):
+ 1346:             return None, f"a Markov rank of {rank}, the model's {meta[q + 'dspark.markov_rank']}"
+ 1347:         return {"n_mtp_layers": stages, "dspark_block_size": int(hm[p + "block_size"]),
+ 1348:                 "dspark_noise_token_id": int(meta[q + "dspark.noise_token_id"]),
+ 1349:                 "dspark_target_layer_ids": targets, "dspark_markov_rank": rank,
+ 1350:                 "dspark_n_routed_experts": int(hm[p + "expert_count"]),
+ 1351:                 "dspark_n_activated_experts": int(hm[p + "expert_used_count"])}, ""
+ 1352:     finally:
+ 1353:         r.close()
+ 1354: 
+ 1355: 
+ 1356: # ------------------------------------------------------------- tokenizer
+ 1357: # The pre-tokenizer of a GGUF tokenizer, by llama.cpp's name for it (tokenizer.ggml.pre ->
+
+--- LINES 1453-1469 ---
+ 1453:             eos.append(int(i))
+ 1454:     for extra in ("<|endoftext|>", "<|im_end|>"):
+ 1455:         if extra in toks and toks.index(extra) not in eos:
+ 1456:             eos.append(toks.index(extra))
+ 1457:     gen = {"eos_token_id": eos, "bos_token_id": ids["bos"], "pad_token_id": ids["padding"]}
+ 1458:     return tok, tcfg, gen
+ 1459: 
+ 1460: 
+ 1461: # ------------------------------------------------------------ copy mode
+ 1462: def write_packed(parts, readers, meta, tensors, layers, out_path):
+ 1463:     n_exp = None
+ 1464:     kinds = ("gate", "up", "down")
+ 1465:     per_layer = []   # (tensors, bytes per expert, stride) of a layer with routed experts, else None
+ 1466:     for L in range(layers):
+ 1467:         ts = [tensors.get(f"blk.{L}.ffn_{k}_exps.weight") for k in kinds]
+ 1468:         if all(t is None for t in ts):   # a dense layer: nothing to pack
+ 1469:             per_layer.append(None)
+
+--- LINES 1473-1489 ---
+ 1473:         e = int(ts[0]["dims"][2])
+ 1474:         if n_exp and e != n_exp:
+ 1475:             sys.exit(f"layer {L}: {e} experts, the layers before {n_exp}")
+ 1476:         n_exp = n_exp or e
+ 1477:         eb = [t["nbytes"] // e for t in ts]
+ 1478:         stride = (sum(eb) + ALIGN - 1) // ALIGN * ALIGN
+ 1479:         per_layer.append((ts, eb, stride))
+ 1480:     if not n_exp:
+ 1481:         sys.exit("--mode copy: this model has no routed experts to pack; --mode link reads it in place")
+ 1482:     expert_names = {f"blk.{L}.ffn_{k}_exps.weight" for L, pl in enumerate(per_layer) if pl for k in kinds}
+ 1483:     dense = [t for n, t in tensors.items() if n not in expert_names]
+ 1484: 
+ 1485:     kv, n_kv, _ = kv_section(parts[0])
+ 1486:     extra = []
+ 1487: 
+ 1488:     def kv_str(k, v):
+ 1489:         kb, vb = k.encode(), v.encode()
+
+--- LINES 1529-1984 ---
+ 1529:     base = 24 + len(kv) + sum(len(e) for e in extra) + len(info_bytes())
+ 1530:     pad_key = b"colibri.pad"
+ 1531:     fixed = 8 + len(pad_key) + 4 + 8
+ 1532:     padlen = (-(base + fixed)) % ALIGN
+ 1533:     extra.append(kv_str("colibri.pad", " " * padlen))
+ 1534:     header = b"GGUF" + struct.pack("<IQQ", 3, len(infos), n_kv + len(extra)) + kv + b"".join(extra) + info_bytes()
+ 1535:     assert len(header) % ALIGN == 0, len(header)
+ 1536: 
+ 1537:     tmp = Path(str(out_path) + ".tmp")
+ 1538:     with open(tmp, "wb") as out:
+ 1539:         out.write(header)
+ 1540:         data0 = len(header)
+ 1541:         fds = [open(p, "rb") for p in parts]
+ 1542:         def copy(part, src, n, dst):
+ 1543:             out.seek(dst); f = fds[part]; f.seek(src)
+ 1544:             while n:
+ 1545:                 chunk = f.read(min(n, 64 << 20))
+ 1546:                 if not chunk:
+ 1547:                     sys.exit("source GGUF ended early")
+ 1548:                 out.write(chunk); n -= len(chunk)
+ 1549:         done = 0
+ 1550:         for t, o in zip(dense, offsets):
+ 1551:             copy(t["part"], t["abs_offset"], t["nbytes"], data0 + o)
+ 1552:         for j, (L, (ts, eb, stride)) in enumerate(packed):
+ 1553:             o = offsets[len(dense) + j]
+ 1554:             for e in range(n_exp):
+ 1555:                 slot = data0 + o + e * stride; inner = 0
+ 1556:                 for t, b in zip(ts, eb):
+ 1557:                     copy(t["part"], t["abs_offset"] + e * b, b, slot + inner); inner += b
+ 1558:             done += 1
+ 1559:             print(f"\r  experts repacked: layer {done}/{len(packed)}", end="", flush=True)
+ 1560:         out.truncate(data0 + total)
+ 1561:         for f in fds: f.close()
+ 1562:     print()
+ 1563:     os.replace(tmp, out_path)
+ 1564:     return data0 + total
+ 1565: 
+ 1566: 
+ 1567: # ------------------------------------------------------------- Qwen-Image-2.1
+ 1568: # unsloth's Qwen-Image-2.1 denoisers (unsloth/Qwen-Image-2.1-GGUF and its Turbo) carry no
+ 1569: # metadata at all: the file is recognized by its tensors (the checkpoint's names under
+ 1570: # "model.diffusion_model.", each block's gate and proj fused in one img_mlp.gate_up). The
+ 1571: # folder written around it is the diffusers pipeline's (model_index.json, each part's config),
+ 1572: # the denoiser read from the GGUF in place (transformer/gguf.json, st_gguf.h's qwen_image map),
+ 1573: # the text encoder from a Qwen3-VL-8B-Instruct GGUF (text_encoder/gguf.json, the qwen3vl map;
+ 1574: # its language model is Qwen-Image-2.1's text encoder byte for byte) or from an official
+ 1575: # checkpoint's folder, the VAE copied from its safetensors file or read from an official folder.
+ 1576: QIMG_PREFIX = "model.diffusion_model."
+ 1577: # Qwen/Qwen-Image-2.1-Turbo's model_index.json: the eight sigmas it was distilled on
+ 1578: QIMG_TURBO_SIGMAS = [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568]
+ 1579: QIMG_SCHED = {"_class_name": "FlowMatchEulerDiscreteScheduler", "base_image_seq_len": 256, "base_shift": 0.5,
+ 1580:               "invert_sigmas": False, "max_image_seq_len": 8192, "max_shift": 0.9, "num_train_timesteps": 1000,
+ 1581:               "shift": 1.0, "shift_terminal": 0.02, "stochastic_sampling": False, "time_shift_type": "exponential",
+ 1582:               "use_beta_sigmas": False, "use_dynamic_shifting": True, "use_exponential_sigmas": False,
+ 1583:               "use_karras_sigmas": False}
+ 1584: QIMG_SCHED_TURBO = dict(QIMG_SCHED, shift_terminal=None, use_dynamic_shifting=False)
+ 1585: QIMG_VAE = {"_class_name": "AutoencoderKLQwenImage21", "attn_scales": [], "base_dim": 96, "decoder_base_dim": 144,
+ 1586:             "dim_mult": [1, 2, 4, 8, 8], "dropout": 0.0, "in_channels": 4, "is_residual": True,
+ 1587:             "latents_mean": [0.5126, 0.7721, -0.0631, 1.3506, -0.7855, -2.1025, -0.3458, 1.3722, 1.8873, -1.7177,
+ 1588:                              -0.651, 0.2732, 0.7562, -0.6163, -1.0277, 3.8363, 2.021, 0.0472, 0.932, 2.0087, 2.4954,
+ 1589:                              -0.1391, -1.4249, 1.8464, -0.5236, 1.2826, 3.7046, -1.3035, 2.7286, -1.4518, -1.9036,
+ 1590:                              -1.9955, -0.0342, -1.0265, -0.7636, 3.0555, 0.0746, -3.0751, -0.1076, 1.7376, -1.0914,
+ 1591:                              -1.9435, -0.2784, -1.368, 0.4809, -0.4433, 0.3764, 0.5729, -2.0595, 1.096, -1.326,
+ 1592:                              -2.0211, -5.0179, 0.5275, 4.0162, 1.8505, 0.3026, 1.9373, 1.4937, 0.2632, 0.5547,
+ 1593:                              -1.7121, -0.1562, 0.0304],
+ 1594:             "latents_std": [3.2001, 3.2936, 3.4321, 3.0091, 3.1061, 4.0379, 4.0705, 3.791, 3.0785, 3.65, 3.9308,
+ 1595:                             3.0904, 2.8778, 3.7675, 3.732, 5.0756, 3.2864, 4.0397, 3.1317, 4.0443, 2.9249, 3.9454,
+ 1596:                             3.0988, 4.2489, 3.4896, 3.8513, 3.9323, 3.4719, 3.7498, 4.283, 3.5694, 4.2467, 3.9037,
+ 1597:                             3.2947, 5.077, 3.5075, 3.27, 3.4767, 2.8063, 5.1125, 3.5327, 4.7833, 3.1286, 4.1819,
+ 1598:                             3.8527, 3.8312, 3.5605, 4.3875, 3.9624, 4.0168, 3.5643, 4.055, 5.5614, 4.2963, 4.408,
+ 1599:                             3.4959, 3.8747, 3.7608, 3.5735, 3.149, 3.7662, 3.6746, 3.4563, 3.8161],
+ 1600:             "num_res_blocks": 2, "out_channels": 4, "patch_size": None, "scale_factor_spatial": 16,
+ 1601:             "scale_factor_temporal": 8, "temperal_downsample": [False, True, True, True], "z_dim": 64}
+ 1602: QIMG_PIPELINE = {"_class_name": "QwenImage21Pipeline", "processor": ["transformers", "Qwen3VLProcessor"],
+ 1603:                  "scheduler": ["diffusers", "FlowMatchEulerDiscreteScheduler"],
+ 1604:                  "text_encoder": ["transformers", "Qwen3VLForConditionalGeneration"],
+ 1605:                  "transformer": ["diffusers", "QwenImage21Transformer2DModel"],
+ 1606:                  "vae": ["diffusers", "AutoencoderKLQwenImage21"]}
+ 1607: # Qwen-Image-2.1's processor/tokenizer.json: Qwen2's split (digits one at a time) and NFC
+ 1608: QWEN2_PRE = {"type": "Sequence", "pretokenizers": [
+ 1609:     {"type": "Split", "pattern": {"Regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+"
+ 1610:                                            "[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},
+ 1611:      "behavior": "Isolated", "invert": False},
+ 1612:     {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False}]}
+ 1613: QIMG_TE_PREFERENCE = ("UD-Q4_K_XL", "Q4_K_M", "UD-Q5_K_XL", "Q5_K_M", "Q6_K", "UD-Q6_K_XL", "Q8_0", "BF16")
+ 1614: 
+ 1615: 
+ 1616: def qimg_name(name):
+ 1617:     return name[len(QIMG_PREFIX):] if name.startswith(QIMG_PREFIX) else name
+ 1618: 
+ 1619: 
+ 1620: def qwen_image_blocks(tensors):
+ 1621:     """The block count when the tensors are Qwen-Image-2.1's denoiser (unsloth's names, or the
+ 1622:     checkpoint's), else 0."""
+ 1623:     names = {qimg_name(n) for n in tensors}
+ 1624:     if not {"img_in.weight", "txt_in.text_norm.weight", "proj_out.weight", "modulation.1.weight"} <= names:
+ 1625:         return 0
+ 1626:     blocks = {int(m.group(1)) for n in names if (m := re.match(r"transformer_blocks\.(\d+)\.", n))}
+ 1627:     return len(blocks) if blocks and blocks == set(range(len(blocks))) else 0
+ 1628: 
+ 1629: 
+ 1630: def qwen_image_dit_config(tensors):
+ 1631:     """transformer/config.json from the tensors' shapes: the official checkpoint's values, the
+ 1632:     shapes the engine checks (dit_config) checked here first."""
+ 1633:     t = {qimg_name(n): v for n, v in tensors.items()}
+ 1634: 
+ 1635:     def shape(n):   # rows first, as safetensors
+ 1636:         if n not in t:
+ 1637:             sys.exit(f"denoiser GGUF: no tensor {n}")
+ 1638:         return list(reversed(t[n]["dims"]))
+ 1639:     layers = qwen_image_blocks(tensors)
+ 1640:     dim, in_ch = shape("img_in.weight")
+ 1641:     hd = shape("transformer_blocks.0.attn.norm_q.weight")[0]
+ 1642:     ctx = shape("txt_in.in_layer.weight")[1]
+ 1643:     out_ch = shape("proj_out.weight")[0]
+ 1644:     gu = "transformer_blocks.0.img_mlp.gate_up.weight"
+ 1645:     mlp2 = shape(gu)[0] if gu in t else 2 * shape("transformer_blocks.0.img_mlp.gate_layer.weight")[0]
+ 1646:     # the three RoPE axes (16, 56, 56) fill a head of 128: what the checkpoint was trained with
+ 1647:     if hd != 128 or dim % hd or mlp2 % (2 * dim) or out_ch != in_ch:
+ 1648:         sys.exit(f"denoiser GGUF: dim {dim}, head {hd}, mlp {mlp2 // 2}, channels {in_ch}/{out_ch}: "
+ 1649:                  f"not Qwen-Image-2.1's shapes")
+ 1650:     for n in ("transformer_blocks.0.attn.to_q.weight", "modulation.1.weight"):
+ 1651:         if shape(n)[-1] != dim:
+ 1652:             sys.exit(f"denoiser GGUF: {n} is {shape(n)}, the model's width is {dim}")
+ 1653:     return {"_class_name": "QwenImage21Transformer2DModel", "attention_head_dim": hd, "axes_dims_rope": [16, 56, 56],
+ 1654:             "causal_condition": True, "context_in_dim": ctx, "eps": 1e-06, "in_channels": in_ch,
+ 1655:             "mlp_ratio": mlp2 // (2 * dim), "num_attention_heads": dim // hd, "num_layers": layers,
+ 1656:             "out_channels": out_ch, "patch_size": 1}
+ 1657: 
+ 1658: 
+ 1659: def qwen3vl_text_encoder(path, width):
+ 1660:     """(config.json, tokenizer.json, tokenizer_config.json) of a Qwen3-VL GGUF as Qwen-Image's
+ 1661:     text encoder, or exit saying why it is not one. width: the denoiser's context_in_dim."""
+ 1662:     try:
+ 1663:         with GGUFReader(str(path), header_only=bool(os.environ.get("GGUF_CHECK"))) as r:
+ 1664:             meta, names = r.metadata, {t["name"]: t for t in r.tensors}
+ 1665:     except (GGUFError, OSError) as e:
+ 1666:         sys.exit(f"--text-encoder {path}: {e}")
+ 1667:     if meta.get("general.architecture") != "qwen3vl":
+ 1668:         sys.exit(f"--text-encoder {path}: architecture {meta.get('general.architecture')!r}, not qwen3vl "
+ 1669:                  f"(Qwen3-VL-8B-Instruct's GGUF, unsloth/Qwen3-VL-8B-Instruct-GGUF)")
+ 1670:     p = "qwen3vl."
+ 1671:     try:
+ 1672:         hidden, layers = int(meta[p + "embedding_length"]), int(meta[p + "block_count"])
+ 1673:         heads, kv = int(meta[p + "attention.head_count"]), int(meta[p + "attention.head_count_kv"])
+ 1674:         hd = int(meta.get(p + "attention.key_length", hidden // heads))
+ 1675:         ff, theta = int(meta[p + "feed_forward_length"]), float(meta[p + "rope.freq_base"])
+ 1676:         eps = float(meta[p + "attention.layer_norm_rms_epsilon"])
+ 1677:     except KeyError as e:
+ 1678:         sys.exit(f"--text-encoder {path}: no {e.args[0]} in its metadata")
+ 1679:     if hidden != width:
+ 1680:         sys.exit(f"--text-encoder {path}: {hidden} wide, the denoiser reads {width} (Qwen3-VL-8B-Instruct)")
+ 1681:     emb = names.get("token_embd.weight")
+ 1682:     if not emb or "blk.0.attn_q.weight" not in names:
+ 1683:         sys.exit(f"--text-encoder {path}: no token_embd.weight / blk.0.attn_q.weight")
+ 1684:     vocab = int(emb["dims"][1])
+ 1685:     text = {"model_type": "qwen3_vl_text", "hidden_size": hidden, "num_hidden_layers": layers,
+ 1686:             "num_attention_heads": heads, "num_key_value_heads": kv, "head_dim": hd, "intermediate_size": ff,
+ 1687:             "vocab_size": vocab, "rms_norm_eps": float(f"{eps:.6g}"), "rope_theta": theta, "hidden_act": "silu"}
+ 1688:     cfg = {"architectures": ["Qwen3VLForConditionalGeneration"], "model_type": "qwen3_vl", "text_config": text}
+ 1689:     tok, tcfg, _ = tokenizer_files(meta)
+ 1690:     tok["normalizer"] = {"type": "NFC"}
+ 1691:     tok["pre_tokenizer"] = QWEN2_PRE
+ 1692:     tok["decoder"] = {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": False, "use_regex": False}
+ 1693:     tok["model"].update(continuing_subword_prefix="", end_of_word_suffix="", ignore_merges=False)
+ 1694:     return cfg, tok, tcfg
+ 1695: 
+ 1696: 
+ 1697: def qwen_image_te_candidates(src):
+ 1698:     """Qwen3-VL-8B-Instruct GGUFs next to the denoiser (its folder, then the parent), best first."""
+ 1699:     seen, found = set(), []
+ 1700:     for d in (src.parent, src.parent.parent):
+ 1701:         for f in sorted(d.glob("*.gguf")) if d.is_dir() else ():
+ 1702:             if re.search(r"qwen3-vl-8b", f.name, re.I) and not f.name.lower().startswith("mmproj") and f.resolve() not in seen:
+ 1703:                 seen.add(f.resolve()); found.append(f)
+ 1704:     rank = lambda f: next((i for i, tag in enumerate(QIMG_TE_PREFERENCE) if f.name.endswith(f"-{tag}.gguf")), len(QIMG_TE_PREFERENCE))
+ 1705:     return sorted(found, key=rank)
+ 1706: 
+ 1707: 
+ 1708: def qwen_image_vae_file(path):
+ 1709:     """'' when path is the VAE as diffusers names it (unsloth/Qwen-Image-2.1-FP8's
+ 1710:     qwen_image_2.1_vae_bf16.safetensors, the official checkpoint's vae/), else why not."""
+ 1711:     try:
+ 1712:         with open(path, "rb") as f:
+ 1713:             n = struct.unpack("<Q", f.read(8))[0]
+ 1714:             if n > 1 << 26:
+ 1715:                 return "not a safetensors file"
+ 1716:             head = json.loads(f.read(n))
+ 1717:     except (OSError, ValueError, struct.error) as e:
+ 1718:         return str(e)
+ 1719:     if "decoder.conv_in.weight" in head and "post_quant_conv.weight" in head:
+ 1720:         z = head["post_quant_conv.weight"]["shape"][0]
+ 1721:         return "" if z == 64 else f"z_dim {z}, not 64"
+ 1722:     if "decoder.conv1.weight" in head:
+ 1723:         return ("ComfyUI's layout of the VAE (Comfy-Org); this engine reads the diffusers one: "
+ 1724:                 "vae/qwen_image_2.1_vae_bf16.safetensors from unsloth/Qwen-Image-2.1-FP8")
+ 1725:     return "not Qwen-Image-2.1's VAE"
+ 1726: 
+ 1727: 
+ 1728: def qwen_image_vae_candidates(src):
+ 1729:     found = []
+ 1730:     for d in (src.parent, src.parent / "vae", src.parent.parent, src.parent.parent / "vae"):
+ 1731:         for f in sorted(d.glob("*.safetensors")) if d.is_dir() else ():
+ 1732:             if "vae" in f.name.lower() or d.name == "vae":
+ 1733:                 found.append(f)
+ 1734:     return found
+ 1735: 
+ 1736: 
+ 1737: def qwen_image_official(path):
+ 1738:     """An official Qwen-Image-2.1 (or Turbo) diffusers folder: path, or None."""
+ 1739:     p = Path(path)
+ 1740:     try:
+ 1741:         idx = json.loads((p / "model_index.json").read_text(encoding="utf-8"))
+ 1742:     except (OSError, ValueError):
+ 1743:         return None
+ 1744:     return p if isinstance(idx, dict) and idx.get("_class_name") == "QwenImage21Pipeline" and not (p / "gguf.json").exists() else None
+ 1745: 
+ 1746: 
+ 1747: def import_qwen_image(args, src, parts, tensors):
+ 1748:     layers = qwen_image_blocks(tensors)
+ 1749:     dit = qwen_image_dit_config(tensors)
+ 1750:     variant = args.variant if args.variant != "auto" else ("turbo" if "turbo" in src.name.lower() else "base")
+ 1751:     out = args.out
+ 1752:     if args.mode == "copy":
+ 1753:         sys.exit("--mode copy: the image engine reads its GGUFs in place; --mode link (lossless, no copy) is the way")
+ 1754:     for sub in ("transformer", "scheduler"):
+ 1755:         (out / sub).mkdir(parents=True, exist_ok=True)
+ 1756:     index = dict(QIMG_PIPELINE)
+ 1757:     parts_map, notes = {}, {}
+ 1758:     # the text encoder: a Qwen3-VL GGUF (given, or found next to the denoiser), or an official folder
+ 1759:     te = args.text_encoder
+ 1760:     official = None
+ 1761:     if te is None:
+ 1762:         te = next(iter(qwen_image_te_candidates(src)), None)
+ 1763:     if te is not None and Path(te).is_dir():
+ 1764:         official = qwen_image_official(te) or qwen_image_official(Path(te).parent)
+ 1765:         if not official:
+ 1766:             sys.exit(f"--text-encoder {te}: a folder must be an official Qwen-Image-2.1 checkpoint "
+ 1767:                      f"(model_index.json, text_encoder/, processor/)")
+ 1768:         parts_map["text_encoder"] = str((official / "text_encoder").resolve())
+ 1769:         tok_dir = official / "processor" if (official / "processor" / "tokenizer.json").is_file() else official / "tokenizer"
+ 1770:         parts_map["processor"] = str(tok_dir.resolve())
+ 1771:         notes["text_encoder"] = str(official.resolve())
+ 1772:     elif te is not None:
+ 1773:         cfg, tok, tcfg = qwen3vl_text_encoder(te, dit["context_in_dim"])
+ 1774:         (out / "text_encoder").mkdir(exist_ok=True)
+ 1775:         (out / "processor").mkdir(exist_ok=True)
+ 1776:         (out / "text_encoder" / "config.json").write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+ 1777:         (out / "text_encoder" / "gguf.json").write_text(json.dumps(
+ 1778:             {"format": "colibri-gguf-v1", "gguf": str(Path(te).resolve()), "mode": "link", "arch": "qwen3vl", "parts": 1,
+ 1779:              "size": Path(te).stat().st_size}, indent=1), encoding="utf-8")
+ 1780:         (out / "processor" / "tokenizer.json").write_text(json.dumps(tok, ensure_ascii=False), encoding="utf-8")
+ 1781:         (out / "processor" / "tokenizer_config.json").write_text(json.dumps(tcfg, ensure_ascii=False, indent=1), encoding="utf-8")
+ 1782:         notes["text_encoder"] = str(Path(te).resolve())
+ 1783:     else:
+ 1784:         sys.exit("no text encoder: pass --text-encoder with a Qwen3-VL-8B-Instruct GGUF (unsloth/Qwen3-VL-8B-Instruct-GGUF, "
+ 1785:                  "the denoiser's README names Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf) or an official Qwen-Image-2.1 folder; "
+ 1786:                  "one next to the denoiser is found by itself")
+ 1787:     # the VAE: a safetensors file (copied: 0.7 GB), or an official folder's vae/
+ 1788:     vae = args.vae
+ 1789:     if vae is None and official:
+ 1790:         vae = official
+ 1791:     if vae is None:
+ 1792:         for cand in qwen_image_vae_candidates(src):
+ 1793:             if not qwen_image_vae_file(cand):
+ 1794:                 vae = cand; break
+ 1795:     if vae is not None and Path(vae).is_dir():
+ 1796:         o = qwen_image_official(vae)
+ 1797:         vd = (o / "vae") if o else Path(vae)
+ 1798:         if not (vd / "config.json").is_file():
+ 1799:             sys.exit(f"--vae {vae}: no vae/config.json (an official Qwen-Image-2.1 folder, or its vae/)")
+ 1800:         parts_map["vae"] = str(vd.resolve())
+ 1801:         notes["vae"] = str(vd.resolve())
+ 1802:     elif vae is not None:
+ 1803:         why = qwen_image_vae_file(vae)
+ 1804:         if why:
+ 1805:             sys.exit(f"--vae {vae}: {why}")
+ 1806:         (out / "vae").mkdir(exist_ok=True)
+ 1807:         dst = out / "vae" / "diffusion_pytorch_model.safetensors"
+ 1808:         if dst.exists() or dst.is_symlink():
+ 1809:             dst.unlink()
+ 1810:         try:
+ 1811:             os.link(vae, dst)   # the same drive: no copy
+ 1812:         except OSError:
+ 1813:             import shutil
+ 1814:             shutil.copyfile(vae, dst)
+ 1815:         (out / "vae" / "config.json").write_text(json.dumps(QIMG_VAE, indent=1), encoding="utf-8")
+ 1816:         notes["vae"] = str(Path(vae).resolve())
+ 1817:     else:
+ 1818:         sys.exit("no VAE: pass --vae with vae/qwen_image_2.1_vae_bf16.safetensors from unsloth/Qwen-Image-2.1-FP8 "
+ 1819:                  "(the denoiser's README) or an official Qwen-Image-2.1 folder; one next to the denoiser is found by itself")
+ 1820:     (out / "transformer" / "config.json").write_text(json.dumps(dit, indent=1), encoding="utf-8")
+ 1821:     (out / "transformer" / "gguf.json").write_text(json.dumps(
+ 1822:         {"format": "colibri-gguf-v1", "gguf": str(src), "mode": "link", "arch": "qwen_image", "parts": len(parts),
+ 1823:          "size": sum(p.stat().st_size for p in parts)}, indent=1), encoding="utf-8")
+ 1824:     (out / "scheduler" / "scheduler_config.json").write_text(
+ 1825:         json.dumps(QIMG_SCHED_TURBO if variant == "turbo" else QIMG_SCHED, indent=1), encoding="utf-8")
+ 1826:     if variant == "turbo":
+ 1827:         index["sample_sigmas"] = QIMG_TURBO_SIGMAS
+ 1828:     if parts_map:
+ 1829:         index["colibri_parts"] = parts_map
+ 1830:     index["colibri_gguf"] = {"arch": "qwen_image", "mode": "link", "source": str(src), "variant": variant,
+ 1831:                              "name": "Qwen-Image-2.1" + ("-Turbo" if variant == "turbo" else ""),
+ 1832:                              "license": "Qwen Research License: non-commercial use", **notes}
+ 1833:     (out / "model_index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+ 1834:     types = sorted({tensors[n]["type_name"] for n in tensors})
+ 1835:     print(f"colibri model directory ready: {out}  (Qwen-Image-2.1{' Turbo' if variant == 'turbo' else ''}, "
+ 1836:           f"{layers} blocks, {', '.join(types)}, mode link)")
+ 1837:     print(f"  text encoder: {notes['text_encoder']}")
+ 1838:     print(f"  VAE: {notes['vae']}")
+ 1839:     if variant == "turbo":
+ 1840:         print("  Turbo: its 8-step schedule at 8 steps (the default); other step counts take the scheduler's linear one")
+ 1841:     elif "turbo" not in src.name.lower() and args.variant == "auto":
+ 1842:         print("  the base model's schedule (a Turbo denoiser's file name says turbo; --variant turbo when it does not)")
+ 1843: 
+ 1844: 
+ 1845: def model_name(meta):
+ 1846:     """What the file calls the model, {"name": "Qwen3-0.6B", "size": "0.6B"} from general.name
+ 1847:     (else basename and size label), {} without either: the banner and the API id of a model
+ 1848:     no colibri variant names (family_registry.display_for, default_model_id)."""
+ 1849:     name = meta.get("general.name")
+ 1850:     if not isinstance(name, str) or not name.strip():
+ 1851:         name = "-".join(str(meta[k]) for k in ("general.basename", "general.size_label") if meta.get(k))
+ 1852:     if not name.strip():
+ 1853:         return {}
+ 1854:     out = {"name": name.strip()}
+ 1855:     if isinstance(meta.get("general.size_label"), str):
+ 1856:         out["size"] = meta["general.size_label"]
+ 1857:     return out
+ 1858: 
+ 1859: 
+ 1860: def main():
+ 1861:     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ 1862:     ap.add_argument("gguf", type=Path)
+ 1863:     ap.add_argument("out", type=Path)
+ 1864:     ap.add_argument("--mode", choices=("link", "copy"), default="link")
+ 1865:     ap.add_argument("--mtp", type=Path, default=None,
+ 1866:                     help="qwen4exp: the MTP head's GGUF (mtp-*.gguf), unset one next to the model (its folder, "
+ 1867:                          "the parent, an MTP/ folder in either; shared-Q8_0 first); deepseek41: the DSpark head's "
+ 1868:                          "(dspark-*.gguf, arch dflash), which drafts only when named")
+ 1869:     ap.add_argument("--no-mtp", action="store_true", help="qwen4exp, deepseek41: no draft head, plain decoding")
+ 1870:     ap.add_argument("--mmproj", type=Path, default=None,
+ 1871:                     help="lfm3, mistral-large4, inkling2: the vision tower's GGUF (mmproj-*.gguf), unset one next to the model (its folder, "
+ 1872:                          "then the parent; BF16 and F16 first)")
+ 1873:     ap.add_argument("--no-mmproj", action="store_true", help="lfm3, mistral-large4, inkling2: text only, no vision tower linked")
+ 1874:     ap.add_argument("--text-encoder", type=Path, default=None,
+ 1875:                     help="Qwen-Image: the text encoder, a Qwen3-VL-8B-Instruct GGUF or an official Qwen-Image-2.1 folder; "
+ 1876:                          "unset, a Qwen3-VL-8B GGUF next to the denoiser (its folder, then the parent; UD-Q4_K_XL first)")
+ 1877:     ap.add_argument("--vae", type=Path, default=None,
+ 1878:                     help="Qwen-Image: the VAE, qwen_image_2.1_vae_bf16.safetensors (unsloth/Qwen-Image-2.1-FP8) or an "
+ 1879:                          "official Qwen-Image-2.1 folder; unset, one next to the denoiser")
+ 1880:     ap.add_argument("--variant", choices=("auto", "base", "turbo"), default="auto",
+ 1881:                     help="Qwen-Image: the denoiser's schedule; auto reads the file name (turbo: Qwen-Image-2.1-Turbo's 8 steps)")
+ 1882:     ap.add_argument("--indexer-compress-ratio", type=int, default=0,
+ 1883:                     help="qwen4exp: when the GGUF's attention.compress_ratios are all 0 (a converter "
+ 1884:                          "that read the layers as qwen_sparse_attention)")
+ 1885:     args = ap.parse_args()
+ 1886:     src = args.gguf.resolve()
+ 1887:     # GGUF_CHECK=1: the file is a header fetched by tools/gguf_header.py, the folder is for the
+ 1888:     # engine's check of it (no tensor is read)
+ 1889:     parts, readers, meta, tensors = open_model(src, header_only=bool(os.environ.get("GGUF_CHECK")))
+ 1890:     arch = meta.get("general.architecture")
+ 1891:     if arch in (None, "qwen_image") and qwen_image_blocks(tensors):
+ 1892:         for r in readers:
+ 1893:             r.close()
+ 1894:         args.out = args.out.resolve()
+ 1895:         return import_qwen_image(args, src, parts, tensors)
+ 1896:     if arch == "qwen3vl":
+ 1897:         sys.exit("qwen3vl: Qwen3-VL's language model is read here as Qwen-Image-2.1's text encoder: import the "
+ 1898:                  "Qwen-Image denoiser GGUF with --text-encoder pointing at this file")
+ 1899:     if arch not in ARCHES:
+ 1900:         sys.exit(f"architecture {arch!r} is not supported yet (supported: {', '.join(ARCHES)})")
+ 1901:     if args.mode == "copy" and arch in COPY_UNREAD:
+ 1902:         sys.exit(f"--mode copy: the {arch} engine reads its GGUF in place only; --mode link (lossless, no copy) is the way")
+ 1903:     cfg, layers = ARCHES[arch](meta, tensors, {"indexer_compress_ratio": args.indexer_compress_ratio,
+ 1904:                                                "readers": None if os.environ.get("GGUF_CHECK") else readers})
+ 1905:     mtp_file, mtp_where = None, None
+ 1906:     if arch in ("qwen4exp", "qwen35", "qwen35moe") and not args.no_mtp:
+ 1907:         if f"blk.{layers}.nextn.eh_proj.weight" in tensors:
+ 1908:             mtp_where = "in the model's GGUF"
+ 1909:         else:
+ 1910:             for cand in ([args.mtp] if args.mtp else mtp_candidates(src)):
+ 1911:                 why = mtp_head_ok(cand, meta, layers)
+ 1912:                 if not why:
+ 1913:                     mtp_file = cand.resolve(); mtp_where = str(mtp_file); break
+ 1914:                 if args.mtp:
+ 1915:                     sys.exit(f"--mtp {cand}: {why}")
+ 1916:                 print(f"  {cand.name}: not this model's MTP head ({why})")
+ 1917:         if mtp_where and arch == "qwen4exp":   # the head drafts; the engine reads the rest of it from the GGUF
+ 1918:             cfg["mtp_num_hidden_layers"] = 1
+ 1919:             cfg["mtp"] = {"layer_types": ["full_attention"], "rope_theta": cfg["rope_parameters"]["rope_theta"]}
+ 1920:             cfg["mtp_use_dedicated_embeddings"] = False
+ 1921:     # DeepSeek V4.1's DSpark head drafts only when --mtp names it: on UD-IQ1_S with the Q8_0
+ 1922:     # head (an RTX PRO 4000, 62 GB of RAM) 22-33% of the drafts were accepted and decode
+ 1923:     # went from 5.0-5.3 tok/s to 4.3-4.6 (docs/gguf.md). A head next to the model is named.
+ 1924:     dspark_file = None
+ 1925:     if arch == "deepseek41" and not args.no_mtp and not any(n.startswith("mtp.") for n in tensors):
+ 1926:         text = cfg.get("text_config", cfg)
+ 1927:         if args.mtp:
+ 1928:             keys, why = dspark_head(args.mtp, meta)
+ 1929:             if not keys:
+ 1930:                 sys.exit(f"--mtp {args.mtp}: {why}")
+ 1931:             dspark_file = args.mtp.resolve(); mtp_where = str(dspark_file)
+ 1932:             text.update(keys)
+ 1933:         else:
+ 1934:             mtp_where = next((f"none linked; {c} is this model's, --mtp links it (measured slower on "
+ 1935:                               f"UD-IQ1_S, docs/gguf.md)" for c in dspark_candidates(src) if dspark_head(c, meta)[0]), None)
+ 1936:     tok, tcfg, gen = tokenizer_files(meta)
+ 1937:     args.out.mkdir(parents=True, exist_ok=True)
+ 1938:     cfg["colibri_gguf"] = {"arch": arch, "mode": args.mode, "source": str(src), **model_name(meta)}
+ 1939:     for name, obj in (("config.json", cfg), ("tokenizer.json", tok), ("tokenizer_config.json", tcfg),
+ 1940:                       ("generation_config.json", gen)):
+ 1941:         (args.out / name).write_text(json.dumps(obj, ensure_ascii=False, indent=1 if name != "tokenizer.json" else None),
+ 1942:                                      encoding="utf-8")
+ 1943:     if arch == "deepseek41" and (engram := deepseek41_engram(meta, cfg)):
+ 1944:         (args.out / "dsv41_engram.json").write_text(json.dumps(engram), encoding="utf-8")
+ 1945:     target = src
+ 1946:     if args.mode == "copy":
+ 1947:         target = args.out / "model.colibri.gguf"
+ 1948:         size = write_packed(parts, readers, meta, tensors, layers, target)
+ 1949:         print(f"  wrote {target} ({size / 1e9:.2f} GB, experts packed one per {ALIGN}-byte-aligned slot)")
+ 1950:     link = {"format": "colibri-gguf-v1", "gguf": str(target) if args.mode == "link" else target.name,
+ 1951:             "mode": args.mode, "arch": arch, "parts": len(parts),
+ 1952:             "size": sum(p.stat().st_size for p in parts) if args.mode == "link" else target.stat().st_size}
+ 1953:     if mtp_file:
+ 1954:         link["mtp"] = str(mtp_file)
+ 1955:     if dspark_file:
+ 1956:         link["dspark"] = str(dspark_file)
+ 1957:     if arch in MMPROJ_PROJECTORS and not args.no_mmproj:   # a vision tower of its own file
+ 1958:         if args.mmproj:
+ 1959:             ok, why = mmproj_of(args.mmproj, arch)
+ 1960:             if not ok:
+ 1961:                 sys.exit(f"--mmproj {args.mmproj}: {why}")
+ 1962:             link["mmproj"] = str(args.mmproj.resolve())
+ 1963:         else:
+ 1964:             link_to = next((c for c in mmproj_candidates(src) if mmproj_of(c, arch)[0]), None)
+ 1965:             if link_to:
+ 1966:                 link["mmproj"] = str(link_to.resolve())
+ 1967:         print(f"  vision tower: {link.get('mmproj', 'none found next to the model (--mmproj names one): text only')}")
+ 1968:         if link.get("mmproj") and MMPROJ_PROJECTORS[arch] == "pixtral":
+ 1969:             write_pixtral_preprocessor(args.out, link["mmproj"])
+ 1970:         if link.get("mmproj") and arch in ("inkling2", "inkling2_loop"):
+ 1971:             write_inkling2_vision_config(args.out, link["mmproj"])
+ 1972:     (args.out / "gguf.json").write_text(json.dumps(link, indent=1), encoding="utf-8")
+ 1973:     for r in readers:
+ 1974:         r.close()
+ 1975:     print(f"colibri model directory ready: {args.out}  ({arch}, {layers} layers, mode {args.mode})")
+ 1976:     if arch in ("qwen4exp", "qwen35", "qwen35moe", "deepseek41"):
+ 1977:         head = "DSpark head" if arch == "deepseek41" else "MTP head"
+ 1978:         print(f"  {head}: {mtp_where or ('off (--no-mtp)' if args.no_mtp else 'none found: decoding without drafts (--mtp names one)')}")
+ 1979: 
+ 1980: 
+ 1981: if __name__ == "__main__":
+ 1982:     try:
+ 1983:         main()
+ 1984:     except GGUFError as e:
+
+========== SOURCE REVIEW: tools\gguf_link.py ==========
+SIZE: 1695
+TOTAL_LINES: 43
+SHA256: 9B82B36828D8564E9E4F4A593FC16C7639ECBE3FAC63240D425EA886FBB2DB8B
+MATCH_COUNT: 5
+
+--- LINES 1-14 ---
+    1: #!/usr/bin/env python3
+    2: """A catalog GGUF the setup downloaded, imported where it lies: `gguf_link.py MODEL_DIR`.
+    3: 
+    4: The setup's post-download step for the catalog's GGUF entries (setup_catalog.py, post_install):
+    5: the model's GGUF in MODEL_DIR (or a folder of it, split models from their first part) through
+    6: gguf_import.py in link mode, with MODEL_DIR as the output, so config.json, the tokenizer and
+    7: gguf.json sit next to the files they point at. The importer finds the vision tower (mmproj-*.gguf)
+    8: and an MTP head (mtp-*.gguf) next to the model on its own.
+    9: """
+   10: import re
+   11: import subprocess
+   12: import sys
+   13: from pathlib import Path
+   14: 
+
+--- LINES 26-43 ---
+   26:         if part and part.group(1) != "00001":
+   27:             continue
+   28:         found.append(path)
+   29:     if len(found) != 1:
+   30:         sys.exit(f"{folder}: {'no model GGUF' if not found else 'more than one model GGUF: ' + ', '.join(p.name for p in found)}")
+   31:     return found[0]
+   32: 
+   33: 
+   34: def main(argv):
+   35:     if len(argv) != 2:
+   36:         sys.exit("usage: gguf_link.py MODEL_DIR")
+   37:     folder = Path(argv[1]).resolve()
+   38:     gguf = model_gguf(folder)
+   39:     return subprocess.call([sys.executable, str(HERE / "gguf_import.py"), str(gguf), str(folder), "--mode", "link"])
+   40: 
+   41: 
+   42: if __name__ == "__main__":
+   43:     sys.exit(main(sys.argv))
+
+========== SOURCE REVIEW: setup_flow.py ==========
+SIZE: 123785
+TOTAL_LINES: 2554
+SHA256: B6A4F93465D4BA99BAA8E63E7B823C9579FD7F5600EC3785FCBDCFDEFBB40AAC
+MATCH_COUNT: 22
+
+--- LINES 217-232 ---
+  217:     found = {int(n) for n in re.findall(r"^\s*compute_(\d+)[a-z]?\s*$", text or "", re.M)}
+  218:     return sorted(found) or None
+  219: 
+  220: 
+  221: def cuda_toolkit(nvcc):
+  222:     """What this nvcc is and builds for: {"cuda_version": "13.0" or None,
+  223:     "cuda_archs": [75, 80, ...] or None (then the release table answers)}."""
+  224:     version = parse_nvcc_version(setup_hw._run([nvcc, "--version"], timeout=30))
+  225:     archs = parse_nvcc_arch_list(setup_hw._run([nvcc, "--list-gpu-arch"], timeout=30))
+  226:     return {"cuda_version": f"{version[0]}.{version[1]}" if version else None,
+  227:             "cuda_archs": archs}
+  228: 
+  229: 
+  230: def _version_tuple(text):
+  231:     match = re.match(r"^\s*(\d+)\.(\d+)", str(text or ""))
+  232:     return (int(match.group(1)), int(match.group(2))) if match else None
+
+--- LINES 281-313 ---
+  281:     """Whether the compiler the build would use finds <vulkan/vulkan.h> on its own include
+  282:     path: a Nix shell's headers sit in the store, named by NIX_CFLAGS_COMPILE (the gcc
+  283:     wrapper reads it), others by CPATH or C_INCLUDE_PATH; the build sees them the same way
+  284:     (#2122). Only the preprocessor runs, on one line."""
+  285:     if not cc:
+  286:         return False
+  287:     try:
+  288:         r = subprocess.run([cc, "-E", "-x", "c", "-", "-o", os.devnull], input="#include <vulkan/vulkan.h>\n",
+  289:                            capture_output=True, text=True, timeout=30)
+  290:         return r.returncode == 0
+  291:     except (OSError, subprocess.SubprocessError):
+  292:         return False
+  293: 
+  294: 
+  295: def _cc_lacks_static_openmp(cc):
+  296:     """True when `cc` is a gcc that has no libgomp.a to link -fopenmp -static with.
+  297: 
+  298:     MSYS2's gcc 16 no longer pulls its OpenMP runtime in (#1900): the archive lives in
+  299:     mingw-w64-ucrt-x86_64-libgomp, and without it the Windows link stops on a bare
+  300:     "cannot find -lgomp" (#2612). gcc answers -print-file-name with the bare name when it
+  301:     cannot find the file. Any other outcome (no gcc, a timeout, an odd answer) says
+  302:     nothing, so it counts as "not missing" and never blocks a build that might work."""
+  303:     try:
+  304:         r = subprocess.run([cc, "-print-file-name=libgomp.a"], capture_output=True,
+  305:                            text=True, timeout=30, stdin=subprocess.DEVNULL)
+  306:     except (OSError, subprocess.SubprocessError):
+  307:         return False
+  308:     return r.returncode == 0 and r.stdout.strip() == "libgomp.a"
+  309: 
+  310: 
+  311: def gnu_make():
+  312:     """GNU make's path, or None. On the BSDs `make` is BSD make, which cannot read the
+  313:     Makefile here, and GNU make is `gmake` (the gmake package)."""
+
+--- LINES 867-895 ---
+  867: 
+  868: def build_log_name(backend):
+  869:     """One log per backend (logs/build-cuda.log, ...): when a failed CUDA build
+  870:     falls back to Vulkan, the CUDA log is still there to read."""
+  871:     return f"build-{backend}"
+  872: 
+  873: 
+  874: def build_engine(family, backend, tc, out=print, make_args=(), update=False):
+  875:     """make the engine; `update` for one already here (refresh_engine), where make
+  876:     redoes only what changed since it was built."""
+  877:     cmd, cwd, env = make_command(family, backend, tc, make_args)
+  878:     shown = [a for a in cmd if a == family.build_target or re.match(r"^[A-Z_]+=", a)]
+  879:     log_file = log_path(build_log_name(backend))
+  880:     if update:
+  881:         out(f"  updating: make {' '.join(shown)}  (only what changed since the last build; "
+  882:             f"log: {log_file})")
+  883:     else:
+  884:         out(f"  building: make {' '.join(shown)}  (a few minutes; log: {log_file})")
+  885:     write_state("build", engine=family.engine_artifact, backend=backend)
+  886:     with open(_ensure_log(build_log_name(backend)), "w", encoding="utf-8", errors="replace") as log:
+  887:         process = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+  888:                                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+  889:         tail = []
+  890:         for line in process.stdout:
+  891:             log.write(line)
+  892:             tail = (tail + [line.rstrip()])[-25:]
+  893:         process.wait()
+  894:     path = engine_path(HERE, family)
+  895:     if process.returncode != 0 or not os.path.exists(path):
+
+--- LINES 980-994 ---
+  980:                 tf.extract(member, dest, **extra)
+  981:     for name in os.listdir(dest):
+  982:         path = os.path.join(dest, name)
+  983:         if os.path.isfile(path) and os.name == "posix" and "." not in name:
+  984:             os.chmod(path, 0o755)
+  985: 
+  986: 
+  987: def _download_asset(release, name, folder):
+  988:     """Download one asset of `release` (find_release) into `folder`, checked against
+  989:     the release's SHA256SUMS.txt when it has one. Returns the file's path."""
+  990:     url = release["assets"].get(name)
+  991:     if not url:
+  992:         raise SetupError(f"release {release['tag']} has no {name}")
+  993:     sums = {}
+  994:     if release["assets"].get("SHA256SUMS.txt"):
+
+--- LINES 1583-1613 ---
+ 1583:     env = dict(cfg.get("env") or {})
+ 1584:     env.update(os.environ)          # what the user sets explicitly wins
+ 1585:     env["PYTHONUNBUFFERED"] = "1"
+ 1586:     if not background:
+ 1587:         print_urls(cfg, out, ui)
+ 1588:         out("  stop: press Ctrl+C here (or close this window)\n")
+ 1589:         sys.stdout.flush()      # ours before the server's, when the output is a file
+ 1590:         process = subprocess.Popen(cmd, env=env)
+ 1591:         note_foreground_start(process.pid, cmd)
+ 1592:         try:
+ 1593:             return process.wait()
+ 1594:         except KeyboardInterrupt:
+ 1595:             # The server got the same Ctrl+C and drains its engine; give it the
+ 1596:             # time `coli stop` gives, rather than killing it mid-save.
+ 1597:             try:
+ 1598:                 return process.wait(timeout=35)
+ 1599:             except (subprocess.TimeoutExpired, KeyboardInterrupt):
+ 1600:                 process.terminate()
+ 1601:                 return 130
+ 1602:     log = _ensure_log("serve")
+ 1603:     handle = open(log, "a", encoding="utf-8", errors="replace")
+ 1604:     handle.write(f"\n--- start {time.strftime('%Y-%m-%d %H:%M:%S')}: {' '.join(cmd)}\n")
+ 1605:     handle.flush()
+ 1606:     kwargs = {"stdin": subprocess.DEVNULL, "stdout": handle, "stderr": subprocess.STDOUT, "env": env}
+ 1607:     if sys.platform == "win32":
+ 1608:         # A hidden console of its own (CREATE_NO_WINDOW), in a new process group:
+ 1609:         # it outlives this window, and the engine .exe it starts inherits the
+ 1610:         # hidden console instead of opening one (DETACHED_PROCESS would).
+ 1611:         kwargs["creationflags"] = 0x00000200 | 0x08000000
+ 1612:     else:
+ 1613:         kwargs["start_new_session"] = True
+
+--- LINES 1650-1664 ---
+ 1650: def spawn_detached(cmd, **kwargs):
+ 1651:     """Start a process that outlives this call, and reap it when it exits.
+ 1652: 
+ 1653:     Without the waiter a long-lived parent (the MCP server) keeps the exited
+ 1654:     child as a zombie: kill(pid, 0) then still succeeds, `coli stop` waits its
+ 1655:     whole drain window for a process that is already gone, and a finished
+ 1656:     install reads as still running."""
+ 1657:     process = subprocess.Popen(cmd, **kwargs)
+ 1658:     threading.Thread(target=process.wait, name=f"reap-{process.pid}", daemon=True).start()
+ 1659:     return process
+ 1660: 
+ 1661: 
+ 1662: def _replace_arg(args, flag, value):
+ 1663:     args = list(args)
+ 1664:     if flag in args:
+
+--- LINES 1681-1697 ---
+ 1681: 
+ 1682: def stop_server(cfg, out=print):
+ 1683:     coli = COLI_SCRIPT
+ 1684:     if not os.path.isfile(coli):
+ 1685:         coli = cfg["launcher"]
+ 1686:     # coli prints UTF-8 (it reconfigures stdout on Windows); the locale codec
+ 1687:     # (cp1252 there) would raise on its box-drawing characters.
+ 1688:     result = subprocess.run([sys.executable, coli, "stop", "--port", str(cfg["port"])],
+ 1689:                             capture_output=True, encoding="utf-8", errors="replace", timeout=120,
+ 1690:                             env=dict(os.environ, COLI_COLOR="0"), stdin=subprocess.DEVNULL)
+ 1691:     text = (result.stdout + result.stderr).strip()
+ 1692:     lines = [re.sub(r"\x1b\[[0-9;]*m", "", line).strip() for line in text.splitlines()]
+ 1693:     # Keep what `coli stop` reports, not its banner.
+ 1694:     keep = ("stopping", "stopped", "nothing running", "forced", "would stop", "could not stop",
+ 1695:             "more rights")
+ 1696:     lines = [line for line in lines if any(word in line for word in keep)]
+ 1697:     for line in lines:
+
+--- LINES 1856-1870 ---
+ 1856:         for drive in setup_hw.windows_fixed_drives():
+ 1857:             candidate = os.path.join(drive, "colibri-models")
+ 1858:             if (setup_hw.disk_free(drive) or 0) >= need:
+ 1859:                 return candidate
+ 1860:     return root
+ 1861: 
+ 1862: 
+ 1863: def download_model(ui, entry, model_dir, *, via_windows="auto", verify=True, extra_dirs=()):
+ 1864:     """List, check space, pick the transport, download with progress. Shards already
+ 1865:     whole in extra_dirs (a model split across drives) are neither counted as missing
+ 1866:     nor fetched again."""
+ 1867:     token = setup_download.hf_token()
+ 1868:     # said before the first request, so a network that does not answer is not a blank
+ 1869:     # screen (#2970)
+ 1870:     ui.say(f"  listing the files on {urllib.parse.urlsplit(setup_download.endpoint()).hostname}")
+
+--- LINES 1959-1982 ---
+ 1959:         ui.say("    WSL's own network is much slower here (a known WSL issue; on one machine "
+ 1960:                "63 KB/s against 3.3 MB/s from Windows).")
+ 1961:         if ui.confirm("  Download through Windows (curl.exe) into the same folder?", True):
+ 1962:             return curl
+ 1963:     return None
+ 1964: 
+ 1965: 
+ 1966: def run_post_install(entry, launcher_dir, model_dir, ui):
+ 1967:     """The catalog's post-download steps: (tool under tools/, file it creates).
+ 1968:     A step whose file is already there is done."""
+ 1969:     for tool, creates in (entry.post_install if entry else ()):
+ 1970:         if os.path.exists(os.path.join(model_dir, creates)):
+ 1971:             continue
+ 1972:         script = os.path.join(launcher_dir, "tools", f"{tool}.py")
+ 1973:         ui.say(f"  writing {creates} (tools/{tool}.py)")
+ 1974:         result = subprocess.run([sys.executable, script, model_dir], capture_output=True,
+ 1975:                                 encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+ 1976:         if result.returncode != 0 or not os.path.exists(os.path.join(model_dir, creates)):
+ 1977:             raise SetupError(f"tools/{tool}.py failed: {(result.stderr or result.stdout).strip()[-400:]}")
+ 1978: 
+ 1979: 
+ 1980: def plan_summary(model_dir, ctx=0):
+ 1981:     """The real planner on the downloaded files: (one line, warnings)."""
+ 1982:     try:
+
+--- LINES 2529-2543 ---
+ 2529:     cfg = load_config()
+ 2530:     try:
+ 2531:         return int(cfg["port"]) if cfg and cfg.get("port") else default
+ 2532:     except (TypeError, ValueError):
+ 2533:         return default
+ 2534: 
+ 2535: 
+ 2536: def run(handler, a):
+ 2537:     """Entry for coli: SetupError ends the command with its message, no traceback."""
+ 2538:     try:
+ 2539:         return handler(a) or 0
+ 2540:     except SetupError as error:
+ 2541:         write_state("error", message=str(error))
+ 2542:         print(f"\nsetup stopped: {error}", file=sys.stderr)
+ 2543:         return 1
+
+========== SOURCE REVIEW: agents.py ==========
+STATUS: FILE_NOT_FOUND
+
+========== SOURCE REVIEW: setup_catalog.py ==========
+SIZE: 29150
+TOTAL_LINES: 471
+SHA256: 9F4F021A449CC58433F82D927C423F875CB04BB0031F26D0885E5E6987B20538
+MATCH_COUNT: 16
+
+--- LINES 53-59 ---
+   53:     modality: str = "text"
+   54:     license_note: str = ""
+   55:     # (tool under tools/ run with the model folder, the file it creates)
+   56:     post_install: tuple = ()
+   57:     # The first published release whose prebuilt engines run this checkpoint.
+   58:     # Older release archives predate the engine support; build from source then.
+   59:     prebuilt_since: str = "1.12.1"
+
+--- LINES 98-104 ---
+   98:         # on a 24 GB card: 111-117 tok/s with CUDA, 106-107 with Vulkan (RTX PRO 4000)
+   99:         ram_min_gb=8, ram_good_gb=18, dense_gb=1.0, rank=20, size_class="small",
+  100:         summary="coding model with tool calls, no thinking; unsloth's GGUF",
+  101:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#qwen3-coder-30b-a3b",
+  102:         resident_gb=1.02, experts_gb=16.63, dense_read_gb=0.85, active_gb=1.89, layers=48),
+  103:     CatalogModel(
+  104:         id="qwen3-coder-q3", family="qwen36", name="Qwen3-Coder-30B-A3B UD-Q3_K_XL",
+
+--- LINES 106-112 ---
+  106:         include=("Qwen3-Coder-30B-A3B-Instruct-UD-Q3_K_XL.gguf",), disk_gb=13.81,
+  107:         ram_min_gb=7, ram_good_gb=15, dense_gb=1.0, rank=18, size_class="small",
+  108:         summary="Qwen3-Coder with 3-bit experts, for 16 GB of RAM or a 16 GB card; unsloth's GGUF",
+  109:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#qwen3-coder-30b-a3b",
+  110:         resident_gb=1.02, experts_gb=12.78, dense_read_gb=0.85, active_gb=1.65, layers=48),
+  111:     CatalogModel(
+  112:         id="qwen3-coder-30b", family="qwen36", name="Qwen3-Coder-30B-A3B int4",
+
+--- LINES 125-131 ---
+  125:         # tokens a forward (1.6 to 3.6 measured); all of it read a token but the embedding and the head's layer
+  126:         ram_min_gb=20, ram_good_gb=24, dense_gb=17.0, rank=38, size_class="small",
+  127:         summary="dense 27B with thinking, tools and its MTP head; unsloth's GGUF",
+  128:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#the-dense-27b",
+  129:         resident_gb=17.66, experts_gb=0.0, dense_read_gb=16.6, active_gb=16.6, layers=64, tpf=2.0),
+  130:     CatalogModel(
+  131:         id="qwen38-27b-iq2", family="qwen36", name="Qwen3.8-27B UD-IQ2_XXS",
+
+--- LINES 135-141 ---
+  135:         # against 3.3 and 6 for UD-Q4_K_XL there); its MTP head the separate Q4_0 file
+  136:         ram_min_gb=10, ram_good_gb=12, dense_gb=7.2, rank=30, size_class="small",
+  137:         summary="the dense 27B in 2-bit weights with its MTP head, for 8 to 12 GB cards; unsloth's GGUF",
+  138:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#the-dense-27b",
+  139:         resident_gb=8.58, experts_gb=0.0, dense_read_gb=6.88, active_gb=6.88, layers=64, tpf=2.0),
+  140:     CatalogModel(
+  141:         id="flint", family="qwen36", name="Flint UD-Q4_K_XL",
+
+--- LINES 144-150 ---
+  144:         # docs/qwen36.md#flint: 40B, 2.5B active (256 experts, 6 a token), 49 layers; the dense part 1.9 GB
+  145:         ram_min_gb=8, ram_good_gb=28, dense_gb=1.9, rank=29, size_class="small",
+  146:         summary="40B MoE, 2.5B active, text and tools, Apache 2.0; unsloth's GGUF",
+  147:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#flint",
+  148:         resident_gb=1.9, experts_gb=23.15, dense_read_gb=1.6, active_gb=2.14, layers=49),
+  149:     CatalogModel(
+  150:         id="flint-q3", family="qwen36", name="Flint UD-Q3_K_XL",
+
+--- LINES 152-158 ---
+  152:         include=("flint-UD-Q3_K_XL.gguf",), disk_gb=18.49,
+  153:         ram_min_gb=7, ram_good_gb=21, dense_gb=1.9, rank=27, size_class="small",
+  154:         summary="Flint with 3-bit experts, for 16 to 24 GB of RAM; unsloth's GGUF",
+  155:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/qwen36.md#flint",
+  156:         resident_gb=1.95, experts_gb=16.54, dense_read_gb=1.62, active_gb=2.01, layers=49),
+  157:     CatalogModel(
+  158:         id="bonsai-27b", family="qwen36", name="Ternary-Bonsai-2.5-27B Q2_0",
+
+--- LINES 161-167 ---
+  161:         # docs/gguf.md: every weight -1, 0 or +1 (7.9 GB with the MTP head), all of it read a token
+  162:         ram_min_gb=10, ram_good_gb=12, dense_gb=7.9, rank=35, size_class="small",
+  163:         summary="Qwen3.8-27B in ternary weights (Prism ML, Apache 2.0) with its MTP head; dense, thinking and tools",
+  164:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/gguf.md#prism-mls-ternary-files-prismhadamard",
+  165:         license_note="Apache 2.0; Prism ML asks for \"Created using Bonsai by Prism ML\" where it is deployed",
+  166:         resident_gb=7.91, experts_gb=0.0, dense_read_gb=7.55, active_gb=7.55, layers=64, backends=("cuda", "vulkan", "cpu")),
+  167:     CatalogModel(
+
+--- LINES 170-176 ---
+  170:         include=("Ternary-Bonsai-2-9B-Q2_0.gguf",), disk_gb=2.56,
+  171:         ram_min_gb=4, ram_good_gb=6, dense_gb=2.6, rank=18, size_class="small",
+  172:         summary="Qwen3.8-9B in ternary weights (Prism ML, Apache 2.0), for 4 to 8 GB of RAM",
+  173:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/gguf.md#prism-mls-ternary-files-prismhadamard",
+  174:         license_note="Apache 2.0; Prism ML asks for \"Created using Bonsai by Prism ML\" where it is deployed",
+  175:         resident_gb=2.56, experts_gb=0.0, dense_read_gb=2.27, active_gb=2.27, layers=32, backends=("cuda", "vulkan", "cpu"), default_pick=False),
+  176:     CatalogModel(
+
+--- LINES 179-185 ---
+  179:         include=("Ternary-Bonsai-2-4B-Q2_0.gguf",), disk_gb=1.21,
+  180:         ram_min_gb=3, ram_good_gb=4, dense_gb=1.2, rank=12, size_class="small",
+  181:         summary="Qwen3.8-4B in ternary weights (Prism ML, Apache 2.0), for the smallest machines",
+  182:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.3.0", doc="docs/gguf.md#prism-mls-ternary-files-prismhadamard",
+  183:         license_note="Apache 2.0; Prism ML asks for \"Created using Bonsai by Prism ML\" where it is deployed",
+  184:         resident_gb=1.21, experts_gb=0.0, dense_read_gb=1.21, active_gb=1.21, layers=32, backends=("cuda", "vulkan", "cpu"), default_pick=False),
+  185:     CatalogModel(
+
+--- LINES 189-195 ---
+  189:         # docs/inkling.md: the dense part and the vision tower 2.5 GB, every expert 15.8 GB
+  190:         ram_min_gb=6, ram_good_gb=21, dense_gb=2.5, rank=30, size_class="small",
+  191:         summary="26.4B with pictures and tools, its middle layers run three passes; unsloth's GGUF",
+  192:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+  193:         doc="docs/inkling.md#inkling-2-mini",
+  194:         resident_gb=2.46, experts_gb=15.8, dense_read_gb=1.33, active_gb=2.32, layers=48, cost="inkling2"),
+  195:     CatalogModel(
+
+--- LINES 198-204 ---
+  198:         include=("Inkling-2-Mini-UD-IQ2_XXS.gguf", "mmproj-F16.gguf"), disk_gb=9.1,
+  199:         ram_min_gb=4, ram_good_gb=12, dense_gb=1.9, rank=25, size_class="small",
+  200:         summary="Inkling-2-Mini with 2-bit experts, for 8 to 16 GB of RAM; unsloth's GGUF",
+  201:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+  202:         doc="docs/inkling.md#inkling-2-mini",
+  203:         resident_gb=1.86, experts_gb=7.25, dense_read_gb=0.98, active_gb=1.43, layers=48, cost="inkling2"),
+  204:     CatalogModel(
+
+--- LINES 230-236 ---
+  230:         # tables are read a few rows a token from the file
+  231:         ram_min_gb=16, ram_good_gb=54, dense_gb=8.9, rank=44, size_class="large",
+  232:         summary="Qwen3.8-Flash-Next with 2-bit experts and its MTP head; unsloth's GGUF",
+  233:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0", doc="docs/qwen38.md",
+  234:         resident_gb=8.88, experts_gb=42.28, dense_read_gb=4.4, active_gb=5.23, layers=48),
+  235:     CatalogModel(
+  236:         id="qwen38-flash-next-iq3", family="qwen38", name="Qwen3.8-Flash-Next UD-IQ3_XXS",
+
+--- LINES 238-244 ---
+  238:         include=("UD-IQ3_XXS/*", "mtp-Qwen3.8-Flash-Next-Q8_0.gguf"), disk_gb=87.8,
+  239:         ram_min_gb=16, ram_good_gb=62, dense_gb=8.7, rank=47, size_class="large",
+  240:         summary="Qwen3.8-Flash-Next with 3-bit experts and its MTP head; unsloth's GGUF",
+  241:         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0", doc="docs/qwen38.md",
+  242:         resident_gb=8.66, experts_gb=50.29, dense_read_gb=4.0, active_gb=4.98, layers=48),
+  243:     CatalogModel(
+  244:         id="mimo-v2.6-flash", family="mimo", name="MiMo-V2.6 Flash",
+
+--- LINES 288-294 ---
+  288:         ram_min_gb=32, ram_good_gb=64, dense_gb=20.0, rank=100, size_class="large",
+  289:         summary="2.8T, original checkpoint with native MXFP4 experts",
+  290:         # The repo ships tiktoken.model only; the engines read tokenizer.json.
+  291:         post_install=(("k3_tokenizer", "tokenizer.json"),),
+  292:         doc="docs/kimi_k3.md",
+  293:         resident_gb=114.4, experts_gb=1446.46, dense_read_gb=111.16, active_gb=136.99, layers=93),
+  294:     CatalogModel(
+
+--- LINES 298-304 ---
+  298:         ram_min_gb=32, ram_good_gb=64, dense_gb=20.2, rank=110, size_class="large",
+  299:         summary="2.8T, K3 with sparse attention past 2048 tokens, native MXFP4 experts",
+  300:         # the same tiktoken.model as K3 (one sha256): the same tokenizer.json
+  301:         post_install=(("k3_tokenizer", "tokenizer.json"),),
+  302:         prebuilt_since="2.1.1", doc="docs/kimi_k3.md#kimi-k31-pro",
+  303:         resident_gb=114.76, experts_gb=1446.46, dense_read_gb=111.52, active_gb=137.35, layers=93),
+  304:     CatalogModel(
+
+========== SAFE CONFIGURATION SUMMARY ==========
+CONFIG_PATH: C:\Users\iotab\AppData\Local\colibri\setup.json
+TOP_LEVEL_KEYS: status, model, model_dir, family, launcher, engine, engine_source, backend, gpu, env, args, ctx, host, port, urls, requested_backend, gpu_pending, nvidia, failed_builds, version, updated
+host: 127.0.0.1
+port: 8000
+backend: cuda
+status: ready
+family: inkling
+OTHER_CONFIG_VALUES: NOT_PRINTED
+
+========== EFFECTIVE ENVIRONMENT VARIABLE PRESENCE ==========
+COLI_UI_ALLOW_REMOTE: NOT_SET_OR_EMPTY
+COLI_ALLOWED_HOSTS: NOT_SET_OR_EMPTY
+COLIBRI_MODELS_BACKEND: NOT_SET_OR_EMPTY
+COLIBRI_BACKEND: NOT_SET_OR_EMPTY
+COLI_API_KEY: NOT_SET_OR_EMPTY
+
+========== PHASE 1BG REVIEW QUESTIONS ==========
+1. Does the standalone Models server validate Host and X-Colibri-UI on every mutating request?
+2. Does it require any session, token, or other authorization beyond those headers?
+3. Which routes create download, import, or model-switch jobs?
+4. Can a caller supply arbitrary repository, destination, or output paths?
+5. Does the importer canonicalize and constrain every output path beneath its intended model directory?
+6. Which existing files or directories can be deleted, replaced, or overwritten?
+7. Can direct import bypass catalog post-install handling?
+8. Are model builds and detached gateway launches reachable from the Models routes?
+9. Does any agent launch path bypass the future sandbox launcher?
+10. What exact parent-child process tree must the launcher contain?
+
+========== PRELIMINARY STATUS ==========
+AUTHORIZATION_BOUNDARY: REVIEW_PENDING
+IMPORTER_PATH_CONFINEMENT: REVIEW_PENDING
+MODEL_PROCESS_TREE: REVIEW_PENDING
+AGENT_PROCESS_TREE: REVIEW_PENDING
+PROCESS_CONTAINMENT: NOT_IMPLEMENTED
+AGENT_LAUNCH_AUTHORIZATION: NOT_GRANTED
+MODEL_DOWNLOAD_IMPORT_BUILD_AUTHORIZATION: NOT_GRANTED
+
+========== COMPLETION ==========
+ACTUAL_DURATION_SECONDS: 0.24
+REPORT_PATH: D:\Games\MarkOfKriRecomp\audits\ColibriWorkflow\runs\20261204_073335_PHASE1BG\PHASE1BG_REPORT.txt
