@@ -33,8 +33,10 @@ options are lightly tested, and bugs and crashes are to be expected.
 - **Automatic resolution** that steps down while the graphics card falls behind, then goes back up
 - **Graphics presets**, with an automatic choice for your PC
 - **Two renderers**: OpenGL with Direct3D 11, or Vulkan (experimental)
-- **PC settings inside the game's own menus**, in the game's look, and a launcher to match
-- **A setup program** with add-ons: leave out the modern options you do not want
+- **Installer and launcher in one download**: one setup program builds the game from your disc, then opens the launcher, where
+  you play, change settings and switch renderers
+- **Add-ons**: leave out the modern options you do not want, during setup or later in the launcher
+- **PC settings inside the game's own menus**, in the game's look like the launcher
 
 ### Also new
 
