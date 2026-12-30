@@ -1,0 +1,43 @@
+# The runner has no game data, so everything is built WITHOUT the game code
+# (MARK_OF_KRI_FULL_GENERATED_TABLE=OFF). The ps2EntryRunner made here cannot run the game.
+# Never add a disc image, SCUS_971.40, generated/ or a runner with game code to a workflow, cache or artifact.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  no-game-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Refuse game-derived files
+        run: |
+          bad=$(git ls-files | grep -Ei '(^|/)(SCUS_|SYSTEM\.CNF|mc[01]/|audits/|generated/|original/|native/)|\.(iso|elf|bin|img|p2s|ps2|mcd|gsrp|cso|exe|dll|pdb|obj)$|(^|/)launcher\.ini$|register_functions_full\.cpp|vu1?/ps2_vu1_blocks_(table\.cpp|generated\.inc)$' || true)
+          big=$(git ls-files -z | xargs -0 stat -c '%s %n' | awk '$1 > 50*1024*1024')
+          if [ -n "$bad$big" ]; then printf 'Not allowed in the repository:\n%s\n%s\n' "$bad" "$big"; exit 1; fi
+
+  windows-msvc:
+    # Pinned: the project files are generated for Visual Studio 2022.
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configure
+        run: >
+          cmake -S . -B out/build -G "Visual Studio 17 2022" -A x64
+          -DMARK_OF_KRI_FULL_GENERATED_TABLE=OFF
+          -DMARK_OF_KRI_DEV_TREE=OFF
+          -DPS2X_ENABLE_SCCACHE=OFF
+
+      - name: Build
+        run: cmake --build out/build --config Release --parallel --target ps2_analyzer ps2_recomp ps2x_tests ps2EntryRunner
+
+      - name: Tests
+        run: .\out\build\ps2xTest\Release\ps2x_tests.exe
