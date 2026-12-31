@@ -44,14 +44,15 @@ options are lightly tested, and bugs and crashes are to be expected. It runs on 
 
 ### Picture
 - **HDR output**, with your own peak brightness, paper white and gamma (needs Windows HDR on)
-- **Ray tracing**, built in with no extra download: soft shading, shadows and water reflections, each with its own switch (*experimental*, Vulkan)
+- **Ray tracing**, built in with no extra download: soft shading, shadows and water reflections, each with its own switch
+  (*experimental*, Vulkan, needs a graphics card with ray tracing; at 30 and 60 fps, also with frame generation)
 - **Render resolution up to 4x** the original each way, and 5x, 6x and 8x as untested options for high-end graphics cards
 - **Anti-aliasing**: SMAA for a light touch, or SSAA for the cleanest edges
 - **AMD CAS sharpening**, and **anisotropic filtering** for clear floors and walls at an angle
 - **Three ways to enlarge the picture**: smooth, sharp pixels or high quality
 - **16:9 widescreen** that shows more of the world, or the original 4:3. Ultrawide 21:9 and 32:9 is *experimental* and was never tried on such a screen
 - **Menus and HUD in their original shape** in widescreen, if you do not want them stretched
-- Movies fill the screen or keep their original 4:3, and black bars in cutscenes reach the edge of the screen
+- Movies fill the screen or keep their original 4:3, and the black bars of cutscenes no longer stop just short of the screen edge
 
 ### Smoothness and speed
 - **90, 120 and 144 fps** with extra pictures between the game's own, while the game keeps its normal speed (Vulkan, with small dips)
@@ -76,13 +77,14 @@ options are lightly tested, and bugs and crashes are to be expected. It runs on 
 - **Start skips every movie**
 
 ### Launcher and menus
-- **A launcher in the look of the game's own menus**, with mist, scroll, lettering and sounds read from your own disc
+- **A launcher in the look of the game's own menus**, with mist, scroll, lettering and quiet menu sounds read from your own
+  disc; the sounds can be switched off
 - **PC settings inside the game**, in its title and pause menus: Display, Graphics, Audio and Controls
-- **Updates from the launcher**: it downloads the new setup, checks it, and puts the old version back if the update does not finish
+- **Updates from the launcher**, when you ask for them: it downloads the new setup, checks it, and puts the old version back if the update does not finish
 - **Report a crash with one button**: the launcher shows the text, then opens GitHub with it filled in. Nothing is sent by itself
 - **Windowed, borderless or exclusive fullscreen**, choice of monitor, VSync, and an FPS counter with details
 - **Quit to Desktop** in the title and pause menus, which waits for a running save
-- **A way back**: hold Shift at the start to reset the settings if one of them locks you out
+- **A way back**: hold Shift while the launcher or the game starts, and it offers to reset all settings
 
 ### Easy to set up
 - **Installer and launcher in one download**. The setup program checks your disc image and your PC, recommends a renderer and
