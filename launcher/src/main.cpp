@@ -6,7 +6,7 @@
 //   MarkOfKriLauncher.exe --selftest [<dir>]  headless checks; log in <dir>/selftest.log; exit code 0 = pass
 //   MarkOfKriLauncher.exe --snapshot <file.bmp> [--frames N] [--snapshot-prep]
 //                         renders N frames in a hidden window, saves the picture, exits
-//                         (--tab 0..7 picks the tab, --ask-reset shows the reset question,
+//                         (--tab 0..8 picks the tab, --ask-reset shows the reset question,
 //                         --wizard shows the setup wizard, --renderers the pop-up to change them;
 //                         --keys "down pad-down enter mouse:300,400 click ..." presses these first, six frames each)
 //   MarkOfKriLauncher.exe --reset-pc-settings   default settings (old file kept as .bak), then exit
@@ -26,6 +26,7 @@
 #include "launcher_renderers.h"
 #include "launcher_sys.h"
 #include "launcher_ui.h"
+#include "launcher_apply.h"
 #include "launcher_update.h"
 #include "launcher_window.h"
 #include "mok_crash_report.h"
@@ -184,6 +185,9 @@ struct App
     UpdateJob updateJob;
     UpdateResult update; // valid when updateKnown
     bool updateKnown = false;
+    DownloadJob download;
+    std::string updateNote; // why it was not installed, or what the last update did
+    bool updateGood = false, askUpdate = false, askOldBack = false;
     bool autoPrepDone = false;
     fs::path root; // launcher.ini, shader_stamp.txt
     fs::path cfgFile, stampFile;
@@ -238,6 +242,9 @@ struct App
     CrashReport crash;                   // what the message after a crash is about
     bool openCrashPopup = false;
     bool crashCopied = false;
+    bool crashSend = false; // the message shows what would go to GitHub
+    bool crashNoBrowser = false;
+    int crashPage = -1; // the page drawn last: a new one puts the focus on its first button
     int crashCount = 0; // reports there are, for the Advanced tab
 
     fs::path crashFolder() const
@@ -254,7 +261,7 @@ struct App
         if (unseen == all.end())
             return false;
         crash = *unseen;
-        crashCopied = false;
+        crashCopied = crashSend = crashNoBrowser = false;
         openCrashPopup = true;
         markCrashReportsSeen(all);
         return true;
@@ -553,6 +560,7 @@ struct App
             if (wizard.result.status == DiscStatus::Ok)
                 useGameLook(cfg.isoPath, cfg.elfFile(), hwnd, true);
         }
+        pollDownload();
         if (updateJob.done())
         {
             update = updateJob.take();
@@ -560,6 +568,53 @@ struct App
             if (update.ok && update.available)
                 setStatus("Version " + update.release.tag + " is available. See the Updates tab.", false);
         }
+    }
+    // <install>, when this launcher belongs to one made by the setup; else empty: there is nothing an update could replace.
+    fs::path installFolder() const
+    {
+        std::error_code ec;
+        const fs::path at = exeDirectory().parent_path();
+        return fs::exists(at / "uninstall.exe", ec) && fs::exists(at / "payload.json", ec) && fs::exists(at / "kit" / "mokbuild.py", ec) &&
+                       fs::equivalent(cfg.runnerExe.parent_path(), exeDirectory(), ec)
+                   ? at
+                   : fs::path();
+    }
+    void readUpdateResult() // of the updater, once
+    {
+        const fs::path at = installFolder();
+        if (at.empty())
+            return;
+        std::error_code ec;
+        const fs::path file = updateFolder(at) / "result.txt";
+        std::ifstream in(file, std::ios::binary);
+        std::string line;
+        if (std::getline(in, line) && line.size() > 2u)
+        {
+            updateGood = line[0] == '1';
+            updateNote = line.substr(2);
+            setStatus(updateNote, !updateGood);
+        }
+        in.close();
+        fs::remove(file, ec);
+        fs::remove(updateFolder(at) / "MokUpdate.exe", ec); // it may still be ending: then the next start does it
+        askOldBack = oldVersionKept(at) && !updating(); // the setup can open the launcher before the updater has finished
+    }
+    void pollDownload()
+    {
+        if (!download.done())
+            return;
+        std::string error;
+        const fs::path setup = download.take(error);
+        ReleaseFile file;
+        if (setup.empty())
+            updateNote = error.empty() ? "The download was stopped. Nothing was changed." : error;
+        else if (findSetup(update.release, file, error) && startApplying(setup, file, toUtf8(setup.stem()).substr(sizeof("MarkOfKri_Setup_") - 1u), installFolder(), error))
+            quit = true;
+        else
+            updateNote = error;
+        updateGood = false;
+        if (!quit)
+            setStatus(updateNote, true);
     }
     void checkForUpdates()
     {
@@ -815,12 +870,12 @@ void presetRow(App &app, float labelW, float comboW)
     ImGui::PopID();
 }
 
-void pageResetButton(App &app, bool graphicsPage, const char *label, const char *help)
+void pageResetButton(App &app, int gamePage, const char *label, const char *help)
 {
     ImGui::Spacing();
     if (ui::button(label))
     {
-        app.settings.resetPage(graphicsPage);
+        app.settings.resetPage(gamePage);
         app.saveSettings();
     }
     helpOnFocus(app, help);
@@ -1264,17 +1319,19 @@ void drawUpdatesTab(App &app, float labelW)
     ImGui::TextUnformatted(installedVersion(app.cfg.runnerExe).c_str());
     if (ui::checkbox("Check for updates when the launcher starts", &app.cfg.checkUpdates))
         app.saveConfig();
-    helpOnFocus(app, "Off by default. Asks GitHub for the project's release list; nothing is downloaded.");
+    helpOnFocus(app, "Off by default. Asks GitHub for the project's release list; nothing is downloaded until you choose it.");
     ImGui::BeginDisabled(app.updateJob.active());
     if (ui::button("Check now"))
         app.checkForUpdates();
     ImGui::EndDisabled();
-    helpOnFocus(app, "Asks GitHub for the project's release list. No personal data is sent; nothing is downloaded.");
+    helpOnFocus(app, "Asks GitHub for the project's release list. No personal data is sent; nothing is downloaded until you choose it.");
     ImGui::SameLine();
     if (ui::button("Open releases page"))
         ShellExecuteW(nullptr, L"open", fromUtf8(kReleasesPage).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     helpOnFocus(app, "Opens the project's releases in your web browser.");
     ImGui::PushTextWrapPos(0.0f);
+    if (!app.updateNote.empty())
+        ImGui::TextColored(app.updateGood ? kGood : kBad, "%s", app.updateNote.c_str());
     const UpdateResult &u = app.update;
     if (app.updateJob.active())
         ImGui::TextColored(kDim, "Checking...");
@@ -1291,6 +1348,27 @@ void drawUpdatesTab(App &app, float labelW)
                                u.release.prerelease ? " (pre-release)" : "");
         else
             ImGui::TextColored(kGood, "You are up to date. Newest release: %s", u.release.tag.c_str());
+        ReleaseFile file;
+        std::string why;
+        const fs::path install = app.installFolder();
+        if (u.available && install.empty())
+            ImGui::TextUnformatted("This copy was not made by the setup, so it cannot be updated from here.");
+        else if (u.available && !findSetup(u.release, file, why))
+            ImGui::TextUnformatted((why + " Get it from the release page.").c_str());
+        else if (u.available && app.download.active())
+        {
+            ImGui::ProgressBar(app.download.part(), ImVec2(ImGui::GetFontSize() * 18.0f, 0));
+            ImGui::SameLine();
+            if (ui::button("Stop"))
+                app.download.cancel();
+        }
+        else if (u.available)
+        {
+            if (ui::button("Download and install"))
+                app.askUpdate = true;
+            helpOnFocus(app, "Downloads the setup from the release page, checks it, and starts it. You are asked first.");
+            ImGui::SameLine();
+        }
         if (u.available && ui::button("Open this release"))
             ShellExecuteW(nullptr, L"open", fromUtf8(u.release.url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         headingText("RELEASE NOTES");
@@ -1299,6 +1377,56 @@ void drawUpdatesTab(App &app, float labelW)
         ImGui::TextUnformatted(u.release.notes.empty() ? "(none)" : u.release.notes.c_str());
     }
     ImGui::PopTextWrapPos();
+}
+
+// Before the download, and after an update that was cut off.
+void drawUpdatePopups(App &app)
+{
+    const float em = ImGui::GetFontSize();
+    const auto buttons = [&](const char *yes, const char *no) {
+        ImGui::Spacing();
+        const bool appearing = ImGui::IsWindowAppearing();
+        if (appearing)
+            ImGui::SetKeyboardFocusHere(1); // "no" is lit first
+        const bool go = ui::button(yes, ImVec2(em * 12.0f, 0));
+        ImGui::SameLine();
+        if (ui::button(no, ImVec2(em * 7.0f, 0)) || go || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
+            ImGui::CloseCurrentPopup();
+        return go;
+    };
+    const auto free = [&] { return !app.openCrashPopup && !app.openResetPopup && !app.openPrepPopup && !app.wizard.openRequest && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId); };
+    if (app.askUpdate && free())
+        ImGui::OpenPopup("Install the new version?"), app.askUpdate = false;
+    if (ui::beginDialog("Install the new version?", em * 32.0f))
+    {
+        ReleaseFile file;
+        std::string why;
+        const bool there = findSetup(app.update.release, file, why);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::Text("Version %s, %.0f MB from this project's GitHub page.", app.update.release.tag.c_str(), static_cast<double>(file.size) / 1048576.0);
+        ImGui::Spacing();
+        ImGui::TextUnformatted("The file is only used when its SHA-256 is the one GitHub states. Then this launcher closes and the setup opens; it builds the game again from "
+                               "your disc image if the new version needs that, which takes some minutes.");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("The installed version is copied first and comes back if the setup does not finish. Saves and settings stay.");
+        ImGui::PopTextWrapPos();
+        if (buttons("Download and install", "Not now") && there)
+            app.updateNote.clear(), app.download.start(file, updateFolder(app.installFolder()));
+        ui::endDialog();
+    }
+    if (app.askOldBack && free())
+        ImGui::OpenPopup("The last update was cut off"), app.askOldBack = false;
+    if (ui::beginDialog("The last update was cut off", em * 32.0f))
+    {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("The version from before is still there as a copy. Put it back, or run the setup again to finish the update. "
+                               "Saves and settings are not touched.");
+        ImGui::PopTextWrapPos();
+        std::string error;
+        if (buttons("Put the old version back", "Not now"))
+            startPuttingBack(app.installFolder(), error) ? void(app.quit = true) : app.setStatus(error, true);
+        ui::endDialog();
+    }
 }
 
 // After a crash or hang: where the report is and what to do with it. Waits while another pop-up is open.
@@ -1312,29 +1440,69 @@ void drawCrashPopup(App &app)
         ImGui::OpenPopup(kTitle);
         app.openCrashPopup = false;
     }
-    if (!ui::beginDialog(kTitle, em * 34.0f))
+    if (!ui::beginDialog(kTitle, em * 37.0f))
         return;
+    const bool newPage = ImGui::IsWindowAppearing() || app.crashPage != static_cast<int>(app.crashSend);
+    app.crashPage = app.crashSend;
+    if (app.crashSend)
+    {
+        bool shortened = false;
+        std::string text = issueText(app.crash, &shortened);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kAccent, "Report on GitHub");
+        ImGui::TextUnformatted("Your browser opens GitHub with exactly this text filled in. Nothing is posted until you press the button there, "
+                               "and you need a GitHub account. Everyone can read it. Please add what you were doing.");
+        ImGui::PopTextWrapPos();
+        ImGui::InputTextMultiline("##issue", text.data(), text.size() + 1, ImVec2(-FLT_MIN, em * 12.0f), ImGuiInputTextFlags_ReadOnly);
+        if (shortened)
+            ImGui::TextWrapped("A link holds only this much. \"Open GitHub\" also copies the whole text, cleaned the same way: paste it in the browser with Ctrl+V if you like.");
+        if (app.crashNoBrowser)
+            ImGui::TextWrapped("The browser did not open. \"Copy summary\" on the page before copies the text.");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kDim, "The file crash.dmp is not sent. Do not post it: it can hold private data.");
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (newPage)
+            ImGui::SetKeyboardFocusHere();
+        if (ui::button("Open GitHub", ImVec2(em * 11.0f, 0)))
+        {
+            if (shortened)
+                ImGui::SetClipboardText(cleanSummary(app.crash).c_str());
+            const auto opened = !app.audible ? INT_PTR(33) : reinterpret_cast<INT_PTR>( // hidden test windows open nothing
+                ShellExecuteW(nullptr, L"open", fromUtf8(issueUrl(app.crash)).c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+            app.crashNoBrowser = opened <= 32;
+            app.crashSend = app.crashNoBrowser;
+        }
+        ImGui::SameLine();
+        if (ui::button("Back", ImVec2(em * 7.0f, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
+            app.crashSend = false;
+        ui::endDialog();
+        return;
+    }
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(kAccent, "%s", crashHeading(app.crash).c_str());
     ImGui::TextColored(kDim, "%s", app.crash.what.c_str());
     ImGui::Spacing();
-    ImGui::TextUnformatted("A report was saved on this PC. Nothing was sent. To get help, send us the file report.txt from the "
-                           "report folder, and crash.dmp too if it is there. They hold details of the error, this PC's hardware "
+    ImGui::TextUnformatted("A report was saved on this PC. Nothing was sent. To get help, report it on GitHub: you see the text first. "
+                           "The report folder holds more: report.txt and usually crash.dmp, with details of the error, this PC's hardware "
                            "and the game's settings. The names of your Windows account and of this PC are taken out.");
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
-    if (ImGui::IsWindowAppearing())
+    if (newPage)
         ImGui::SetKeyboardFocusHere();
-    if (ui::button("Open report folder", ImVec2(em * 11.0f, 0)))
-        openFolder(app.crash.folder);
+    if (ui::button("Report on GitHub", ImVec2(em * 10.0f, 0)))
+        app.crashSend = true;
     ImGui::SameLine();
-    if (ui::button(app.crashCopied ? "Copied" : "Copy summary", ImVec2(em * 9.0f, 0)))
+    if (ui::button("Open folder", ImVec2(em * 7.5f, 0)))
+        app.audible ? openFolder(app.crash.folder) : void();
+    ImGui::SameLine();
+    if (ui::button(app.crashCopied ? "Copied" : "Copy summary", ImVec2(em * 8.5f, 0)))
     {
-        ImGui::SetClipboardText(app.crash.summary.c_str());
+        ImGui::SetClipboardText(cleanSummary(app.crash).c_str());
         app.crashCopied = true;
     }
     ImGui::SameLine();
-    if (ui::button("Close", ImVec2(em * 7.0f, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+    if (ui::button("Close", ImVec2(em * 5.5f, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
         ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
         ImGui::CloseCurrentPopup();
     ui::endDialog();
@@ -1477,8 +1645,8 @@ void drawUi(App &app)
     const float bottomH = em * 8.6f;
     const float comboW = std::min(rowW - labelW - em, em * 20.0f);
     const float graphicsW = std::min(rowW * 0.5f, std::max(labelW, ImGui::CalcTextSize(displayOptions()[static_cast<size_t>(optionIndexOf("graphics.frame_generation"))].label).x + em)); // the longest label
-    static const char *tabs[] = {"Display", "Graphics", "HDR", "Controls", "Add-ons", "Advanced", "Mods", "Updates"};
-    constexpr int tabCount = 8;
+    static const char *tabs[] = {"Display", "Graphics", "HDR", "Audio", "Controls", "Add-ons", "Advanced", "Mods", "Updates"};
+    constexpr int tabCount = 9;
     const auto tabHidden = [&](int t) { return t == 2 && !app.settings.addons.shows("graphics.hdr"); };
     if (app.selectTab >= 0 && tabHidden(app.selectTab))
         app.selectTab = 1;
@@ -1536,9 +1704,9 @@ void drawUi(App &app)
                 {
                 case 0:
                     for (const char *k : {"display.window_mode", "display.resolution", "display.aspect", "display.vsync",
-                                          "display.monitor", "display.movies", "fps_counter"})
+                                          "display.monitor", "display.movies", "display.hud", "fps_counter"})
                         optionRow(app, k, labelW, comboW);
-                    pageResetButton(app, false, "Reset display settings", "Every option on this tab back to its default.");
+                    pageResetButton(app, kDisplayPage, "Reset display settings", "Every option on this tab back to its default.");
                     break;
                 case 1:
                     presetRow(app, graphicsW, std::min(comboW, rowW - graphicsW - em));
@@ -1546,7 +1714,7 @@ void drawUi(App &app)
                                           "graphics.aniso", "graphics.frame_rate", "graphics.frame_generation",
                                           "graphics.rt_occlusion", "graphics.rt_shadows", "graphics.rt_reflections"})
                         optionRow(app, k, graphicsW, std::min(comboW, rowW - graphicsW - em));
-                    pageResetButton(app, true, tabHidden(2) ? "Reset graphics settings" : "Reset graphics and HDR settings",
+                    pageResetButton(app, kGraphicsPage, tabHidden(2) ? "Reset graphics settings" : "Reset graphics and HDR settings",
                                     "The graphics settings back to their defaults, as the game's Graphics page does.");
                     if (!app.settings.addons.shows("graphics.auto_res"))
                         break;
@@ -1562,13 +1730,18 @@ void drawUi(App &app)
                         ImGui::TextColored(kGood, "Windows HDR is on");
                     else if (app.hdrState == 0)
                         ImGui::TextColored(kDim, "Windows HDR is off");
-                    pageResetButton(app, true, "Reset graphics and HDR settings",
+                    pageResetButton(app, kGraphicsPage, "Reset graphics and HDR settings",
                                     "Graphics and HDR tabs back to their defaults, as the game's Graphics page does.");
                     break;
-                case 3: drawControlsTab(app, labelW, comboW); break;
-                case 4: drawAddonsTab(app); break;
-                case 5: drawAdvancedTab(app, labelW); break;
-                case 6: drawModsTab(app); break;
+                case 3:
+                    for (const char *k : {"audio.master", "audio.movies", "audio.background"})
+                        optionRow(app, k, labelW, comboW);
+                    pageResetButton(app, kAudioPage, "Reset audio settings", "Every option on this tab back to its default.");
+                    break;
+                case 4: drawControlsTab(app, labelW, comboW); break;
+                case 5: drawAddonsTab(app); break;
+                case 6: drawAdvancedTab(app, labelW); break;
+                case 7: drawModsTab(app); break;
                 default: drawUpdatesTab(app, labelW); break;
                 }
                 ImGui::EndChild();
@@ -1580,7 +1753,7 @@ void drawUi(App &app)
     }
     if (shown >= 0)
     {
-        if (shown == 6 && app.currentTab != 6)
+        if (shown == 7 && app.currentTab != 7)
             app.mods = scanMods(app.cfg.modsDir());
         if (app.selectTab < 0 || app.selectTab == shown)
         {
@@ -1588,7 +1761,7 @@ void drawUi(App &app)
             app.selectTab = -1;
         }
     }
-    if (app.capture.active && app.currentTab != 3)
+    if (app.capture.active && app.currentTab != 4)
         app.endCapture("Not changed.");
 
     // ---- Help + status ----
@@ -1651,6 +1824,7 @@ void drawUi(App &app)
 
     // ---- Popups ----
     drawCrashPopup(app);
+    drawUpdatePopups(app);
     drawRendererPopup(app);
     if (app.openResetPopup && !ImGui::IsPopupOpen("Preparing shaders"))
     {
@@ -1807,7 +1981,7 @@ int runUiTest(App &app, const fs::path &dir, const fs::path &fakeRunner)
     auto focus = [] { return ImGui::GetCurrentContext()->NavId; };
 
     g_fakePad = ctl::kPadNone;
-    app.selectTab = 3;
+    app.selectTab = 4;
     frames(5);
     tap(VK_UP);
     const ImGuiID start = focus();
@@ -1873,6 +2047,27 @@ int runUiTest(App &app, const fs::path &dir, const fs::path &fakeRunner)
     frames(2);
     check(!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), "Esc closes it");
 
+    // As after using the mouse: the button is drawn bright, so Enter must work on it at once.
+    ImGui::SetNavCursorVisible(false);
+    // Its first button: the text is shown before anything opens, and there is a way back. A hidden window opens no browser.
+    app.openCrashPopup = true;
+    frames(4);
+    check(!app.crashSend, "the crash message starts on its first page");
+    tap(VK_RETURN);
+    frames(2);
+    check(app.crashSend, "Report on GitHub shows the text first");
+    tap(VK_ESCAPE);
+    frames(2);
+    check(!app.crashSend && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), "Esc goes back to the message");
+    tap(VK_RETURN);
+    frames(2);
+    check(app.crashSend, "Report on GitHub works again after going back");
+    tap(VK_RETURN);
+    frames(2);
+    check(!app.crashSend && !app.crashNoBrowser, "Open GitHub has the focus on that page");
+    tap(VK_ESCAPE);
+    frames(2);
+
     // The way from Play to that message, with the fake runner as the game.
     if (fs::exists(fakeRunner))
     {
@@ -1919,6 +2114,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (int code = 0; applyFromCommandLine(argc, argv, code)) // before anything else: this copy is the updater
+        return code;
     fs::path root = findLauncherRoot(exeDirectory());
     fs::path snapshot;
     std::vector<std::string> keys; // --keys
@@ -1934,6 +2131,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     bool askReset = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     bool showWizard = false;
     bool showCrash = false;
+    bool showCrashText = false;
+    int showUpdate = 0;
     bool showRenderers = false;
     int startTab = -1;
     fs::path uitestDir, uitestIso;
@@ -1979,6 +2178,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
             showWizard = true;
         else if (a == L"--crash-report") // snapshot: show the message after a crash
             showCrash = true;
+        else if (a == L"--crash-text") // snapshot: and the text for GitHub
+            showCrash = showCrashText = true;
+        else if (a == L"--update-page") // snapshot: a newer release was found; twice: and the question before the download
+            ++showUpdate;
         else if (a == L"--ask-reset")
             askReset = true;
         else if (a == L"--reset-pc-settings")
@@ -2148,8 +2351,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         app.lookForCrashReports(); // the launcher was closed, or crashed itself
     if (showCrash)
     {
-        app.crash = {{}, "", "crash", "The game stopped: access violation reading 0x18 (0xC0000005)", "", true};
+        app.crash = {{}, "", "crash", "The game stopped: access violation reading 0x18 (0xC0000005)",
+                     "Cause: access violation reading 0x18 (0xC0000005)\nVersion: sample\nRenderer: Vulkan\nLevel: 13\nGraphics: sample card, driver 1.2\n"
+                     "Windows: 11\nDisc: C:\\Games\\My disc.iso\nPlace: ps2EntryRunner.exe+0x1234\n", true};
+        app.crashSend = showCrashText;
         app.openCrashPopup = true;
+    }
+    if (showUpdate)
+    {
+        app.update = evaluateReleases("[{\"tag_name\":\"v9.0.0\",\"name\":\"Mark of Kri 9.0.0\",\"body\":\"What is new.\",\"assets\":[{\"name\":\"MarkOfKri_Setup_9.0.0.exe\",\"size\":75853926,\"digest\":\"sha256:" +
+                                          std::string(64, 'a') + "\",\"browser_download_url\":\"https://github.com/glhj2814/MarkOfKriRecomp/releases/download/v9.0.0/MarkOfKri_Setup_9.0.0.exe\"}]}]", "0.1.0");
+        app.updateKnown = true;
+        app.askUpdate = showUpdate > 1;
+        startTab = 8;
     }
     app.openResetPopup = askReset && !uitest;
     app.selectTab = startTab;
@@ -2157,6 +2371,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         app.askForRenderers();
     // First run: no disc image or no game program yet. Hidden test windows only on request.
     app.wizard.openRequest = showWizard || (!hidden && !app.gameFilesReady());
+    if (!hidden)
+        app.readUpdateResult();
     if (!hidden && app.cfg.checkUpdates) // the user opted in
         app.checkForUpdates();
     static App *keyTarget;
@@ -2182,7 +2398,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         // controller responsive; animations (preparing, popups) run at full rate.
         const bool animating = app.prep == Prep::Running || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ||
                                app.capture.active || app.capture.suppress || !app.vulkanKnown || !snapshot.empty() ||
-                               app.wizard.job.active() || app.wizard.openRequest || app.updateJob.active() || app.rendererJobActive ||
+                               app.wizard.job.active() || app.wizard.openRequest || app.updateJob.active() || app.download.active() || app.rendererJobActive ||
                                app.framesDrawn < 3 || ui::settling();
         if (!animating)
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);

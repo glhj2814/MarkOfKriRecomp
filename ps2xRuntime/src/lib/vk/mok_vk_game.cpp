@@ -13,11 +13,16 @@
 #include "raylib.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
+
+// Of the picture writer inside raylib.
+extern "C" int stbi_write_force_png_filter, stbi_write_png_compression_level;
 
 namespace mokvkgame
 {
@@ -139,6 +144,59 @@ namespace
         std::filesystem::remove(std::string(shotFile()) + ".win.req", ec);
     }
 
+    // MOK_CAPTURE_DIR=<folder>: a window picture every half second while someone plays, <folder>/0001.png and on. The copy is taken one
+    // pass later, when the card is done with it, and a low-priority thread of its own writes the file; a turn is left out while it is busy.
+    struct Capture
+    {
+        const char *dir = std::getenv("MOK_CAPTURE_DIR");
+        double next = 0.0;
+        bool pending = false;
+        int count = 0;
+        std::atomic<bool> busy{false};
+        std::thread writer;
+
+        bool due()
+        {
+            if (!dir || !dir[0] || pending || busy || count >= 5000 || GetTime() < next)
+                return false;
+            next = GetTime() + 0.5;
+            return pending = true;
+        }
+        void take()
+        {
+            if (!pending)
+                return;
+            pending = false;
+            std::vector<uint8_t> px;
+            uint32_t w = 0u, h = 0u;
+            const double t0 = GetTime();
+            if (!g_presenter->takeScreenshot(px, w, h))
+                return;
+            const double copied = GetTime() - t0;
+            char name[16];
+            std::snprintf(name, sizeof(name), "/%04d.png", ++count);
+            if (writer.joinable())
+                writer.join();
+            busy = true;
+            writer = std::thread([this, px = std::move(px), w, h, copied, file = std::string(dir) + name]() mutable {
+                mokhfps::lowPriorityThread();
+                Image img{px.data(), static_cast<int>(w), static_cast<int>(h), 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                const double t1 = GetTime();
+                stbi_write_force_png_filter = 1; // a quarter of the work for files a little larger
+                stbi_write_png_compression_level = 5;
+                ExportImage(img, file.c_str());
+                if (count % 20 == 1)
+                    std::fprintf(stderr, "[capture] picture %d: copied in %.1f ms, written in %.0f ms\n", count, copied * 1000.0, (GetTime() - t1) * 1000.0);
+                busy = false;
+            });
+        }
+        void stop()
+        {
+            if (writer.joinable())
+                writer.join();
+        }
+    } *g_capture = new Capture; // never destroyed: std::exit() must not meet a running thread
+
     // What EndDrawing does after the swap: hold the 60 fps of SetTargetFPS(60), then poll window and input events.
     void endOfFrame()
     {
@@ -253,11 +311,13 @@ bool frame(const uint8_t *native, uint32_t texWidth, uint32_t texHeight, uint32_
         mokhfps::mark("sent", t.lastFenceMs, t.lastWaitSlotMs, t.lastAcquireMs + t.lastSubmitMs + t.lastPresentMs, t.lastFrameCpuMs, t.lastResetMs, t.lastTakeMs, t.lastRecordMs, t.lastRanMs, t.lastImageMs);
         mokhfps::presented(t.lastAcquireMs + t.lastImageMs);
     };
+    g_capture->take();
     const bool shot = showNow && shotRequested();
+    const bool capture = showNow && !shot && g_capture->due();
     if (showNow)
     {
         draw(nativeOnly, counter && (!shot || mokpc::fpsInShots()));
-        if (shot)
+        if (shot || capture)
             p.requestScreenshot();
         p.endFrame(pp);
         shown();
@@ -285,6 +345,7 @@ void shutdown()
 {
     if (!g_presenter)
         return;
+    g_capture->stop();
     g_presenter->shutdown(); // saves vk_pipeline_cache.bin, releases the shared slots
     delete g_presenter;
     g_presenter = nullptr;

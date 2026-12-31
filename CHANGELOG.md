@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.3-alpha (2026-12-31)
+
+- New Audio page in PC SETTINGS and in the launcher: master volume, movie volume, and silence while another window is in front.
+- New setting "Menus and HUD" (Display page): in widescreen, text, prompts and marks can keep their original shape. The
+  parchment scroll and the title logo stay wide.
+- Render resolution 5x, 6x and 8x, marked as untested, for high-end graphics cards with 8 GB or more. No preset picks them, and
+  automatic resolution steps down from them. Known issue: above 4x faint dotted light lines can show between pieces of ground.
+- At high frame rates the automatic resolution changes far less often between 4x and 3x.
+- The launcher can install an update: it downloads the setup from this project's releases, checks its SHA-256, keeps a copy of the
+  installed version and puts it back if the update does not finish. Saves and settings stay.
+- After a crash, "Report on GitHub" shows the text of a report and opens GitHub with it filled in. Nothing is sent by itself.
+- The playing guide names the right crash file: `report.txt` in the newest folder in `crash_reports`.
+
 ## 0.1.2-alpha (2026-12-31)
 
 - Fixed four levels that stopped after their loading pictures: the second and third village levels, the second island level and
@@ -77,7 +90,7 @@ PS2Recomp. You build it from your own disc image; no game content is distributed
 - In-game button icons for Xbox pads, keyboard and PlayStation pads (seen working in places).
 - Modern camera option for right stick and mouse (experimental, off by default).
 - Add-ons: modern options can be left out in the installer or the launcher.
-- A crash writes `crash_log.txt` with the call chain.
+- A crash writes a folder in `crash_reports` with `report.txt`, which holds the call chain.
 - The launcher takes the game's lettering, logo and icon from your own disc image; nothing of them is in the download.
 - Launcher: disc check, settings, renderer choice, shader preparation, settings reset (Shift at start or
   `--reset-pc-settings`), update check (off by default), mod list (not used by the game yet).

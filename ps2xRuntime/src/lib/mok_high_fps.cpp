@@ -11,6 +11,7 @@
 //   PS2X_HFPS_TOGETHER=<1-3>   how many extra pictures are drawn from one pass over the commands (1: one after the other; default: 3; with
 //                              PS2X_HFPS_MOVE=0 unless the scene is light enough that one after the other brings the first sooner and the last in time)
 
+#include "runtime/mok_auto_steps.h"
 #include "runtime/mok_high_fps.h"
 
 #include "mok_frame_gen.h"
@@ -310,7 +311,7 @@ namespace
         int step = 0;         // 0 the wanted rate, then 120 where that is lower, then none. Not 90: it needs as many extra pictures as 120
         bool settled = false; // the first second after a start is not judged: everything is being made
         int wanted = 0;
-        uint32_t planned = 0, missed = 0, hopelessFor = 0;
+        uint32_t planned = 0, missed = 0, hopelessFor = 0, lowerFor = 0;
         double windowStart = 0.0;
         // Each rate remembers its own failures. One that fails soon after every try is tried less and less often: a try
         // costs a second or two of late pictures, and the rate below it, which works, should be left in peace.
@@ -489,8 +490,17 @@ namespace
                 rest(now);
                 return;
             }
-            if ((behind || (late && gpuIsIt)) && g_canLower.load() && (rate() <= 120 || (redrawn && real > 3u && !asBefore())))
+            const bool lowerReal = (behind || (late && gpuIsIt)) && g_canLower.load() && (rate() <= 120 || (redrawn && real > 3u && !asBefore()));
+            lowerFor = lowerReal ? lowerFor + 1u : 0u;
+            if (lowerReal && !behind && lowerFor < 2u) // one bad second passes; a change of resolution stays for half a minute
             {
+                planned = missed = 0;
+                windowStart = now;
+                return;
+            }
+            if (lowerReal)
+            {
+                lowerFor = 0u;
                 g_lowerWanted.store(true);
                 planned = missed = 0;
                 windowStart = now + 1.0; // time for the resolution to change
@@ -1218,6 +1228,14 @@ void setCanLowerResolution(bool can) { g_canLower.store(can); }
 bool takeLowerResolution() { return g_lowerWanted.exchange(false); }
 void gpuBehind() { g_gpuBehind.store(true); }
 bool holdsEasily() { return g_easy.load(); }
+bool roomForScale(uint32_t real)
+{
+    if (g_generating.load())
+        return true;
+    const float ms = g_extraGpuMs.load();
+    return ms > 0.0f && mokauto::costAt(ms, g_extraGpuScale.load(), extraFloor(real)) < kGpuRoom;
+}
+void scaleGoesUp(uint32_t real) { g_extraLower.store(real - extraFloor(real)); }
 int currentRate() { return g_generating.load() ? 0 : g_rate.load(); }
 void setFrameGeneration(bool on) { g_fgWanted.store(on); }
 bool frameGeneration() { return g_fgWanted.load(); }
@@ -1767,6 +1785,8 @@ namespace
         uint32_t unusableRun = 0;
         bool shownAny = false;
         uint32_t shown = 0, extrasShown = 0, realShown = 0, extrasMissed = 0;
+        double logAt = 0.0, logDelay = 0.0; // the line every ten seconds, for reports of players
+        uint32_t logShown = 0, logLate = 0;
         double secondStart = 0.0, reportStart = 0.0;
         uint32_t second = 0;
         // Extra pictures not shown and not late, by reason, for the log: every one must be accounted for.
@@ -1994,6 +2014,8 @@ mokvk::ISharedFrameSource &source() { return g_source; }
 // Also while a rate that is switched on has been stepped down to nothing, so that the delay does not come and go.
 bool enabled() { return g_window.load() && g_governor.wanted != 0; }
 
+void lowPriorityThread() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); }
+
 void windowReady(bool vulkan)
 {
     if (vulkan)
@@ -2044,6 +2066,17 @@ bool loopBegin(bool nativeOnly)
     Loop &l = g_loop;
     const double now = secondsNow();
     g_governor.update(now);
+    if (l.logAt == 0.0 || g_governor.wanted == 0)
+        l.logAt = now + 10.0;
+    else if (now >= l.logAt)
+    {
+        if (l.logShown + l.logLate > 0u)
+            std::fprintf(stderr, "[hfps] 10 s: %u extra pictures drawn, %u too late to show; longest delay of a shown one %.1f ms; %d a second, %ux, extra %ux, %.1f ms of the GPU\n",
+                         l.logShown, l.logLate, l.logDelay * 1000.0, g_governor.rate(), g_realScale.load(), extraScale(g_realScale.load()), g_extraGpuMs.load());
+        l.logAt = now + 10.0;
+        l.logShown = l.logLate = 0u;
+        l.logDelay = 0.0;
+    }
     l.phases.clear();
     l.generated = false;
     l.at = 0u;
@@ -2211,14 +2244,16 @@ namespace
         if (!ready)
         {
             ++g_governor.missed;
-            ++l.extrasMissed;
+            ++l.extrasMissed, ++l.logLate;
             return false;
         }
         sleepUntil(due);
+        const double delay = secondsNow() - due;
         noteShown('g', l.realAt - 0.5, l.real);
         l.generated = l.shownAny = true;
         ++l.shown;
-        ++l.extrasShown;
+        ++l.extrasShown, ++l.logShown;
+        l.logDelay = std::max(l.logDelay, delay);
         ++l.second;
         return true;
     }
@@ -2294,16 +2329,17 @@ bool nextExtra()
         if (found.slot < 0)
         {
             ++g_governor.missed;
-            ++l.extrasMissed;
+            ++l.extrasMissed, ++l.logLate;
             continue;
         }
         sleepUntil(due);
+        const double delay = secondsNow() - due;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             if (found.ringGen != g_slotGen || g_slots[found.slot] != SlotUse::Ready)
             {
                 ++g_governor.missed;
-                ++l.extrasMissed;
+                ++l.extrasMissed, ++l.logLate;
                 ++l.lost.taken;
                 continue;
             }
@@ -2328,7 +2364,8 @@ bool nextExtra()
         mark("extra");
         l.shownAny = true;
         ++l.shown;
-        ++l.extrasShown;
+        ++l.extrasShown, ++l.logShown;
+        l.logDelay = std::max(l.logDelay, delay);
         ++l.second;
         return true;
     }

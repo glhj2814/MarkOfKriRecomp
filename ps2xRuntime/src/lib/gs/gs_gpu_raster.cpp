@@ -1,3 +1,4 @@
+#include "runtime/gs/gs_hires.h"
 #include "runtime/gs/gs_gpu_raster.h"
 #include "../mok_mem_log.h"
 #include "mok_crash_report.h"
@@ -1227,6 +1228,15 @@ bool takes(uint i, int x, int y)
     float4 vx = gs_primX[i], vy = gs_primY[i];
     float px = (float)x + PIX_OX;
     float py = (float)y + PIX_OY;
+    // Where a large ground tile meets smaller ones their edges differ by the rounding of the corners. The samples above 4x fall into
+    // those gaps (dotted light lines), so what replaces all that is below it reaches 1/16 pixel further there, thin triangles less.
+    [branch] if (g_scale > 4u && (gs_primIdx[i] & ID_COVERS) != 0u)
+    {
+        float most = 0.02f / vy.w;
+        float3 dx = vx.zxy - vx.yzx, dy = vy.zxy - vy.yzx;
+        float3 e = (dx * (py - vy.yzx) - dy * (px - vx.yzx)) * vx.w;
+        return all(e >= -min(max(abs(dx), abs(dy)) * 0.0625f, most));
+    }
     if (!edgeIn(vx.y, vy.y, vx.z, vy.z, px, py, vx.w) || !edgeIn(vx.z, vy.z, vx.x, vy.x, px, py, vx.w) || !edgeIn(vx.x, vy.x, vx.y, vy.y, px, py, vx.w))
         return false;
     return true;
@@ -1765,6 +1775,7 @@ struct GSGpuRaster::Impl
     ComPtr<ID3D11ComputeShader> shader;
     std::string adapter;
     bool lowEnd = false;
+    uint64_t cardBytes = 0u;
 
     // Higher resolution (SetScale).
     uint32_t scale = 1u;
@@ -2654,6 +2665,7 @@ std::unique_ptr<GSGpuRaster> GSGpuRaster::Create(uint8_t *vram)
         WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
         impl->adapter = name;
         // Integrated or small GPUs: the heaviest settings (16x supersampling) are greyed out.
+        impl->cardBytes = desc.DedicatedVideoMemory;
         impl->lowEnd = desc.VendorId == 0x8086u || desc.DedicatedVideoMemory < (3ull << 30);
         impl->luid = (static_cast<uint64_t>(static_cast<uint32_t>(desc.AdapterLuid.HighPart)) << 32) | desc.AdapterLuid.LowPart;
     }
@@ -2932,12 +2944,13 @@ void GSGpuRaster::SetAniso(uint32_t samples)
     std::fprintf(stderr, "[gs:hires] anisotropic filtering %ux\n", s.aniso);
 }
 bool GSGpuRaster::LowEndAdapter() const { return m->lowEnd; }
+uint32_t GSGpuRaster::HighestScale() const { return gshires::highestScale(m->lowEnd, m->cardBytes, UINT32_MAX); }
 bool GSGpuRaster::HiResShadersReady() const { return g_shaderReady[1].load() && g_shaderReady[2].load() && g_shaderReady[3].load(); }
 
 uint32_t GSGpuRaster::SetScale(uint32_t want)
 {
     Impl &s = *m;
-    want = std::clamp<uint32_t>(want, 1u, 4u);
+    want = std::clamp<uint32_t>(want, 1u, gshires::kMaxScale);
     if (want == s.scale)
         return s.scale;
     s.Flush();
@@ -3514,6 +3527,7 @@ uint32_t GSGpuRaster::Scale() const { return 1u; }
 void GSGpuRaster::SetAniso(uint32_t) {}
 bool GSGpuRaster::Resolve(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, std::vector<uint8_t> &) { return false; }
 bool GSGpuRaster::LowEndAdapter() const { return true; }
+uint32_t GSGpuRaster::HighestScale() const { return 1u; }
 bool GSGpuRaster::HiResShadersReady() const { return false; }
 uint64_t GSGpuRaster::HashPlanes() { return 0u; }
 void GSGpuRaster::CpuReplace(uint32_t, uint32_t) {}

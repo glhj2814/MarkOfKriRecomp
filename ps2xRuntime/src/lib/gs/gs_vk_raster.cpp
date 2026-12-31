@@ -1,3 +1,4 @@
+#include "runtime/gs/gs_hires.h"
 #include "gs_vk_raster.h"
 #include "mok_crash_report.h"
 #include "runtime/mok_renderers.h"
@@ -216,29 +217,23 @@ namespace
         kBindOut = 11u,
     };
 
+    constexpr uint32_t kSharpScales = gshires::kMaxScale - 1u;
     enum Pipe : uint32_t
     {
         kPipeNative = 0u,
-        kPipeSharp2,
-        kPipeSharp3,
-        kPipeSharp4,
         kPipeResolveImage,
-        kPipeAniso2,
-        kPipeAniso3,
-        kPipeAniso4,
         kPipeResolveBuffer,
-        kPipeFast2, // what nearly everything is drawn with (FAST in gs_gpu_raster.cpp)
-        kPipeFast3,
-        kPipeFast4,
-        kPipeFastAniso2,
-        kPipeFastAniso3,
-        kPipeFastAniso4,
-        kPipePicture2, // as kPipeFast, for textures that the GPU drew itself (PICTURE in gs_gpu_raster.cpp)
-        kPipePicture3,
-        kPipePicture4,
         kPipeMove, // gs_vk_move.hlsl
-        kPipeCount,
+        // One for each resolution, 2x to 8x.
+        kPipeSharp2,
+        kPipeAniso2 = kPipeSharp2 + kSharpScales,
+        kPipeFast2 = kPipeAniso2 + kSharpScales, // what nearly everything is drawn with (FAST in gs_gpu_raster.cpp)
+        kPipeFastAniso2 = kPipeFast2 + kSharpScales,
+        kPipePicture2 = kPipeFastAniso2 + kSharpScales, // as kPipeFast, for textures that the GPU drew itself (PICTURE in gs_gpu_raster.cpp)
+        kPipeCount = kPipePicture2 + kSharpScales,
     };
+    // The resolution a pipeline is for; 0: any.
+    constexpr uint32_t scaleOf(uint32_t pipe) { return pipe < kPipeSharp2 ? 0u : 2u + (pipe - kPipeSharp2) % kSharpScales; }
 
     // One copy at a time on a thread of its own. Whoever needs it finished does it itself when the thread has not begun.
     class Copier
@@ -342,6 +337,7 @@ namespace
         void SetAniso(uint32_t samples) override;
         bool Resolve(uint32_t psm, uint32_t baseBlock, uint32_t bw, uint32_t x, uint32_t y, uint32_t w, uint32_t h, std::vector<uint8_t> &out) override;
         bool LowEndAdapter() const override { return lowEnd; }
+        uint32_t HighestScale() const override { return gshires::highestScale(lowEnd, dev->localBytes, dev->props.limits.maxStorageBufferRange); }
         bool HiResShadersReady() const override;
         bool EnsureShareRing(uint32_t width, uint32_t height) override;
         uint32_t SetBodies(uint32_t count, const GSPreparedPrim *const (&list)[kMaxBodies - 1u]) override;
@@ -792,19 +788,20 @@ namespace
         {
             const uint32_t *code = nullptr;
             size_t bytes = 0u;
-            uint32_t specScale = 0u;
+            const uint32_t specScale = scaleOf(which);
             const auto use = [&](const auto &words) { code = words; bytes = sizeof(words); };
             switch (which)
             {
             case kPipeNative: use(gsvk::spirv::k_native); break;
-            case kPipeSharp2: case kPipeSharp3: case kPipeSharp4: use(gsvk::spirv::k_sharp); specScale = 2u + which - kPipeSharp2; break;
-            case kPipeAniso2: case kPipeAniso3: case kPipeAniso4: use(gsvk::spirv::k_sharp_aniso); specScale = 2u + which - kPipeAniso2; break;
-            case kPipeFast2: case kPipeFast3: case kPipeFast4: use(gsvk::spirv::k_fast); specScale = 2u + which - kPipeFast2; break;
-            case kPipeFastAniso2: case kPipeFastAniso3: case kPipeFastAniso4: use(gsvk::spirv::k_fast_aniso); specScale = 2u + which - kPipeFastAniso2; break;
-            case kPipePicture2: case kPipePicture3: case kPipePicture4: use(gsvk::spirv::k_fast_picture); specScale = 2u + which - kPipePicture2; break;
             case kPipeResolveImage: use(gsvk::spirv::k_resolve_image); break;
             case kPipeMove: use(gsvk::spirv::k_move); break;
-            default: use(gsvk::spirv::k_resolve_buffer); break;
+            case kPipeResolveBuffer: use(gsvk::spirv::k_resolve_buffer); break;
+            default:
+                which < kPipeAniso2       ? use(gsvk::spirv::k_sharp)
+                : which < kPipeFast2      ? use(gsvk::spirv::k_sharp_aniso)
+                : which < kPipeFastAniso2 ? use(gsvk::spirv::k_fast)
+                : which < kPipePicture2   ? use(gsvk::spirv::k_fast_aniso)
+                                          : use(gsvk::spirv::k_fast_picture);
             }
             VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
             mci.codeSize = bytes;
@@ -921,6 +918,22 @@ namespace
         }
         std::wstring cacheWide;
 
+        // Those above 4x are rarely asked for, so they are compiled when they are. GS thread.
+        void CompileFor(uint32_t want)
+        {
+            if (want <= 4u || pipes[kPipeSharp2 + want - 2u].load())
+                return;
+            if (pipeThread.joinable())
+                pipeThread.join(); // compiles 2x to 4x, or an earlier one of these
+            pipesDone.store(false);
+            pipeThread = std::thread([this, want] {
+                for (uint32_t p = kPipeSharp2; p < kPipeCount && !stopPipes.load(); ++p)
+                    if (scaleOf(p) == want && !pipes[p].load())
+                        pipes[p].store(MakePipeline(static_cast<Pipe>(p)));
+                SaveCache(0u);
+                pipesDone.store(true);
+            });
+        }
         VkPipeline WaitPipe(Pipe which) // compiled by the thread, normally long ago
         {
             while (!pipes[which].load() && !pipesDone.load())
@@ -1655,7 +1668,8 @@ namespace
         pipeThread = std::thread([this, loaded] {
             const auto t = Clock::now();
             for (uint32_t p = kPipeNative + 1u; p < kPipeCount && !stopPipes.load(); ++p)
-                pipes[p].store(MakePipeline(static_cast<Pipe>(p)));
+                if (scaleOf(p) <= 4u)
+                    pipes[p].store(MakePipeline(static_cast<Pipe>(p)));
             SaveCache(loaded);
             pipesDone.store(true);
             if (loaded == 0u)
@@ -1671,7 +1685,7 @@ namespace
 
     bool GSVkRaster::HiResShadersReady() const
     {
-        return pipes[kPipeSharp2].load() && pipes[kPipeSharp3].load() && pipes[kPipeSharp4].load() && pipes[kPipeResolveImage].load();
+        return pipes[kPipeSharp2].load() && pipes[kPipeSharp2 + 1u].load() && pipes[kPipeSharp2 + 2u].load() && pipes[kPipeResolveImage].load();
     }
 
     // As GSGpuRaster: primitives into 16x16 tiles by their boxes, each tile's list in submission order, heaviest tiles first.
@@ -2748,7 +2762,9 @@ namespace
 
     uint32_t GSVkRaster::SetScale(uint32_t want)
     {
-        want = std::clamp<uint32_t>(want, 1u, 4u);
+        want = std::clamp<uint32_t>(want, 1u, gshires::kMaxScale);
+        while (want > 1u && static_cast<VkDeviceSize>(want) * want * kVramBytes > dev->props.limits.maxStorageBufferRange)
+            --want;
         if (want == scale)
             return scale;
         Draw();
@@ -2785,6 +2801,7 @@ namespace
             std::fprintf(stderr, "[gs:hires] internal resolution native\n");
             return 1u;
         }
+        CompileFor(want);
         if (!WaitPipe(static_cast<Pipe>(kPipeSharp2 + want - 2u)))
             return 1u;
         constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;

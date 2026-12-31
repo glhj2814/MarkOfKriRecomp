@@ -180,6 +180,13 @@ public:
         skip();
         return {};
     }
+    unsigned long long number()
+    {
+        ws();
+        const size_t start = m_i;
+        skip();
+        return failed ? 0u : std::strtoull(m_s.c_str() + start, nullptr, 10);
+    }
     bool boolean()
     {
         ws();
@@ -187,6 +194,8 @@ public:
         skip();
         return v;
     }
+
+    void giveUp() { fail(); }
 
 private:
     void fail()
@@ -228,6 +237,51 @@ private:
     const std::string &m_s;
     size_t m_i = 0;
 };
+
+// The files of one release. Anything but a list of objects counts as none.
+std::vector<ReleaseFile> readFiles(Json &j)
+{
+    std::vector<ReleaseFile> files;
+    if (!j.peek('['))
+        return j.skip(), files;
+    j.eat('[');
+    if (j.eat(']'))
+        return files;
+    do
+    {
+        if (!j.eat('{'))
+            return j.giveUp(), files;
+        ReleaseFile f;
+        if (!j.eat('}'))
+        {
+            do
+            {
+                const std::string key = j.string();
+                if (!j.eat(':'))
+                    return j.giveUp(), files;
+                if (key == "name")
+                    f.name = j.optionalString();
+                else if (key == "browser_download_url")
+                    f.url = j.optionalString();
+                else if (key == "size")
+                    f.size = j.number();
+                else if (key == "digest")
+                {
+                    const std::string d = j.optionalString();
+                    f.sha256 = d.rfind("sha256:", 0) == 0 ? d.substr(7) : std::string();
+                }
+                else
+                    j.skip();
+            } while (!j.failed && j.eat(','));
+            if (!j.eat('}'))
+                return j.giveUp(), files;
+        }
+        files.push_back(std::move(f));
+    } while (!j.failed && j.eat(','));
+    if (!j.eat(']'))
+        j.giveUp();
+    return files;
+}
 
 // ---------------------------------------------------------------------------------------------
 // HTTPS GET of the releases list. No cookies, no credentials, a generic User-Agent.
@@ -382,6 +436,8 @@ bool parseReleases(const std::string &json, std::vector<Release> &out, std::stri
                         r.notes = withoutPictures(j.optionalString());
                     else if (key == "html_url")
                         r.url = j.optionalString();
+                    else if (key == "assets")
+                        r.files = readFiles(j);
                     else if (key == "draft")
                         r.draft = j.boolean();
                     else if (key == "prerelease")

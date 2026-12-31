@@ -9,8 +9,9 @@ Both use `pc_settings.ini` in the folder the game runs from. Nothing is written 
 
 | Page | Settings (default first) |
 |---|---|
-| Display | Window mode (windowed, borderless, fullscreen), resolution (1280x720), aspect (16:9, 4:3, ultrawide), VSync (on), monitor, movies (full screen, original 4:3), FPS counter (off) |
-| Graphics | Graphics preset (Automatic in a new install), upscaling (smooth, sharp pixels, high quality), render resolution (native, 2x-4x), anti-aliasing (off, SMAA, SSAA), automatic resolution (on), sharpening, texture filtering, HDR, peak brightness, paper white, HDR gamma, frame rate (60, 30, and with Vulkan 90, 120, 144, 240, unlocked), frame generation (off), ray tracing (three switches, off), renderer (OpenGL, Vulkan) |
+| Display | Window mode (windowed, borderless, fullscreen), resolution (1280x720), aspect (16:9, 4:3, ultrawide), VSync (on), monitor, menus and HUD (wide, original shape), movies (full screen, original 4:3), FPS counter (off) |
+| Graphics | Graphics preset (Automatic in a new install), upscaling (smooth, sharp pixels, high quality), render resolution (native, 2x-4x; 5x, 6x and 8x untested, only on cards with enough memory), anti-aliasing (off, SMAA, SSAA), automatic resolution (on), sharpening, texture filtering, HDR, peak brightness, paper white, HDR gamma, frame rate (60, 30, and with Vulkan 90, 120, 144, 240, unlocked), frame generation (off), ray tracing (three switches, off), renderer (OpenGL, Vulkan) |
+| Audio | Master volume (100), movie volume (100), sound in the background (plays on, silent). Music and sound volumes are in the game's own Options menu |
 | Controls | Keyboard keys, controller buttons, controller choice, button names (controller page), button icons (auto, Xbox, PlayStation, keyboard), deadzone, sensitivity, invert, swap sticks, trigger press point, walk tilt, background input, vibration, modern camera (off), camera speed and invert, mouse buttons and sensitivity |
 
 Some choices are limited on integrated or small graphics cards.
@@ -90,6 +91,10 @@ never formatted automatically: the game asks and you decide. Keep `original` whe
 |---|---|
 | Recompiled native game code | Working; not every part of the game has been played |
 | GPU rasterizer (Direct3D 11 compute), 2x to 4x render resolution | Working; tested on NVIDIA only |
+| 5x, 6x and 8x render resolution, never chosen automatically | **Untested option for high-end graphics cards.** Short runs in two levels on one RTX 3080: 5x and 6x held 60 fps, 8x did not always |
+| Master volume, movie volume, sound in the background | New, tested with recordings of the sound at the start of the game |
+| Menus and HUD in original shape | New, lightly tested |
+| Installing an update from the launcher | New. Tested with copies of an install; the download from GitHub not yet |
 | PC SETTINGS pages inside the game's Options and pause menus | Working; new, lightly tested |
 | Launcher: disc check, all settings, shader preparation, update check (off by default), the look of the game's menus from your disc image | New, lightly tested |
 | 16:9 widescreen (default) and original 4:3 | Working |
@@ -107,7 +112,7 @@ never formatted automatically: the game asks and you decide. Keep `original` whe
 | Ray tracing: soft shading, shadows, water reflections (Vulkan renderer), off by default | **Experimental, lightly tested.** Needs a graphics card with ray queries |
 | GPU rasterizer on Vulkan compute (used by the Vulkan renderer) | **Experimental.** Played in the first levels, on NVIDIA only |
 | Add-ons: leave out the modern options you do not want | New, lightly tested |
-| Crash report (`crash_log.txt`) | New; has recorded a crash in testing |
+| Crash report (`crash_reports\<date>_<time>\report.txt`) | New; has recorded a crash in testing |
 | Graphics presets, with an automatic choice for your PC | New, lightly tested. Measured on one graphics card, the others are estimates |
 | 60 fps (default; 30 can be chosen) | Working in the levels played; needs a fast CPU |
 | Ultrawide (21:9, 32:9) | **Experimental, never tested on an ultrawide screen** |
@@ -122,16 +127,17 @@ The status column reflects what was known when this was written; "working" does 
 - Not play-tested from start to finish.
 - AMD and Intel graphics are untested.
 - The frame rate can drop in some places, among others in parts of the first level.
+- Above 4x render resolution, faint dotted light lines can show between pieces of ground. Use 4x or less if they bother you.
 - Performance depends heavily on the CPU. Without the compiled vector-unit programs, busy scenes are slow.
 - Controller rumble is new and tried with one Xbox-type controller only. It needs exactly one Xbox-type controller and the game's own Vibration option on.
 - Some button prompts may still show the PS2 icons.
 - Frame rates above 60 can dip in big fights. Picture tearing and textures appearing late were seen once at 60 with ray
   tracing; the cause is not confirmed.
-- The 16:9 view follows the PCSX2 widescreen patch, including its stretched 2D overlay. In a window close to
+- The 16:9 view follows the PCSX2 widescreen patch, including its stretched 2D overlay, unless "Menus and HUD" is set to the original shape. In a window close to
   16:9 a small part of the picture edge is trimmed instead of showing black bars.
 - Mods are not supported by the game yet.
 
 When you report a problem, include your graphics card, the settings you changed and the game's log
-(`last_run.log` when started from the launcher). After a crash, also attach `crash_log.txt`: the game writes it in the
-folder it runs from (`data` in the install folder with the setup program), replacing the one from the crash before. Do not
-attach game files.
+(`last_run.log` when started from the launcher). After a crash, also attach `report.txt` from the newest folder in
+`crash_reports` (in `data` in the install folder with the setup program; the launcher can open it).
+Do not attach game files.

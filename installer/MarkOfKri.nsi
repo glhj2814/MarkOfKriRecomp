@@ -796,6 +796,7 @@ Section "Uninstall"
   Delete "$INSTDIR\app\mok_game.json"
   Delete "$INSTDIR\build.lock"
   RMDir /r "$INSTDIR\work"
+  RMDir /r "$INSTDIR\update" ; of the launcher's updater
   RMDir /r "$INSTDIR\logs"
   Delete "$INSTDIR\data\original\SCUS_971.40"
   Delete "$INSTDIR\data\original\look\MarkOfKri_emblem.ico"

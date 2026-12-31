@@ -53,6 +53,8 @@ namespace mokhfps
     bool takeLowerResolution(); // asked for since the last call
     void gpuBehind();           // the game's own drawing waits for the GPU: the extra pictures must give way
     bool holdsEasily();         // the present rate, with hardly a picture late and none of the game's own
+    bool roomForScale(uint32_t real);  // for the extra pictures, if the real ones went up to this resolution
+    void scaleGoesUp(uint32_t real);   // the real ones do: the extra pictures start a step below them
     int currentRate();          // pictures a second drawn by GS renderers now; 0: off or stepped down to 60
 
     // Frame generation (graphics.frame_generation; vk/fg/): the picture halfway between two real ones is made from them on
@@ -90,6 +92,7 @@ namespace mokhfps
     // ---- Window thread ----
     void noteLatched(uint64_t tick);             // vblank of the high-resolution picture latched last
     void setDisplay(int refreshHz, void *window); // the monitor the window (HWND) is on; 0 Hz: unknown
+    void lowPriorityThread();                    // the calling thread steps back behind the game's own
     void windowReady(bool vulkan);               // the Vulkan presenter runs (true) or is about to stop (false)
     bool enabled();                              // a rate above 60 is on: loopEnd replaces the window's own wait
     mokvk::ISharedFrameSource &source();         // for the window whenever supported(), also with the rate off

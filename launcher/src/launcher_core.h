@@ -49,7 +49,10 @@ enum class SettingTab
     Display,
     Graphics,
     Hdr,
+    Audio,
 };
+// Pages of the game's PC SETTINGS, each with its own RESET TO DEFAULTS.
+constexpr int kDisplayPage = 0, kGraphicsPage = 1, kAudioPage = 2;
 struct DisplayOption
 {
     const char *key;   // pc_settings.ini key
@@ -59,7 +62,7 @@ struct DisplayOption
     const char *help;
     SettingTab tab = SettingTab::Display;
     bool experimental = false; // the whole option is experimental in the game
-    bool graphicsPage = false; // reset by the game's GRAPHICS page (keyOnGraphicsPage), else DISPLAY page
+    int gamePage = kDisplayPage; // the page of the game that resets it
 };
 // Every key of the game's kKeys table, in the order the game's pages show them.
 const std::vector<DisplayOption> &displayOptions();
@@ -99,8 +102,8 @@ struct GameSettings
     void set(const char *key, int v); // by hand: one of the preset's settings makes it Custom
     void choosePreset(int preset, mokpreset::Pc pc); // pc: queryPc's answer, and above60 = Vulkan draws; what the settings add to it is filled in here
     mokpreset::Pc withSettings(mokpreset::Pc pc) const;
-    // The game's RESET TO DEFAULTS: graphicsPage = GRAPHICS page keys (incl. HDR), else DISPLAY page keys.
-    void resetPage(bool graphicsPage);
+    // The game's RESET TO DEFAULTS of one page (kGraphicsPage: HDR too).
+    void resetPage(int gamePage);
 };
 
 // Turns the one ray tracing setting of earlier versions into the three; nothing to do in a newer file.

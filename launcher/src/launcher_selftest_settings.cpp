@@ -17,19 +17,20 @@ struct Expected
     const char *key;
     int def;
     int max; // clamp range 0..max
-    bool graphicsPage;
+    int gamePage;
 };
 const Expected kExpected[] = {
-    {"display.window_mode", 0, 2, false}, {"display.resolution", 0, 9, false}, {"display.aspect", 0, 2, false},
-    {"display.vsync", 1, 1, false},       {"display.monitor", 0, 7, false},    {"display.movies", 0, 1, false},
-    {"fps_counter", 0, 2, false},
-    {"graphics.frame_generation", 0, 1, true},
-    {"display.filter", 0, 2, true},       {"graphics.render_res", 0, 3, true}, {"graphics.aa", 0, 5, true},
-    {"graphics.sharpen", 0, 3, true},     {"graphics.aniso", 0, 4, true},      {"graphics.frame_rate", 1, 6, true},
-    {"graphics.auto_res", 1, 1, true},     {"graphics.rt_occlusion", 0, 1, true},
-    {"graphics.rt_shadows", 0, 1, true},   {"graphics.rt_reflections", 0, 1, true},
-    {"graphics.hdr", 0, 1, true},         {"graphics.hdr_peak", 0, 7, true},   {"graphics.hdr_paper", 0, 7, true},
-    {"graphics.hdr_gamma", 0, 1, true},
+    {"display.window_mode", 0, 2, kDisplayPage}, {"display.resolution", 0, 9, kDisplayPage}, {"display.aspect", 0, 2, kDisplayPage},
+    {"display.vsync", 1, 1, kDisplayPage},       {"display.monitor", 0, 7, kDisplayPage},    {"display.movies", 0, 1, kDisplayPage},
+    {"fps_counter", 0, 2, kDisplayPage}, {"display.hud", 0, 1, kDisplayPage},
+    {"graphics.frame_generation", 0, 1, kGraphicsPage},
+    {"display.filter", 0, 2, kGraphicsPage},       {"graphics.render_res", 0, 6, kGraphicsPage}, {"graphics.aa", 0, 5, kGraphicsPage},
+    {"graphics.sharpen", 0, 3, kGraphicsPage},     {"graphics.aniso", 0, 4, kGraphicsPage},      {"graphics.frame_rate", 1, 6, kGraphicsPage},
+    {"graphics.auto_res", 1, 1, kGraphicsPage},     {"graphics.rt_occlusion", 0, 1, kGraphicsPage},
+    {"graphics.rt_shadows", 0, 1, kGraphicsPage},   {"graphics.rt_reflections", 0, 1, kGraphicsPage},
+    {"graphics.hdr", 0, 1, kGraphicsPage},         {"graphics.hdr_peak", 0, 7, kGraphicsPage},   {"graphics.hdr_paper", 0, 7, kGraphicsPage},
+    {"graphics.hdr_gamma", 0, 1, kGraphicsPage},
+    {"audio.master", 10, 10, kAudioPage},  {"audio.movies", 10, 10, kAudioPage}, {"audio.background", 1, 1, kAudioPage},
 };
 
 // What mokctl::save writes for untouched controls.
@@ -151,7 +152,7 @@ int runSettingsSelfTest(const fs::path &dir, std::string &log)
             continue;
         check(opts[i].def == e.def, k + " default");
         check(static_cast<int>(opts[i].choices.size()) == e.max + 1, k + " range");
-        check(opts[i].graphicsPage == e.graphicsPage, k + " reset page");
+        check(opts[i].gamePage == e.gamePage, k + " reset page");
         check(GameSettings().get(e.key) == e.def, k + " default when missing");
         for (int v = 0; v <= e.max; ++v)
         {
@@ -174,9 +175,11 @@ int runSettingsSelfTest(const fs::path &dir, std::string &log)
         }
         GameSettings s;
         s.set(e.key, e.max);
-        s.resetPage(!e.graphicsPage);
+        for (int page : {kDisplayPage, kGraphicsPage, kAudioPage})
+            if (page != e.gamePage)
+                s.resetPage(page);
         check(s.get(e.key) == e.max, k + " untouched by the other page's reset");
-        s.resetPage(e.graphicsPage);
+        s.resetPage(e.gamePage);
         check(s.get(e.key) == e.def, k + " page reset");
     }
     {
@@ -266,7 +269,7 @@ int runSettingsSelfTest(const fs::path &dir, std::string &log)
             }
         s.addons.set("frame_generation", false);
         check(!rayTracingNote(s).empty(), "frame generation without its add-on does not count");
-        s.resetPage(true);
+        s.resetPage(kGraphicsPage);
         check(mask(s) == 0, "page reset switches ray tracing off");
         fs::remove(file, ec);
         writeRaw(file, "graphics.ray_tracing=3\nrenderer=vulkan\n");

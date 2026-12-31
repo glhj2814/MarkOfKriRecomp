@@ -1,5 +1,5 @@
 // Mark of Kri launcher: update check against the project's GitHub Releases. It only reads the list;
-// nothing is downloaded or run. No GUI.
+// launcher_apply.h downloads and installs. No GUI.
 #pragma once
 
 #include <atomic>
@@ -12,7 +12,7 @@ namespace mokl
 {
 namespace fs = std::filesystem;
 
-constexpr const char *kLauncherVersion = "0.1.2-alpha"; // used when the game has no version.txt
+constexpr const char *kLauncherVersion = "0.1.3-alpha"; // used when the game has no version.txt
 constexpr const char *kReleasesPage = "https://github.com/glhj2814/MarkOfKriRecomp/releases";
 
 // First line of version.txt next to the game program, else kLauncherVersion.
@@ -22,9 +22,15 @@ bool isVersion(const std::string &v); // [v]N[.N...][-pre][+build]
 // <0, 0, >0 as a is older than, equal to, newer than b (semantic version order).
 int compareVersions(const std::string &a, const std::string &b);
 
+struct ReleaseFile
+{
+    std::string name, url, sha256; // the checksum GitHub states, "" when it has none
+    unsigned long long size = 0;
+};
 struct Release
 {
     std::string tag, name, notes, url;
+    std::vector<ReleaseFile> files;
     bool draft = false;
     bool prerelease = false;
 };

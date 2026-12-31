@@ -4,6 +4,7 @@
 #include "launcher_core.h"
 #include "launcher_disc.h"
 #include "launcher_mods.h"
+#include "launcher_apply.h"
 #include "launcher_update.h"
 
 #include <algorithm>
@@ -60,7 +61,8 @@ const char *kSampleReleases = R"json([
    "tag_name":"v0.3.0","name":"Draft","draft":true,"prerelease":false,"body":"not published"},
   {"html_url":"https://github.com/glhj2814/MarkOfKriRecomp/releases/tag/v0.2.0-alpha","tag_name":"v0.2.0-alpha",
    "name":"Second \"alpha\"","draft":false,"prerelease":true,"author":{"login":"a","ids":[1,2,{"x":null}]},
-   "assets":[],"body":"![Header](https://github.com/x/h.svg)\r\n\r\nLine one\r\nLine two \u00e9 \ud83c\udfae"},
+   "assets":[{"name":"MarkOfKri_Setup_0.2.0-alpha.exe","size":75853926,"uploader":{"login":"a"},"digest":"sha256:b17f56338dfa6584ecc091f0a22683def5cbf771d91681192ae82cc2765586ac",
+   "browser_download_url":"https://github.com/glhj2814/MarkOfKriRecomp/releases/download/v0.2.0-alpha/MarkOfKri_Setup_0.2.0-alpha.exe"},{"name":"notes.txt","size":12,"digest":null}],"body":"![Header](https://github.com/x/h.svg)\r\n\r\nLine one\r\nLine two \u00e9 \ud83c\udfae"},
   {"html_url":"https://github.com/glhj2814/MarkOfKriRecomp/releases/tag/v0.1.0","tag_name":"v0.1.0","name":null,
    "draft":false,"prerelease":false,"body":null},
   {"tag_name":"nightly","draft":false,"prerelease":false}
@@ -307,6 +309,15 @@ int runFeatureSelfTest(const fs::path &dir, std::string &log)
         UpdateResult u = evaluateReleases(kSampleReleases, "0.1.0-alpha");
         check(u.ok && u.available && u.release.tag == "v0.2.0-alpha" && isProjectUrl(u.release.url),
               "newest published release offered (drafts and non-versions skipped)");
+        ReleaseFile setup;
+        std::string why;
+        check(u.release.files.size() == 2 && findSetup(u.release, setup, why) && setup.size == 75853926u && setup.sha256.size() == 64u && u.release.files[1].sha256.empty(),
+              "the files of a release and their checksums read");
+        u = evaluateReleases("[{\"tag_name\":\"v9\",\"assets\":null},{\"tag_name\":\"v8\",\"assets\":[]}]", "1");
+        check(u.ok && u.release.files.empty(), "releases without files");
+        for (const char *bad : {"[{\"assets\":[1]}]", "[{\"assets\":[{\"name\":}]}]", "[{\"assets\":[{\"name\":\"a\"}"})
+            check(!evaluateReleases(bad, "1").ok, std::string("bad file list rejected: ") + bad);
+        failures += runApplySelfTest(dir / "update", log);
         u = evaluateReleases(kSampleReleases, "0.2.0");
         check(u.ok && !u.available, "newer installed version: up to date");
         u = evaluateReleases("[]", "0.1.0");

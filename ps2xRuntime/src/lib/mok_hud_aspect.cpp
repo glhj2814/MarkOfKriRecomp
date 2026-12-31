@@ -2,7 +2,6 @@
 //
 // PS2X_HUD_LOG=1     every 3 s, per VU1 program: packets, primitives by type, X range in pixels.
 // PS2X_HUD_PROGS=a,b hex VU1 program addresses to treat as overlay (replaces the built-in list).
-// PS2X_HUD_FIX=1     squeeze the overlay to 4:3 (default off: matches PCSX2 widescreen).
 
 #include "runtime/mok_hud_aspect.h"
 
@@ -52,17 +51,6 @@ namespace
             return r;
         }();
         return s;
-    }
-
-    // Off by default: PCSX2's widescreen patch draws the 2D overlay stretched across the full
-    // width, and the port matches it 1:1. PS2X_HUD_FIX=1 squeezes the overlay back to 4:3.
-    bool fixEnabled()
-    {
-        static const bool on = [] {
-            const char *v = std::getenv("PS2X_HUD_FIX");
-            return v && v[0] == '1';
-        }();
-        return on;
     }
 
     bool logEnabled()
@@ -217,9 +205,8 @@ bool transformPath1(const uint8_t *data, uint32_t sizeBytes, std::vector<uint8_t
     const uint32_t prog = g_program.load(std::memory_order_relaxed);
     const float k = g_squeeze.load();
     const bool overlay = overlayPrograms().count(prog) != 0;
-    // Squeezed only for an ultrawide picture (setSqueeze < 1), or 4:3 with PS2X_HUD_FIX=1.
+    // Squeezed for an ultrawide picture, or with the setting display.hud=1 (setSqueeze < 1).
     const bool apply = overlay && k < 0.999f;
-    (void)fixEnabled;
     const bool log = logEnabled();
     if (!apply && !log)
         return false;

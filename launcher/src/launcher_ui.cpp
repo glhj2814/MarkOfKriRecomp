@@ -533,6 +533,15 @@ void progress(float fraction, const ImVec2 &size, const char *overlay)
     }
 }
 
+// Dear ImGui ignores Enter and (A) after the mouse was used, until something was moved to. The first button of a new
+// dialog is drawn bright, so it has to react at once.
+static bool shownWithFocus(bool open)
+{
+    if (open && ImGui::IsWindowAppearing())
+        ImGui::SetNavCursorVisible(true);
+    return open;
+}
+
 bool beginDialog(const char *title, float width)
 {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -542,7 +551,7 @@ bool beginDialog(const char *title, float width)
     if (!g_on)
     {
         ImGui::SetNextWindowSize(ImVec2(std::min(vp->WorkSize.x - em * 4.0f, width), 0));
-        return ImGui::BeginPopupModal(title, nullptr, kFixed);
+        return shownWithFocus(ImGui::BeginPopupModal(title, nullptr, kFixed));
     }
     ImGui::SetNextWindowSize(ImVec2(std::min(vp->WorkSize.x - em * 1.0f, width + em * 5.0f), 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em * 4.2f, em * 2.4f));
@@ -551,7 +560,7 @@ bool beginDialog(const char *title, float width)
     const bool open = ImGui::BeginPopupModal(title, nullptr, kFixed | ImGuiWindowFlags_NoTitleBar);
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
-    if (!open)
+    if (!shownWithFocus(open))
         return false;
     const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
     drawScroll(ImRect(at, ImVec2(at.x + size.x, at.y + size.y * 1.07f))); // the paper ends above its curls

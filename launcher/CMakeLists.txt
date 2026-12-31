@@ -59,6 +59,8 @@ add_library(mok_launcher_parts STATIC
     src/launcher_mods.h
     src/launcher_update.cpp
     src/launcher_update.h
+    src/launcher_apply.cpp
+    src/launcher_apply.h
     src/launcher_crash.cpp
     src/launcher_crash.h
     src/mok_crash_report.cpp # also used by the game: docs/crash_reports.md

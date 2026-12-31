@@ -7,8 +7,10 @@ Nothing is uploaded by itself.
 
 - Reports are in `crash_reports\<date>_<time>\` in the game's data folder (beside `pc_settings.ini`). The newest 10 are kept.
   If that folder cannot be written: `%LOCALAPPDATA%\MarkOfKri\crash_reports`.
-- After a crash the launcher comes back with a message: **Open report folder**, **Copy summary**, **Close**. The same folder
+- After a crash the launcher comes back with a message: **Report on GitHub**, **Open folder**, **Copy summary**, **Close**. The same folder
   is behind **Crash reports** on the Advanced tab. A report not shown yet is shown the next time the launcher starts.
+- **Report on GitHub** first shows the text: the summary without folders, user name and computer name. **Open GitHub** then opens
+  the form for a new issue in the browser with that text in the link. The player posts it, or not. No file goes with it.
 - Ask players for `report.txt`, and `crash.dmp` when it is there. `report.txt` is useful alone.
 
 | File | Content |

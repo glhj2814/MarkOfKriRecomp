@@ -4,6 +4,7 @@
 #include "mok_crash_report.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -38,6 +39,85 @@ bool isReportName(const std::string &n) // 2026-12-22_14-03-55, 2026-12-22_14-03
         return false;
     return n.find_first_not_of("0123456789-_") == std::string::npos;
 }
+
+constexpr const char *kIssueForm = "https://github.com/glhj2814/MarkOfKriRecomp/issues/new";
+constexpr size_t kLongestUrl = 2000; // Windows opens links of up to 2083 characters
+
+std::string urlEncode(const std::string &s)
+{
+    std::string r;
+    for (const unsigned char c : s)
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+            r += static_cast<char>(c);
+        else
+        {
+            char hex[4];
+            std::snprintf(hex, sizeof(hex), "%%%02X", c);
+            r += hex;
+        }
+    return r;
+}
+
+// Everything from the start of a path to the end of its line or its closing quote: a folder name can hold spaces.
+std::string withoutPaths(const std::string &line)
+{
+    for (size_t i = 0; i + 1 < line.size(); ++i)
+    {
+        const bool drive = i + 2 < line.size() && std::isalpha(static_cast<unsigned char>(line[i])) && line[i + 1] == ':' &&
+                           (line[i + 2] == '\\' || line[i + 2] == '/') && (i == 0 || !std::isalnum(static_cast<unsigned char>(line[i - 1])));
+        const bool network = (line[i] == '\\' && line[i + 1] == '\\') || (line[i] == '/' && line[i + 1] == '/' && (i == 0 || line[i - 1] != ':'));
+        const size_t variable = line[i] == '%' ? line.find('%', i + 1) : std::string::npos;
+        const bool named = variable != std::string::npos && variable + 1 < line.size() && (line[variable + 1] == '\\' || line[variable + 1] == '/');
+        if (!drive && !network && !named)
+            continue;
+        const char quote = i > 0 && (line[i - 1] == '"' || line[i - 1] == '\'') ? line[i - 1] : '\0';
+        const size_t end = quote ? line.find(quote, i) : std::string::npos;
+        return line.substr(0, i) + "<folder>" + (end == std::string::npos ? std::string() : withoutPaths(line.substr(end)));
+    }
+    return line;
+}
+
+void replaceName(std::string &s, const std::string &name, const std::string &with)
+{
+    if (name.size() < 3)
+        return;
+    const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
+    for (size_t from = 0;;)
+    {
+        const auto at = std::search(s.begin() + static_cast<std::ptrdiff_t>(from), s.end(), name.begin(), name.end(), same);
+        if (at == s.end())
+            return;
+        from = static_cast<size_t>(at - s.begin());
+        s.replace(from, name.size(), with);
+        from += with.size(); // the new text may hold the name: an account called "user"
+    }
+}
+std::string variableText(const wchar_t *name) // as UTF-8, like the report: an account name can be in any alphabet
+{
+    const wchar_t *v = _wgetenv(name);
+    return v ? toUtf8(fs::path(v)) : "";
+}
+// A disc image named without its folder: from the start of its words to the ending.
+std::string withoutDiscName(const std::string &line)
+{
+    std::string low = line;
+    for (char &c : low)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (const char *ending : {".iso", ".bin", ".chd", ".cso", ".img", ".mdf", ".nrg"})
+    {
+        const size_t at = low.find(ending);
+        const size_t end = at == std::string::npos ? at : at + 4;
+        if (at == std::string::npos || (end < line.size() && std::isalnum(static_cast<unsigned char>(line[end]))))
+            continue;
+        size_t from = line.find_last_of("\"':=<>[", at);
+        from = from == std::string::npos ? 0 : from + 1;
+        while (from < at && line[from] == ' ')
+            ++from;
+        return line.substr(0, from) + "<disc image>" + withoutDiscName(line.substr(end));
+    }
+    return line;
+}
+std::string issueTitle(const CrashReport &r) { return r.kind == "hang" ? "Hang report" : r.kind == "graphics device lost" ? "Graphics card lost" : "Crash report"; }
 } // namespace
 
 fs::path crashReportsDir(const LauncherConfig &cfg) { return cfg.gameDir / "crash_reports"; }
@@ -121,6 +201,42 @@ std::string crashHeading(const CrashReport &r)
     return launcher ? "The launcher closed because of an error." : "The game closed because of an error.";
 }
 
+std::string cleanSummary(const CrashReport &r)
+{
+    std::string text;
+    std::istringstream lines(r.summary);
+    for (std::string line; std::getline(lines, line);)
+    {
+        line = withoutDiscName(withoutPaths(line));
+        replaceName(line, variableText(L"USERNAME"), "<user>");
+        replaceName(line, variableText(L"COMPUTERNAME"), "<computer>");
+        text += line + "\n";
+    }
+    return text;
+}
+
+std::string issueText(const CrashReport &r, bool *shortened)
+{
+    const std::string start = "What I was doing: \n\n", cut = "(shortened)\n";
+    if (shortened)
+        *shortened = false;
+    const size_t room = kLongestUrl - std::string(kIssueForm).size() - urlEncode(issueTitle(r)).size() - std::string("?title=&body=").size();
+    std::string text = start;
+    std::istringstream lines(cleanSummary(r));
+    for (std::string line; std::getline(lines, line);)
+    {
+        if (urlEncode(text + line + "\n" + cut).size() > room)
+        {
+            if (shortened)
+                *shortened = true;
+            return text + cut;
+        }
+        text += line + "\n";
+    }
+    return text;
+}
+std::string issueUrl(const CrashReport &r) { return std::string(kIssueForm) + "?title=" + urlEncode(issueTitle(r)) + "&body=" + urlEncode(issueText(r)); }
+
 int runCrashSelfTest(const fs::path &dir, const fs::path &fakeRunner, std::string &log)
 {
     int failures = 0;
@@ -137,6 +253,53 @@ int runCrashSelfTest(const fs::path &dir, const fs::path &fakeRunner, std::strin
     check(exitCodeProblem(0).empty() && exitCodeProblem(0x40010004ul).empty() && !exitCodeProblem(1).empty() &&
               exitCodeProblem(0xC0000135ul).find(".dll") != std::string::npos,
           "exit codes explained");
+    {
+        const std::string userText = variableText(L"USERNAME"), pcText = variableText(L"COMPUTERNAME");
+        const char *user = userText.empty() ? nullptr : userText.c_str(), *pc = pcText.empty() ? nullptr : pcText.c_str();
+        CrashReport r;
+        r.kind = "crash";
+        r.summary = std::string("Version: 9.9\nDisc: \"D:\\My Games\\disc.iso\" ok\nFolder: C:/Games/Mark of Kri\nReport: %USERPROFILE%\\Desktop\\x\n") +
+                    "Share: \\\\server\\stuff\nLoad: 50% of 100%\nRatio: 16:9 a:b\nBy " + (user ? user : "nobody") + " on " + (pc ? pc : "nothing") + "\n";
+        const std::string t = issueText(r), u = issueUrl(r);
+        check(t.find("Version: 9.9") != std::string::npos && t.find("50% of 100%") != std::string::npos && t.find("16:9 a:b") != std::string::npos,
+              "issue text: the facts stay");
+        check(t.find("\"<folder>\" ok") != std::string::npos && t.find("My Games") == std::string::npos && t.find("Mark of Kri") == std::string::npos &&
+                  t.find("Desktop") == std::string::npos && t.find("server") == std::string::npos && t.find('\\') == std::string::npos,
+              "issue text: no folders");
+        check((!user || std::string(user).size() < 3 || t.find(user) == std::string::npos) && (!pc || std::string(pc).size() < 3 || t.find(pc) == std::string::npos),
+              "issue text: no user or computer name");
+        check(isProjectUrl(u) && u.find_first_of(" \"<>\n") == std::string::npos, "issue link: this project's page, encoded");
+        for (const auto &[in, out] : std::vector<std::pair<std::string, std::string>>{
+                 {"Disc: The Mark of Kri (USA).iso", "Disc: <disc image>"},
+                 {"Disc: \"My game.ISO\" 4 GB", "Disc: \"<disc image>\" 4 GB"},
+                 {"Disc: D:/Spiele/\xC3\x9C" "ber uns/Kri.iso", "Disc: <folder>"},
+                 {"Disc: E:\\\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0\\Kri 1.iso", "Disc: <folder>"},
+                 {"From //nas/my games/x", "From <folder>"},
+                 {"See https://github.com/x", "See https://github.com/x"},
+                 {"Module: x.isolated", "Module: x.isolated"},
+                 {"Window: 1920x1080, HDR: off", "Window: 1920x1080, HDR: off"}})
+        {
+            CrashReport one;
+            one.summary = in + "\n";
+            check(cleanSummary(one) == out + "\n", "cleaned: " + out + (cleanSummary(one) == out + "\n" ? "" : " | got " + cleanSummary(one)));
+        }
+        _wputenv_s(L"MOK_TEST_NAME", L"J\u00F6rg \u0416");
+        std::string foreign = "By J\xC3\xB6rg \xD0\x96.";
+        replaceName(foreign, variableText(L"MOK_TEST_NAME"), "<user>");
+        check(foreign == "By <user>.", "an account name in another alphabet");
+        _wputenv_s(L"MOK_TEST_NAME", L"");
+        check(urlEncode("a b&c=#\n\xC3\xA9%") == "a%20b%26c%3D%23%0A%C3%A9%25", "text encoded for a link");
+        std::string named = "User, USER and user";
+        replaceName(named, "user", "<user>");
+        check(named == "<user>, <user> and <user>", "an account called user");
+        for (int i = 0; i < 300; ++i)
+            r.summary += "Line " + std::to_string(i) + ": \xC3\xA9\xC3\xA9 & more\n";
+        bool shortened = false;
+        issueText(r, &shortened);
+        check(shortened && cleanSummary(r).find("Line 299") != std::string::npos && cleanSummary(r).find("My Games") == std::string::npos,
+              "the whole text for the clipboard, cleaned the same way");
+        check(issueUrl(r).size() <= kLongestUrl && issueText(r).find("(shortened)\n") != std::string::npos, "issue link: a long summary is shortened");
+    }
     if (!fs::exists(fakeRunner))
     {
         log += "SKIP  crash tests (fake runner not found)\n";

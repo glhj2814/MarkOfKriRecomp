@@ -58,6 +58,7 @@ namespace mokaddon
     inline constexpr Setting kSettings[] = {
         {"display.aspect", "widescreen", "", 0, 1, 0},
         {"display.movies", "widescreen", "", 0, 1, 0},
+        {"display.hud", "widescreen", "", 0, 0, 0},
         {"display.resolution", "widescreen", "", 7, 0, 0}, // the ultrawide window sizes
         {"graphics.render_res", "resolution", "", 0, 0, 1},
         {"graphics.auto_res", "resolution", "smoothing", 0, 0, 1}, // supersampling goes lower with it too

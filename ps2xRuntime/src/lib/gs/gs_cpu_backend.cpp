@@ -11,6 +11,7 @@
 #include "gs_vk_raster.h"
 #include "runtime/gs/gs_hires.h"
 #include "../mok_mem_log.h"
+#include "runtime/mok_auto_steps.h"
 #include "runtime/mok_high_fps.h"
 #include "ThreadNaming.h"
 #include <typeinfo>
@@ -4282,6 +4283,7 @@ namespace
     std::atomic<uint32_t> g_hiActive{1u};
     std::atomic<bool> g_hiAvailable{false};
     std::atomic<bool> g_hiLowEnd{true};
+    std::atomic<uint32_t> g_hiHighest{4u};
     std::atomic<bool> g_hiAutoWanted{true}; // the player's setting
     bool hiAutoOn() // PS2X_AUTO_RES, when set, wins
     {
@@ -4293,7 +4295,8 @@ namespace
     // that turns out too much. PS2X_AUTO_RES=0 keeps the resolution set.
     struct HiAuto
     {
-        uint32_t cap = 4u, set = 0u, captures = 0u, bad = 0u, good = 0u, goodNeeded = 20u, sinceUp = 1000u;
+        uint32_t cap = 4u, set = 0u, captures = 0u, bad = 0u, testSteps = 0u;
+        mokauto::StepUp up;
         std::chrono::steady_clock::time_point windowStart = std::chrono::steady_clock::now();
 
         void frame(GSGpuRaster &gpu, uint32_t wanted)
@@ -4303,6 +4306,7 @@ namespace
                 mokhfps::setCanLowerResolution(false);
                 if (set != 0u)
                     *this = HiAuto{};
+                cap = gshires::kMaxScale; // no limit; switched on, it starts at 4x and goes up from there
                 return;
             }
             if (wanted != set) // the player chose another resolution
@@ -4331,14 +4335,13 @@ namespace
             static const bool s_test = std::getenv("PS2X_AUTO_RES_TEST") != nullptr;
             if (s_test)
             {
-                if (++good % 8u == 0u)
+                if (++testSteps % 8u == 0u)
                 {
                     cap = now > 2u ? now - 1u : wanted;
                     std::fprintf(stderr, "[gs:auto] test %ux -> %ux: GPU ms per vblank native %.1f high-res %.1f\n", now, cap, load.nativeMs / kWindow, load.sharpMs / kWindow);
                 }
                 return;
             }
-            sinceUp = std::min(sinceUp + 1u, 1000u);
             const double nativeMs = load.nativeMs / kWindow, sharpMs = load.sharpMs / kWindow;
             // Behind: the GS thread waited for the GPU, or the GPU has no time left (it would be next to hold
             // the game back even where something else does so now).
@@ -4357,9 +4360,8 @@ namespace
             if (bad >= 2u && now > 2u)
             {
                 cap = now - 1u;
-                if (sinceUp < 40u) // the last step up did not hold
-                    goodNeeded = std::min(goodNeeded * 2u, 320u);
-                bad = good = 0u;
+                up.wentDown();
+                bad = 0u;
                 std::fprintf(stderr, "[gs:auto] %ux -> %ux: waited %.0f ms in the last half second, GPU ms per vblank native %.1f high-res %.1f\n", now, cap, load.waitMs, nativeMs,
                              sharpMs);
                 return;
@@ -4367,13 +4369,12 @@ namespace
             const double step = double(now + 1u) / double(now);
             // Measured in levels, the cost grows about in line with the scale, not with its square: much of it is per
             // triangle. A step that turns out too much is taken back, and tried again later each time.
-            const bool room = now < wanted && load.waitMs < 2.0 && (shared ? mokhfps::holdsEasily() : nativeMs + sharpMs * step < 11.0);
-            good = room ? good + 1u : 0u;
-            if (good >= goodNeeded)
+            const bool room = now < wanted && load.waitMs < 2.0 && (shared ? mokhfps::holdsEasily() && mokhfps::roomForScale(now + 1u) : nativeMs + sharpMs * step < 11.0);
+            if (up.update(std::min(elapsedMs, 2000.0) / 1000.0, room, shared))
             {
                 cap = now + 1u;
-                good = 0u;
-                sinceUp = 0u;
+                if (shared)
+                    mokhfps::scaleGoesUp(cap);
                 std::fprintf(stderr, "[gs:auto] %ux -> %ux: GPU ms per vblank native %.1f high-res %.1f\n", now, cap, nativeMs, sharpMs);
             }
         }
@@ -4507,13 +4508,14 @@ namespace
 
 namespace gshires
 {
-void setWantedScale(uint32_t scale) { g_hiWanted.store(std::clamp<uint32_t>(scale, 1u, 4u)); }
+void setWantedScale(uint32_t scale) { g_hiWanted.store(std::clamp<uint32_t>(scale, 1u, kMaxScale)); }
 uint32_t wantedScale() { return g_hiWanted.load(); }
 void setWantedAniso(uint32_t samples) { g_hiAniso.store(std::clamp<uint32_t>(samples, 1u, 16u)); }
 void setAutoRes(bool on) { g_hiAutoWanted.store(on); }
 uint32_t activeScale() { return g_hiActive.load(); }
 bool available() { return g_hiAvailable.load(); }
 bool lowEnd() { return g_hiLowEnd.load(); }
+uint32_t highestScale() { return g_hiHighest.load(); }
 void setZeroCopy(bool on) { g_hiZeroCopy.store(on); }
 bool zeroCopy() { return g_hiZeroCopy.load(); }
 uint64_t adapterLuid()
@@ -8434,6 +8436,8 @@ void GSCpuBackend::GpuCreateUnlocked()
     g_hiRaster.store(m_gpu.get());
     mokhfps::setSupported(m_gpu != nullptr); // last: the second renderer asks for g_hiRaster
     g_hiLowEnd.store(!m_gpu || m_gpu->LowEndAdapter());
+    g_hiHighest.store(m_gpu ? m_gpu->HighestScale() : 1u);
+    g_hiWanted.store(std::min(g_hiWanted.load(), std::max(4u, g_hiHighest.load()))); // set before the card was known
     if (!m_gpu)
         std::fprintf(stderr, "[gs:gpu] GPU rasterizer unavailable, drawing on the CPU\n");
 }

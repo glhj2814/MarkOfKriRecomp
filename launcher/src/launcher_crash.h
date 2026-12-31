@@ -27,6 +27,11 @@ void markCrashReportsSeen(const std::vector<CrashReport> &reports);
 std::string exitCodeProblem(unsigned long code);
 // Heading and explanation for the message after a crash.
 std::string crashHeading(const CrashReport &r);
+// "Report on GitHub". The text is all that goes out, and the player sees it first: the summary without folders, Windows user name and
+// computer name, short enough for a link. The link opens GitHub's form for a new issue with it; only the player can post it there.
+std::string cleanSummary(const CrashReport &r); // the same text, whole: for the clipboard
+std::string issueText(const CrashReport &r, bool *shortened = nullptr);
+std::string issueUrl(const CrashReport &r);
 
 // Crash report part of the self-test: lets the fake runner crash for real (launcher_crash.cpp).
 int runCrashSelfTest(const fs::path &dir, const fs::path &fakeRunner, std::string &log);

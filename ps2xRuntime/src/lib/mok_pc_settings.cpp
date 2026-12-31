@@ -20,6 +20,7 @@
 #include "runtime/mok_high_fps.h"
 #include "runtime/mok_loading.h"
 #include "runtime/mok_studio_video.h"
+#include "runtime/mok_volume.h"
 #include "runtime/mok_modern_camera.h"
 #include "runtime/mok_presets.h"
 #include "runtime/mok_quit.h"
@@ -30,6 +31,7 @@
 #include "vk/mok_vk_settings.h"
 #include "runtime/gs/gs_hires.h"
 #include "runtime/ee_frame_rate.h"
+#include "runtime/mok_pad_direct.h"
 #include "runtime/gs/gs_ray_tracing.h"
 #include "runtime/ee_scheduler.h"
 
@@ -115,6 +117,10 @@ namespace
         kGfxRtReflections,
         kFpsCounter,
         kGfxPreset,
+        kAudioMaster,
+        kAudioMovies,
+        kAudioBackground,
+        kHudShape,
         kKeyCount
     };
     struct KeyDef
@@ -136,7 +142,7 @@ namespace
         {"graphics.hdr_peak", 0},   // index into kHdrPeak (0 = what the monitor reports)
         {"graphics.hdr_paper", 0},  // index into kHdrPaper (0 = Windows SDR content brightness)
         {"graphics.hdr_gamma", 0},  // 0 sRGB (as Windows shows SDR games with HDR on), 1 pure 2.2 (CRT-like)
-        {"graphics.render_res", 0}, // internal resolution: 0 native (PS2), 1 2x, 2 3x, 3 4x
+        {"graphics.render_res", 0}, // internal resolution: 0 native (PS2), 1 2x, 2 3x, 3 4x, 4 5x, 5 6x, 6 8x
         {"graphics.aniso", 0},      // anisotropic filtering: 0 standard, 1 2x, 2 4x, 3 8x, 4 16x
         {"graphics.frame_rate", 1}, // index into kFrameRates: 0 30 fps (the PS2's timing), 1 60 fps (faster EE clock, governed), more
         {"graphics.frame_generation", 0}, // FSR frame generation: 0 off, 1 on (60 -> 120, Vulkan only; vk/fg/)
@@ -146,6 +152,10 @@ namespace
         {mokaddon::kRayTracing[2], 0}, // reflections in water
         {"fps_counter", 0},         // on-screen counter: 0 off, 1 FPS, 2 FPS, frame time, vblanks and speed
         {mokpreset::kPresetKey, mokpreset::kCustom}, // mok_presets.h
+        {"audio.master", mokvol::kSteps}, // 0 off to 10 as loud as the original (mok_volume.h)
+        {"audio.movies", mokvol::kSteps}, // the same, only while a movie plays, on top of audio.master
+        {"audio.background", 1},          // 0 silent while another window is in front, 1 plays on
+        {"display.hud", 0},               // 0 as wide as the picture (as PCSX2 widescreen), 1 the original's shape, in the middle
     };
     constexpr Key kPresetKeys[] = {kGfxRenderRes, kGfxAutoRes, kGfxAA, kGfxSharpen, kFilter, kGfxAniso, kGfxFrameRate}; // as mokpreset::kKeys
     static_assert(std::size(kPresetKeys) == mokpreset::kCount);
@@ -176,15 +186,21 @@ namespace
         static const char *t[] = {"OFF", "SMAA", "SMAA", "SSAA 4X", "SSAA 9X", "SSAA 16X"};
         return t[std::clamp(v, 0, kAaCount - 1)];
     }
+    constexpr int kRenderResCount = 7;
+    int renderResScale(int v)
+    {
+        static constexpr int t[kRenderResCount] = {1, 2, 3, 4, 5, 6, 8};
+        return t[std::clamp(v, 0, kRenderResCount - 1)];
+    }
     const char *renderResText(int v)
     {
-        static const char *t[] = {"NATIVE", "2X", "3X", "4X"};
-        return t[std::clamp(v, 0, 3)];
+        static const char *t[kRenderResCount] = {"NATIVE", "2X", "3X", "4X", "5X (UNTESTED)", "6X (UNTESTED)", "8X (UNTESTED)"};
+        return t[std::clamp(v, 0, kRenderResCount - 1)];
     }
     // The internal resolution the GS draws at: the larger of RENDER RESOLUTION and supersampling.
     uint32_t wantedInternalScale(int renderRes, int aa, int aniso)
     {
-        uint32_t s = static_cast<uint32_t>(std::clamp(renderRes, 0, 3) + 1);
+        uint32_t s = static_cast<uint32_t>(renderResScale(renderRes));
         s = std::max<uint32_t>(s, static_cast<uint32_t>(ssaaAxis(aa))); // SSAA 4X/9X/16X = 2/3/4 per axis
         if (aniso > 0)
             s = std::max<uint32_t>(s, 2u); // anisotropic filtering runs in the higher-resolution pass
@@ -206,6 +222,8 @@ namespace
                k == kGfxFrameGen || k == kGfxHdrGamma || k == kGfxRenderRes || k == kGfxAniso || k == kGfxFrameRate ||
                k == kGfxAutoRes || k == kGfxRtOcclusion || k == kGfxRtShadows || k == kGfxRtReflections || k == kGfxPreset;
     }
+
+    bool keyOnAudioPage(int k) { return k == kAudioMaster || k == kAudioMovies || k == kAudioBackground; }
 
     std::mutex g_mutex;
     int g_values[kKeyCount];
@@ -365,7 +383,9 @@ namespace
         eeframerate::setTarget(rate == 30 ? 30 : 60);
         mokhfps::setTarget(rate);
         mokhfps::setFrameGeneration(getValue(kGfxFrameGen) != 0 && rate != 30); // needs a new picture every vblank
-        gshires::setWantedScale(wantedInternalScale(getValue(kGfxRenderRes), getValue(kGfxAA), getValue(kGfxAniso)));
+        // The file may ask for more than this card is offered.
+        const uint32_t scale = wantedInternalScale(getValue(kGfxRenderRes), getValue(kGfxAA), getValue(kGfxAniso));
+        gshires::setWantedScale(gshires::available() ? std::min(scale, std::max(4u, gshires::highestScale())) : scale);
         gshires::setWantedAniso(anisoSamples(getValue(kGfxAniso)));
         gshires::setAutoRes(getValue(kGfxAutoRes) != 0);
         pushRayTracing();
@@ -523,13 +543,22 @@ namespace
             setPreset(mokpreset::kAutomatic); // it depends on them
     }
 
+    void resetAudioDefaults()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (int i = 0; i < kKeyCount; ++i)
+            if (keyOnAudioPage(i))
+                g_values[i] = g_stored[i] = kKeys[i].def;
+        saveLocked();
+    }
+
     // Puts the settings shown on one page (graphics or display) back to their defaults.
     void resetPageDefaults(bool graphicsPage)
     {
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             for (int i = 0; i < kKeyCount; ++i)
-                if (keyOnGraphicsPage(i) == graphicsPage)
+                if (keyOnGraphicsPage(i) == graphicsPage && !keyOnAudioPage(i))
                     g_stored[i] = kKeys[i].def;
             applyAddonsLocked();
             if (graphicsPage)
@@ -815,8 +844,16 @@ namespace
         // CONTROLS pages, modelled by mok_controls.cpp (kPageControls + mokctl::Page).
         kPageControls = 3,
         kPageKeys = 4,
-        kPagePad = 5
+        kPagePad = 5,
+        kPageAudio = 6
     };
+    void resetShownPage(int page)
+    {
+        if (page == kPageAudio)
+            resetAudioDefaults();
+        else
+            resetPageDefaults(page == kPageGraphics);
+    }
     bool controlsPage(int page) { return page >= kPageControls && page <= kPagePad; }
     mokctl::Page ctlPage(int page) { return static_cast<mokctl::Page>(page - kPageControls); }
     int parentPage(int page) { return (page == kPageKeys || page == kPagePad) ? kPageControls : kPageRoot; }
@@ -958,6 +995,8 @@ namespace
             r.label = "RENDER RESOLUTION";
             r.key = kGfxRenderRes;
             r.choices = lowEnd ? 3 : 4;
+            while (r.choices < kRenderResCount && !lowEnd && renderResScale(r.choices) <= static_cast<int>(gshires::highestScale()))
+                ++r.choices; // for the fastest cards, not tested on many
             if (!gpu)
             {
                 r.enabled = false;
@@ -971,7 +1010,7 @@ namespace
                 r.value = renderResText(v);
                 r.hint0 = "DRAWS THE 3D WORLD WITH MORE";
                 r.hint1 = v == 0 ? "PIXELS: 512 X 448 AS ON PS2"
-                                 : (std::string("PIXELS: ") + std::to_string(512 * (v + 1)) + " X " + std::to_string(448 * (v + 1)));
+                                 : (std::string("PIXELS: ") + std::to_string(512 * renderResScale(v)) + " X " + std::to_string(448 * renderResScale(v)));
             }
             rows.push_back(r);
         }
@@ -983,7 +1022,7 @@ namespace
             r.value = gpu ? autoResText(getValue(kGfxAutoRes)) : "OFF";
             r.enabled = gpu && !autoResForced();
             r.hint0 = "KEEPS THE GAME SMOOTH: 3X AND";
-            r.hint1 = "4X GO LOWER IN HEAVY SCENES";
+            r.hint1 = "MORE GO LOWER IN HEAVY SCENES";
             rows.push_back(r);
         }
         {
@@ -1255,6 +1294,35 @@ namespace
         return rows;
     }
 
+    std::string volumeText(int v) { return v <= 0 ? "OFF" : std::to_string(std::min(v, mokvol::kSteps) * 10); }
+
+    std::vector<Row> buildAudioRows()
+    {
+        std::vector<Row> rows;
+        const auto add = [&](const char *label, Key key, int choices, std::string value, const char *hint0, const char *hint1) {
+            Row r;
+            r.label = label;
+            r.key = key;
+            r.choices = choices;
+            r.value = std::move(value);
+            r.hint0 = hint0;
+            r.hint1 = hint1;
+            rows.push_back(r);
+        };
+        add("MASTER VOLUME", kAudioMaster, mokvol::kSteps + 1, volumeText(getValue(kAudioMaster)), "EVERYTHING YOU HEAR. MUSIC AND",
+            "SOUND: IN THE GAME'S OPTIONS");
+        add("MOVIE VOLUME", kAudioMovies, mokvol::kSteps + 1, volumeText(getValue(kAudioMovies)), "ONLY WHILE A MOVIE PLAYS,", "ON TOP OF MASTER VOLUME");
+        add("IN BACKGROUND", kAudioBackground, 2, getValue(kAudioBackground) ? "PLAY ON" : "SILENT", "THE SOUND WHILE ANOTHER",
+            "WINDOW IS IN FRONT");
+        Row r;
+        r.kind = RowKind::Action;
+        r.label = "RESET TO DEFAULTS";
+        r.hint0 = "PUT EVERY AUDIO SETTING";
+        r.hint1 = "BACK TO ITS DEFAULT";
+        rows.push_back(r);
+        return rows;
+    }
+
     std::vector<Row> buildAllRows(int page)
     {
         std::vector<Row> rows;
@@ -1276,6 +1344,13 @@ namespace
             g.hint0 = smoothing ? "UPSCALING  ANTI-ALIASING" : "FRAME RATE  RENDERER";
             g.hint1 = smoothing && hdr ? "SHARPENING  HDR" : smoothing ? "SHARPENING  FRAME RATE" : hdr ? "HDR" : "";
             rows.push_back(g);
+            Row a;
+            a.kind = RowKind::Link;
+            a.label = "AUDIO";
+            a.target = kPageAudio;
+            a.hint0 = "MASTER VOLUME  MOVIES";
+            a.hint1 = "SOUND IN THE BACKGROUND";
+            rows.push_back(a);
             Row c;
             c.kind = RowKind::Link;
             c.label = "CONTROLS";
@@ -1288,6 +1363,8 @@ namespace
 
         if (page == kPageGraphics)
             return buildGraphicsRows();
+        if (page == kPageAudio)
+            return buildAudioRows();
         if (controlsPage(page))
             return buildControlsRows(page);
 
@@ -1368,6 +1445,17 @@ namespace
         }
         {
             Row r;
+            r.label = "MENUS AND HUD";
+            r.key = kHudShape;
+            r.choices = 2;
+            r.enabled = getValue(kAspect) != 1;
+            r.value = getValue(kHudShape) == 0 ? "WIDE" : "ORIGINAL SHAPE";
+            r.hint0 = r.enabled ? "WIDE STRETCHES TEXT AND ICONS" : "FOR WIDESCREEN";
+            r.hint1 = r.enabled ? "ORIGINAL SHAPE DOES NOT" : "";
+            rows.push_back(r);
+        }
+        {
+            Row r;
             r.label = "FPS COUNTER";
             r.key = kFpsCounter;
             r.choices = 3;
@@ -1406,6 +1494,8 @@ namespace
     {
         if (page == kPageRoot)
             return {"SOON"};
+        if (page == kPageAudio)
+            return {"PLAY ON", "SILENT", "OFF", "100"};
         if (controlsPage(page))
             return mokctl::menuValueTexts(ctlPage(page));
         if (page == kPageGraphics)
@@ -1435,7 +1525,7 @@ namespace
             g.push_back(rendererValueText()); // the longer text of a greyed row
             return g;
         }
-        std::vector<std::string> v = {"DESKTOP", "16:9 WIDESCREEN", "4:3 ORIGINAL", "ON", "OFF", "8", "FULL SCREEN", "ORIGINAL 4:3"};
+        std::vector<std::string> v = {"DESKTOP", "16:9 WIDESCREEN", "4:3 ORIGINAL", "ON", "OFF", "8", "FULL SCREEN", "ORIGINAL 4:3", "WIDE", "ORIGINAL SHAPE"};
         for (int i = 0; i < 3; ++i)
             v.push_back(windowModeText(i));
         for (int i = 0; i < kResolutionCount; ++i)
@@ -1450,6 +1540,8 @@ namespace
     {
         if (controlsPage(page))
             return mokctl::pageTitle(ctlPage(page));
+        if (page == kPageAudio)
+            return "PC SETTINGS - AUDIO";
         return page == kPageDisplay ? "PC SETTINGS - DISPLAY" : page == kPageGraphics ? "PC SETTINGS - GRAPHICS" : "PC SETTINGS";
     }
 
@@ -1816,7 +1908,7 @@ namespace
             }
             else if (cur && cur->kind == RowKind::Action)
             {
-                resetPageDefaults(g_menu.page == kPageGraphics);
+                resetShownPage(g_menu.page);
                 applyLevelWidescreen(rdram, gp, g_widescreen.load());
                 sound = 470;
                 dirty = true;
@@ -1832,7 +1924,7 @@ namespace
             }
             else if (g_menu.page != kPageRoot)
             {
-                resetPageDefaults(g_menu.page == kPageGraphics);
+                resetShownPage(g_menu.page);
                 applyLevelWidescreen(rdram, gp, g_widescreen.load());
                 sound = 470;
                 dirty = true;
@@ -2945,7 +3037,7 @@ void loadSettings()
         g_values[kGfxAA] = std::clamp(g_values[kGfxAA], 0, kAaCount - 1);
         if (g_values[kGfxAA] == kAaUnused)
             g_values[kGfxAA] = kAaSmaa;
-        g_values[kGfxRenderRes] = std::clamp(g_values[kGfxRenderRes], 0, 3);
+        g_values[kGfxRenderRes] = std::clamp(g_values[kGfxRenderRes], 0, kRenderResCount - 1);
         g_values[kGfxAniso] = std::clamp(g_values[kGfxAniso], 0, kAnisoCount - 1);
         g_values[kGfxFrameRate] = std::clamp(g_values[kGfxFrameRate], 0, kFrameRateCount - 1);
         g_values[kGfxFrameGen] = std::clamp(g_values[kGfxFrameGen], 0, 1);
@@ -2958,6 +3050,10 @@ void loadSettings()
         for (int i = kGfxRtOcclusion; i <= kGfxRtReflections; ++i)
             g_values[i] = std::clamp(g_values[i], 0, 1);
         g_values[kFpsCounter] = std::clamp(g_values[kFpsCounter], 0, 2);
+        g_values[kAudioMaster] = std::clamp(g_values[kAudioMaster], 0, mokvol::kSteps);
+        g_values[kAudioMovies] = std::clamp(g_values[kAudioMovies], 0, mokvol::kSteps);
+        g_values[kHudShape] = std::clamp(g_values[kHudShape], 0, 1);
+        g_values[kAudioBackground] = std::clamp(g_values[kAudioBackground], 0, 1);
         std::copy(std::begin(g_values), std::end(g_values), std::begin(g_stored));
         applyAddonsLocked();
         g_presetMemory = mokpreset::Memory();
@@ -3957,6 +4053,11 @@ void presenterApply(Texture &frameTexture)
     static int curMode = -1, curRes = -1, curMon = -1, curVsync = -1, curFilter = -1;
     g_monitorCount.store(std::max(1, GetMonitorCount()));
     {
+        const bool active = mokpad::gameInFront();
+        std::lock_guard<std::mutex> lock(g_mutex);
+        mokvol::g_wanted.store(mokvol::target(g_values[kAudioMaster], g_values[kAudioMovies], moviePlaying(), !g_values[kAudioBackground], active));
+    }
+    {
         // Checked every frame, not only when a setting changes: HDR can come on after the settings were
         // applied, and then OpenGL must stop waiting for vblank too (the HDR swap chain already does),
         // otherwise every frame waits twice and the picture runs at half the refresh rate.
@@ -4079,6 +4180,12 @@ void presenterApply(Texture &frameTexture)
     curMon = mon;
 }
 
+// How much narrower the 2D overlay is drawn than the picture: 1 fills its width.
+static float overlaySqueeze()
+{
+    return (getValue(kHudShape) ? 4.0f / 3.0f : 16.0f / 9.0f) / ultraAspect();
+}
+
 Rectangle presentRect(float screenWidth, float screenHeight)
 {
     if (screenWidth > 0.0f && screenHeight > 0.0f)
@@ -4089,9 +4196,9 @@ Rectangle presentRect(float screenWidth, float screenHeight)
     // never by stretching (the camera always uses the 16:9 value, see cameraAspectFactor).
     const bool wide = g_widescreen.load() && (!movie || getValue(kMovies) == 0);
     // Ultrawide (experimental): the picture takes the window's shape and the 2D overlay is kept at
-    // its 16:9 proportions in the middle.
+    // its 16:9 proportions in the middle, or 4:3 with display.hud=1.
     const float aspect = wide ? ultraAspect() : 4.0f / 3.0f;
-    mokhud::setSqueeze(wide ? (16.0f / 9.0f) / aspect : 1.0f);
+    mokhud::setSqueeze(wide ? overlaySqueeze() : 1.0f);
     float w = screenWidth;
     float h = w / aspect;
     if (h > screenHeight)
@@ -4131,7 +4238,7 @@ void presenterInput(const Rectangle &pic)
     const Vector2 wp = GetWindowPosition();
     const Vector2 onScreen{m.x + wp.x, m.y + wp.y};
     // The game's text coordinates: 640 x 448 with the origin in the middle of the picture.
-    const float squeeze = g_widescreen.load() ? (16.0f / 9.0f) / ultraAspect() : 1.0f; // ultrawide overlay
+    const float squeeze = g_widescreen.load() ? overlaySqueeze() : 1.0f;
     const float tx = ((m.x - pic.x) / pic.width * 640.0f - 320.0f) / squeeze;
     const float ty = (m.y - pic.y) / pic.height * 448.0f - 224.0f;
     g_mouseX.store(tx);

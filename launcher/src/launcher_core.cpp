@@ -132,84 +132,96 @@ const std::vector<DisplayOption> &displayOptions()
     static const std::vector<DisplayOption> opts = {
         // ---- DISPLAY page ----
         {"display.window_mode", "Window mode", 0, {"Windowed", "Borderless fullscreen", "Fullscreen"},
-         "Play in a window or fill the whole screen.", T::Display, false, false},
+         "Play in a window or fill the whole screen.", T::Display, false, kDisplayPage},
         {"display.resolution", "Resolution", 0,
          {"1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160", "960 x 720", "1440 x 1080",
           "2560 x 1080 (ultrawide, experimental)", "3440 x 1440 (ultrawide, experimental)",
           "5120 x 1440 (ultrawide, experimental)"},
          "Size of the game window, or the full screen display mode. Borderless fullscreen uses the desktop "
          "resolution of the monitor.",
-         T::Display, false, false},
+         T::Display, false, kDisplayPage},
         {"display.aspect", "Aspect ratio", 0, {"16:9 widescreen", "4:3 original", "Ultrawide (experimental)"},
          "16:9 shows a wider view; 4:3 is the original picture. Ultrawide (experimental, untested) fills a 21:9 or "
          "32:9 window.",
-         T::Display, false, false},
+         T::Display, false, kDisplayPage},
         {"display.vsync", "VSync", 1, {"Off", "On"}, "Match the monitor refresh to stop screen tearing.", T::Display,
-         false, false},
+         false, kDisplayPage},
         {"display.monitor", "Monitor", 0, {"1", "2", "3", "4", "5", "6", "7", "8"},
          "Choose the screen to play on (the game uses the last monitor if this one is not connected).", T::Display,
-         false, false},
+         false, kDisplayPage},
         {"display.movies", "Movies", 0, {"Full screen", "Original 4:3"},
          "Full screen fills the wide screen (as PCSX2 widescreen shows them); original 4:3 keeps their shape.",
-         T::Display, false, false},
+         T::Display, false, kDisplayPage},
+        {"display.hud", "Menus and HUD", 0, {"Wide", "Original shape"},
+         "In widescreen, wide stretches text and icons across the picture (as PCSX2 widescreen shows them); original shape keeps them "
+         "as they were on a 4:3 screen, in the middle.",
+         T::Display, false, kDisplayPage},
         {"fps_counter", "FPS counter", 0, {"Off", "FPS", "Details"},
          "Shows the game's own frame rate in the top right corner. Details adds the frame time, vblanks per second and "
          "game speed.",
-         T::Display, false, false},
+         T::Display, false, kDisplayPage},
         // ---- GRAPHICS page ----
         {"display.filter", "Upscaling", 0, {"Smooth", "Sharp pixels", "High quality"},
          "How the picture is enlarged: smooth (bilinear, as PCSX2), sharp pixels, or high quality (bicubic, the "
          "cleanest).",
-         T::Graphics, false, true},
+         T::Graphics, false, kGraphicsPage},
         {"graphics.render_res", "Render resolution", 0,
-         {"Native (512 x 448, as on PS2)", "2x (1024 x 896)", "3x (1536 x 1344)", "4x (2048 x 1792)"},
+         {"Native (512 x 448, as on PS2)", "2x (1024 x 896)", "3x (1536 x 1344)", "4x (2048 x 1792)", "5x (2560 x 2240, untested)", "6x (3072 x 2688, untested)", "8x (4096 x 3584, untested)"},
          "Draws the 3D world with more pixels. Needs the GPU renderer (a Direct3D 11 graphics card); the game "
-         "offers up to 3x on integrated or small GPUs.",
-         T::Graphics, false, true},
+         "offers up to 3x on integrated or small GPUs. 5x to 8x are for the fastest cards and have not been tested on many PCs.",
+         T::Graphics, false, kGraphicsPage},
         {"graphics.auto_res", "Automatic resolution", 1, {"Off", "On"},
-         "Keeps the game smooth: a render resolution of 3x or 4x (or SSAA 9x, 16x) goes lower while the graphics card "
+         "Keeps the game smooth: a render resolution of 3x or more (or SSAA 9x, 16x) goes lower while the graphics card "
          "falls behind, and back up afterwards. Off always draws at the chosen resolution.",
-         T::Graphics, false, true},
+         T::Graphics, false, kGraphicsPage},
         {"graphics.aa", "Anti-aliasing", 0, {"Off", nullptr, "SMAA", "SSAA 4x", "SSAA 9x", "SSAA 16x"},
          "Smooths jagged edges. SMAA: sharp, clean edges at little cost. SSAA 4x/9x/16x supersample every pixel "
          "(smoothest, slowest; needs the GPU renderer, 16x needs a faster GPU).",
-         T::Graphics, false, true},
+         T::Graphics, false, kGraphicsPage},
         {"graphics.sharpen", "Sharpening", 0, {"Off", "Low", "Medium", "High"},
-         "Brings out texture detail without harsh outlines (contrast-adaptive sharpening).", T::Graphics, false, true},
+         "Brings out texture detail without harsh outlines (contrast-adaptive sharpening).", T::Graphics, false, kGraphicsPage},
         {"graphics.aniso", "Texture filtering", 0, {"Standard", "AF 2x", "AF 4x", "AF 8x", "AF 16x"},
          "Sharper textures on floors and walls seen at an angle (draws at 2x or more). Needs the GPU renderer.",
-         T::Graphics, false, true},
+         T::Graphics, false, kGraphicsPage},
         {"graphics.frame_rate", "Frame rate", 1,
          {"30 fps", "60 fps", "90 fps", "120 fps", "144 fps", "240 fps", "Unlocked (as the display)"},
          "60 is the full speed of the original. 30 is for slow PCs. "
          "menus stay at 30 as on PS2. Above 60 the game still runs at 60 and in-between pictures are added: needs the "
          "Vulkan renderer, render resolution 2x or more, a display that fast and a strong graphics card.",
-         T::Graphics, false, true},
+         T::Graphics, false, kGraphicsPage},
         {"graphics.frame_generation", "Frame generation (FSR, experimental)", 0, {"Off", "On"},
          "Shows 120 pictures a second from the game's 60: the graphics card makes one between every two (AMD FSR 3). Takes the "
          "place of frame rates above 60 and costs far less. Adds about 17 ms of delay; moving things can show double "
          "edges, so the frame rate setting 120 is cleaner where the PC keeps up. Needs the Vulkan renderer, render resolution 2x or more and a display of 120 Hz or more.",
-         T::Graphics, false, true},
+         T::Graphics, false, kGraphicsPage},
         {"graphics.rt_occlusion", "Ray traced shading", 0, {"Off", "On"},
-         "Experimental. Soft shading where things meet: under feet, in corners, behind objects. " RT_NEEDS, T::Graphics, true, true},
+         "Experimental. Soft shading where things meet: under feet, in corners, behind objects. " RT_NEEDS, T::Graphics, true, kGraphicsPage},
         {"graphics.rt_shadows", "Ray traced shadows", 0, {"Off", "On"},
-         "Experimental. Ray traced shadows take the place of the characters' own. " RT_NEEDS, T::Graphics, true, true},
+         "Experimental. Ray traced shadows take the place of the characters' own. " RT_NEEDS, T::Graphics, true, kGraphicsPage},
         {"graphics.rt_reflections", "Ray traced reflections", 0, {"Off", "On"},
-         "Experimental. Water mirrors what stands around it. " RT_NEEDS, T::Graphics, true, true},
+         "Experimental. Water mirrors what stands around it. " RT_NEEDS, T::Graphics, true, kGraphicsPage},
 #undef RT_NEEDS
         // ---- GRAPHICS page, HDR rows ----
         {"graphics.hdr", "HDR", 0, {"Off", "On"},
          "Brighter highlights on an HDR monitor. Needs Use HDR turned on in Windows display settings.", T::Hdr, false,
-         true},
+         kGraphicsPage},
         {"graphics.hdr_peak", "Peak brightness", 0,
          {"Auto", "400 nits", "600 nits", "800 nits", "1000 nits", "1500 nits", "2000 nits", "4000 nits"},
-         "Brightest lights and fire. Auto uses what the monitor reports.", T::Hdr, false, true},
+         "Brightest lights and fire. Auto uses what the monitor reports.", T::Hdr, false, kGraphicsPage},
         {"graphics.hdr_paper", "Paper white", 0,
          {"Auto", "80 nits", "100 nits", "150 nits", "200 nits", "250 nits", "300 nits", "400 nits"},
-         "Brightness of normal white. Auto follows the Windows SDR content brightness.", T::Hdr, false, true},
+         "Brightness of normal white. Auto follows the Windows SDR content brightness.", T::Hdr, false, kGraphicsPage},
         {"graphics.hdr_gamma", "HDR gamma", 0, {"sRGB", "2.2"},
          "sRGB matches how Windows shows SDR games with HDR on; 2.2 gives deeper shadows (CRT-like).", T::Hdr, false,
-         true},
+         kGraphicsPage},
+        // ---- AUDIO page ----
+        {"audio.master", "Master volume", 10, {"Off", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"},
+         "Everything you hear; 100 is as loud as the original. The game's own Options menu has the volumes of music and sound.",
+         T::Audio, false, kAudioPage},
+        {"audio.movies", "Movie volume", 10, {"Off", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"},
+         "Only while a movie plays, on top of the master volume.", T::Audio, false, kAudioPage},
+        {"audio.background", "In background", 1, {"Silent", "Play on"}, "The sound while another window is in front of the game.",
+         T::Audio, false, kAudioPage},
     };
     return opts;
 }
@@ -354,13 +366,13 @@ void GameSettings::choosePreset(int wanted, mokpreset::Pc pc)
             values[static_cast<size_t>(optionIndexOf(mokpreset::kKeys[i]))] = v;
 }
 
-void GameSettings::resetPage(bool graphicsPage)
+void GameSettings::resetPage(int gamePage)
 {
     const auto &opts = displayOptions();
     for (size_t i = 0; i < opts.size(); ++i)
-        if (opts[i].graphicsPage == graphicsPage)
+        if (opts[i].gamePage == gamePage)
             values[i] = opts[i].def;
-    if (graphicsPage)
+    if (gamePage == kGraphicsPage)
         preset = mokpreset::find(presetSettings(*this), addons);
 }
 

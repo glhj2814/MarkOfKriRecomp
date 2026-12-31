@@ -1,6 +1,7 @@
 #include "ps2_audio_stream.h"
 
 #include "ps2_host_backend.h"
+#include "runtime/mok_volume.h"
 
 #include <algorithm>
 #include <chrono>
@@ -447,6 +448,8 @@ namespace
             return;
         }
         ring->pop(static_cast<int16_t *>(buffer), frames);
+        static mokvol::Fader volume;
+        volume.apply(static_cast<int16_t *>(buffer), frames, mokvol::g_wanted.load(std::memory_order_relaxed));
         static HostPcmCapture capture;
         capture.append(static_cast<const int16_t *>(buffer), frames);
     }

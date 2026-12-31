@@ -779,12 +779,19 @@ void logGameRead(bool padFromDirect, uint32_t padDown, const Request &rq, const 
     if (line[0])
         std::fputs(line, stderr);
 }
+bool gameInFront()
+{
+    DWORD owner = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &owner);
+    return owner == GetCurrentProcessId();
+}
 } // namespace mokpad
 
 #else // not Windows: raylib only
 
 namespace mokpad
 {
+bool gameInFront() { return true; }
 bool direct() { return false; }
 bool logging() { return false; }
 void read(const Request &rq, Result &out)

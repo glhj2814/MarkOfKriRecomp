@@ -78,6 +78,9 @@ namespace mokpad
     // The program is about to end: motors off now and for good.
     void stopMotors();
 
+    // One of the game's windows is the one in front: the picture has a window of its own with HDR.
+    bool gameInFront();
+
     // Unit tests: a made-up controller in place of XInput's and of the window in front. Null takes it away again and
     // leaves no controller at all. Windows only; elsewhere there is no vibration to test.
     struct TestController

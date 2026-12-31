@@ -10,6 +10,17 @@
 namespace gshires
 {
     // Wanted scale (1..4) from the Graphics page; the GS thread applies it at its next frame capture.
+    inline constexpr uint32_t kMaxScale = 8u;
+    // The highest scale offered. Above 4x a card needs 8 GB (some call 7.7 that): the GS memory is there scale x scale times for each of up
+    // to four pictures drawn at once, and with it come the finished pictures. The largest buffer decides as well.
+    constexpr uint32_t highestScale(bool lowEnd, uint64_t cardBytes, uint64_t largestBuffer)
+    {
+        uint32_t s = lowEnd ? 3u : cardBytes >= 7700ull << 20 ? kMaxScale : 4u;
+        while (s > 4u && uint64_t{s} * s * (4u << 20) > largestBuffer)
+            s = s == 8u ? 6u : s - 1u;
+        return s;
+    }
+    uint32_t highestScale(); // of this PC's card
     void setWantedScale(uint32_t scale);
     uint32_t wantedScale();
     // Anisotropic filtering samples (1 = off, 2..16); applies only at a scale of 2 or more.

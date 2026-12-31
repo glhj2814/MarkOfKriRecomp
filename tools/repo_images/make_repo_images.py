@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve()
 ROOT = HERE.parents[2]
 OUT = ROOT / 'docs' / 'images'
 FONT = next((p / 'launcher/assets/Shojumaru-Regular.ttf' for p in HERE.parents if (p / 'launcher/assets/Shojumaru-Regular.ttf').is_file()), None)
-VERSION = '0.1.2-alpha'
+VERSION = '0.1.3-alpha'
 TITLE = 'THE MARK OF KRI'  # one even line of capitals
 
 

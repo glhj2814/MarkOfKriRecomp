@@ -137,6 +137,7 @@ public:
                  std::vector<uint8_t> &out);
     // A slower or integrated GPU (for greying out the heaviest settings).
     virtual bool LowEndAdapter() const;
+    virtual uint32_t HighestScale() const; // gshires::highestScale()
     virtual bool HiResShadersReady() const; // compiled in the background at start-up
 
     // ---- Zero-copy hand-off of the resolved picture (GPU only, no CPU readback) ----
