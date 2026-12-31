@@ -83,4 +83,4 @@ WGL_NV_DX_interop OpenGL extension. No code from them is redistributed.
 
 ## The port
 
-Written with AI coding assistants (including Anthropic's Claude) doing much of the code.
+**[Claude](https://claude.com/claude-code)** (Anthropic's AI model): wrote much of the port's code, tests and documentation, directed and playtested by glhj2814. Other AI coding assistants helped too.
