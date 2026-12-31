@@ -24,6 +24,13 @@ namespace ps2recomp
         Stub
     };
 
+    // Whether the writer of the combined output waits for a function that no thread will deliver any more. Results that are
+    // finished but not collected yet (readyCode) do not count as missing.
+    inline bool combinedOutputIsStuck(size_t outstanding, bool everythingScheduled, bool completedEmpty, bool readyEmpty)
+    {
+        return outstanding == 0u && everythingScheduled && completedEmpty && readyEmpty;
+    }
+
     class PS2Recompiler
     {
     public:

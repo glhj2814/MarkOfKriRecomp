@@ -5,7 +5,7 @@
 # The Mark of Kri - native PC port (alpha)
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="docs/images/badge-version.svg" alt="Version 0.1.1-alpha" height="32"></a>
+  <a href="CHANGELOG.md"><img src="docs/images/badge-version.svg" alt="Version 0.1.2-alpha" height="32"></a>
   <a href="#set-it-up"><img src="docs/images/badge-windows.svg" alt="Windows" height="32"></a>
   <a href="LICENSE"><img src="docs/images/badge-license.svg" alt="Licence: GPL-3.0" height="32"></a>
   <a href="#set-it-up"><img src="docs/images/badge-own-copy.svg" alt="Bring your own copy" height="32"></a>
@@ -15,7 +15,7 @@
 Sony Interactive Entertainment or the developers of the game. All trademarks belong to their owners.
 
 The Mark of Kri for the PlayStation 2, running as a native Windows program with modern PC options. This is an alpha
-(0.1.1-alpha): the game has not been played through from start to finish, most of the new
+(0.1.2-alpha): the game has not been played through from start to finish, most of the new
 options are lightly tested, and bugs and crashes are to be expected.
 
 <p align="center"><img src="docs/images/divider.svg" alt="" width="640"></p>
@@ -62,7 +62,7 @@ You need:
 - Your own disc image of the **USA version (SCUS-97140)** as a plain `.iso`
 
 Then:
-1. Download `MarkOfKri_Setup_0.1.1-alpha.exe` from the [Releases page](https://github.com/glhj2814/MarkOfKriRecomp/releases).
+1. Download `MarkOfKri_Setup_0.1.2-alpha.exe` from the [Releases page](https://github.com/glhj2814/MarkOfKriRecomp/releases).
    It is not signed, so Windows may warn about it. Its SHA-256 is in the release text, so you can check your download.
 2. Start it and choose your disc image. Pick the renderer and the add-ons you want. It needs no administrator rights and downloads nothing.
 3. It builds the game on your PC. That took about 3 minutes on one fast PC and can take much longer on others. Do not share the built game:

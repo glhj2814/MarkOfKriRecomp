@@ -47,6 +47,7 @@ void generated_fpu_c_lt(uint8_t*, R5900Context*, PS2Runtime*);
 void generated_fpu_c_nge(uint8_t*, R5900Context*, PS2Runtime*);
 void generated_fpu_c_le(uint8_t*, R5900Context*, PS2Runtime*);
 void generated_fpu_c_ngt(uint8_t*, R5900Context*, PS2Runtime*);
+void generated_vu0_vsub_mac_flags(uint8_t*, R5900Context*, PS2Runtime*);
 void generated_fpu_mfc1(uint8_t*, R5900Context*, PS2Runtime*);
 void generated_fpu_mtc1(uint8_t*, R5900Context*, PS2Runtime*);
 void generated_fpu_cfc1(uint8_t*, R5900Context*, PS2Runtime*);
@@ -619,6 +620,21 @@ void register_generated_fpu_execution_tests()
                         c.name);
                 }
             }
+        });
+        tc.Run("generated VSUB sets the MAC flags that the collision test reads", [](TestCase& t) {
+            const auto flags = [](float x, float y, float z, float w) {
+                auto ctx = makeGeneratedFpuContext();
+                ctx.vu0_vf[7] = _mm_set_ps(w, z, y, x);
+                ctx.vu0_vf[4] = _mm_set_ps(1.0f, 1.0f, 1.0f, 1.0f);
+                ctx.vu0_mac_flags = 0xFFFFu; // left over from something else
+                generated_vu0_vsub_mac_flags(nullptr, &ctx, nullptr);
+                return getRegU32(&ctx, 5);
+            };
+            t.Equals(flags(2.0f, 2.0f, 2.0f, 0.0f), 0x00u, "nothing below zero; w is not part of it");
+            t.Equals(flags(0.0f, 2.0f, 2.0f, 2.0f), 0x80u, "x below zero");
+            t.Equals(flags(2.0f, 0.0f, 2.0f, 2.0f), 0x40u, "y below zero");
+            t.Equals(flags(2.0f, 2.0f, 0.0f, 2.0f), 0x20u, "z below zero");
+            t.Equals(flags(1.0f, 0.0f, 1.0f, 1.0f), 0x4Au, "x and z zero, y below zero");
         });
         tc.Run("generated MULA.S then MADDA.S consumes live accumulator", [](TestCase& t) {
             auto ctx = makeGeneratedFpuContext();

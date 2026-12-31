@@ -150,6 +150,39 @@ int main(int argc, char** argv)
 
     names.emplace(sequenceAddress, sequence.name);
 
+    // VSUB.xyz vf8, vf7, vf4 and then CFC2 $5, vi17, as the game's collision test against moving models does.
+    {
+        constexpr uint32_t address = base + 0x500u;
+
+        Instruction sub{};
+        sub.address = address;
+        sub.opcode = OPCODE_COP2;
+        sub.rs = COP2_CO | 0xE;
+        sub.rt = 4;
+        sub.rd = 7;
+        sub.sa = 8;
+        sub.function = VU0_S1_VSUB;
+        sub.vectorInfo.vectorField = 0xE;
+
+        Instruction read{};
+        read.address = address + 4u;
+        read.opcode = OPCODE_COP2;
+        read.rs = COP2_CFC2;
+        read.rt = 5;
+        read.rd = VU0_CR_MAC;
+
+        Function function{};
+        function.name = "generated_vu0_vsub_mac_flags";
+        function.start = address;
+        function.end = address + 8u;
+        function.instructions.push_back(sub);
+        function.instructions.push_back(read);
+
+        names.emplace(address, function.name);
+        functions.push_back(function);
+        instructionSets.push_back({sub, read});
+    }
+
     // CVT.S.W uses COP1.W, not COP1.S.
     {
         constexpr uint32_t address = base + 0x140u;

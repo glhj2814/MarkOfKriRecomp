@@ -18,6 +18,8 @@
 #include "runtime/mok_controls.h"
 #include "runtime/mok_glyphs.h"
 #include "runtime/mok_high_fps.h"
+#include "runtime/mok_loading.h"
+#include "runtime/mok_studio_video.h"
 #include "runtime/mok_modern_camera.h"
 #include "runtime/mok_presets.h"
 #include "runtime/mok_quit.h"
@@ -1153,7 +1155,7 @@ namespace
             r.choices = g_rendererVulkan.load() ? kFrameRateCount : 2; // more than 60 needs the Vulkan renderer
             const int v = std::clamp(getValue(kGfxFrameRate), 0, r.choices - 1);
             r.value = frameRateText(v);
-            r.hint0 = v ? "60 IN PLAY IF THE PC KEEPS UP;" : "30 IS THE ORIGINAL GAME RATE";
+            r.hint0 = v ? "60 IN PLAY IF THE PC KEEPS UP;" : "THE ORIGINAL PLAYS AT 60";
             r.hint1 = v ? "MENUS STAY AT 30 AS ON PS2" : "60 RUNS THE PS2 CPU FASTER";
             if (v > 1 && !mokhfps::supported())
             {
@@ -2678,21 +2680,59 @@ namespace
         });
     }
 
-    // Tests only, MOK_START_LEVEL=<n>: a new game begins in that level instead of the inn (7). 13 is the first real one. The
-    // game's main loop hands doLevel the level and the one before it.
+    PS2Runtime::RecompiledFunction g_openingPictureOriginal = nullptr;
+    void pcOpeningPicture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        static mokload::RunFirst s_wait;
+        if (!mokload::openingPictureMayLoad(s_wait, rdram, ctx, runtime))
+            return;
+        ctx->pc = mokload::kOpeningPicture;
+        g_openingPictureOriginal(rdram, ctx, runtime);
+    }
+
+    PS2Runtime::RecompiledFunction g_firstScreenOriginal = nullptr;
+    void pcFirstScreen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        static mokload::RunFirst s_video;
+        if (!mokstudio::pictureMayShow(s_video, rdram, ctx, runtime))
+            return;
+        std::fprintf(stderr, "[movie] the 989 Studios video is over\n");
+        ctx->pc = mokstudio::kFirstScreen;
+        g_firstScreenOriginal(rdram, ctx, runtime);
+    }
+
+    // Tests only, MOK_START_LEVEL=<n>[,<n>...]: a new game begins in that level instead of the inn (7 to 11), and leaving it goes to
+    // the next one named. 13 is the first real one. The game's main loop hands doLevel the level and the one before it.
     PS2Runtime::RecompiledFunction g_doLevelOriginal = nullptr;
     void testDoLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        static bool s_done = false;
-        const char *want = std::getenv("MOK_START_LEVEL");
-        const int level = want ? std::atoi(want) : 0;
-        if (!s_done && GPR_U32(ctx, 4) == 7u && level >= 8 && level < 40)
+        static const char *s_want = std::getenv("MOK_START_LEVEL");
+        const int level = s_want && GPR_U32(ctx, 4) >= 7u && GPR_U32(ctx, 4) <= 11u ? std::atoi(s_want) : 0;
+        if (level >= 8 && level < 40)
         {
-            s_done = true;
+            s_want = std::strchr(s_want, ',');
+            s_want = s_want ? s_want + 1 : nullptr;
             std::fprintf(stderr, "[startlevel] %d instead of the inn\n", level);
             SET_GPR_S32(ctx, 4, level);
         }
         g_doLevelOriginal(rdram, ctx, runtime);
+    }
+
+    // Tests only, MOK_EXIT_LEVEL_FILE=<path>: when the file appears, the level is left as from the game's own debug menu
+    // (menu_exitLevel), in place of the check for Rau's death that runs once a frame.
+    PS2Runtime::RecompiledFunction g_deathSequenceOriginal = nullptr;
+    void testExitLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        static mokload::RunFirst s_exit;
+        static const char *s_file = std::getenv("MOK_EXIT_LEVEL_FILE");
+        if (!s_exit.resumed(ctx) && std::remove(s_file) == 0)
+        {
+            std::fprintf(stderr, "[startlevel] leaving the level\n");
+            if (!s_exit.start(rdram, ctx, runtime, 0x2B0CA8u, 0x1640D8u, 0u))
+                return;
+        }
+        ctx->pc = 0x2B0CA8u;
+        g_deathSequenceOriginal(rdram, ctx, runtime);
     }
 
     void pcLevelStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -3019,6 +3059,12 @@ void install(PS2Runtime *runtime)
     const bool c = hook(runtime, 0x100230u, &pcLevelStart, g_levelStartOriginal);
     if (std::getenv("MOK_START_LEVEL"))
         hook(runtime, 0x1008D8u, &testDoLevel, g_doLevelOriginal);
+    if (std::getenv("MOK_EXIT_LEVEL_FILE"))
+        hook(runtime, 0x2B0CA8u, &testExitLevel, g_deathSequenceOriginal);
+    if (!hook(runtime, mokload::kOpeningPicture, &pcOpeningPicture, g_openingPictureOriginal))
+        std::fprintf(stderr, "[loading] the wait for the slide show is not in place\n");
+    if (!hook(runtime, mokstudio::kFirstScreen, &pcFirstScreen, g_firstScreenOriginal))
+        std::fprintf(stderr, "[movie] the 989 Studios video is not in place\n");
     const bool d = hook(runtime, 0x3506e0u, &pcBuild, g_buildOriginal);
     hook(runtime, 0x34fb80u, &pcSetCamera, g_setCameraOriginal);
     hook(runtime, 0x356760u, &pcEnvEndFrame, g_envEndFrameOriginal);

@@ -1341,6 +1341,23 @@ void register_code_generator_tests()
             }
         });
 
+        tc.Run("VU0 VRSQRT divides fs by the root of ft", [](TestCase &t) {
+            Instruction inst{};
+            inst.opcode = OPCODE_COP2;
+            inst.rs = COP2_CO;
+            inst.rd = 3; // fs
+            inst.rt = 2; // ft
+            inst.vectorInfo.fsf = 1;
+            inst.vectorInfo.ftf = 2;
+            inst.function = 0x3C;
+            inst.raw = ((VU0_S2_VRSQRT >> 2) << 6) | (VU0_S2_VRSQRT & 0x3);
+            CodeGenerator gen({}, {});
+            const std::string out = gen.translateInstruction(inst);
+            t.IsTrue(out.find("float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[3], ctx->vu0_vf[3], _MM_SHUFFLE(0,0,0,1)))") != std::string::npos, "fs should be read");
+            t.IsTrue(out.find("float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[2], ctx->vu0_vf[2], _MM_SHUFFLE(0,0,0,2)))") != std::string::npos, "ft should be read");
+            t.IsTrue(out.find("ctx->vu0_q = FPU_RSQRT_S(fs, ft)") != std::string::npos, "Q should be fs / sqrt(ft)");
+        });
+
         tc.Run("VU0 S1 uses fd/fs/ft fields (sa/rd/rt)", [](TestCase &t) {
             Instruction inst{};
             inst.opcode = OPCODE_COP2;

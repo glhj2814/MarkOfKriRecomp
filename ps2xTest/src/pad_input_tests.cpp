@@ -2,6 +2,8 @@
 #include "ps2_runtime.h"
 #include "runtime/mok_controls.h"
 #include "runtime/mok_glyphs.h"
+#include "runtime/mok_loading.h"
+#include "runtime/mok_studio_video.h"
 #include "runtime/mok_pad_direct.h"
 #include "runtime/mok_quit.h"
 #include <array>
@@ -376,6 +378,91 @@ void register_pad_input_tests()
             for (const char *other : {"", " ", "\r\n", "TELESCOPE", "TELESCOPE TO COUNT THE BIRD", "TELESCOPE TO COUNT THE BIRDS.", " TELESCOPE TO COUNT THE BIRDS",
                                       "TELESCOPE  TO COUNT THE BIRDS", "Telescope to count the birds", "PRESS THE L1 BUTTON"})
                 t.Equals(shown(other), std::string("(unchanged)"), "any other text is left alone");
+        });
+
+        // LevelManager::initInitialImage and engLoadIndicator::WaitUntilFinished, as startLevel calls them.
+        tc.Run("a level's opening picture waits for the loading slide show", [](TestCase &t)
+        {
+            PS2Runtime runtime;
+            t.IsTrue(runtime.memory().initialize(), "runtime memory initialize should succeed");
+            std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);
+            constexpr uint32_t kGp = 0x439B70u, kIndicator = 0x500000u, kReturn = 0x100848u, kInside = 0x2E6110u;
+            static uint32_t s_waits, s_argument;
+            static bool s_late;
+            s_waits = 0u;
+            const auto back = [](uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->pc = getRegU32(ctx, 31); };
+            const auto wait = [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
+                ++s_waits;
+                s_argument = getRegU32(ctx, 4);
+                ctx->pc = s_late ? kInside : getRegU32(ctx, 31); // late: the scheduler took over inside the wait
+            };
+            t.IsTrue(runtime.registerFunction(mokload::kWaitUntilFinished, wait) && runtime.registerFunction(mokload::kOpeningPicture, back),
+                     "functions should register");
+            const auto put = [&](uint32_t a, uint32_t v) { std::memcpy(rdram.data() + a, &v, 4u); };
+            const auto call = [&](mokload::RunFirst &first, uint32_t indicator, uint32_t active, uint32_t kind, R5900Context &ctx) {
+                put(kGp - 0x28A4u, indicator);
+                put(kIndicator + 0x10u, active);
+                put(kIndicator + 0x20u, kind);
+                ctx.pc = mokload::kOpeningPicture;
+                setRegU32(ctx, 4, 0x3D8730u);
+                setRegU32(ctx, 28, kGp);
+                setRegU32(ctx, 29, 0x1FFDC00u);
+                setRegU32(ctx, 31, kReturn);
+                return mokload::openingPictureMayLoad(first, rdram.data(), &ctx, &runtime);
+            };
+            const auto asCalled = [&](R5900Context &ctx) { return getRegU32(&ctx, 4) == 0x3D8730u && getRegU32(&ctx, 31) == kReturn; };
+            mokload::RunFirst first;
+            R5900Context ctx{};
+            s_late = false;
+            t.IsTrue(call(first, 0u, 1u, 2u, ctx) && call(first, kIndicator, 0u, 2u, ctx) && call(first, kIndicator, 1u, 1u, ctx) &&
+                         call(first, kIndicator, 1u, 0u, ctx) && s_waits == 0u && asCalled(ctx),
+                     "without a running slide show nothing changes");
+            t.IsTrue(call(first, kIndicator, 1u, 0x102u, ctx) && s_waits == 1u && s_argument == kIndicator && asCalled(ctx),
+                     "the slide show is waited for once, then the picture loads with its own registers");
+            s_late = true;
+            t.IsFalse(call(first, kIndicator, 1u, 2u, ctx), "a wait that is not over holds the picture back");
+            t.IsTrue(s_waits == 2u && getRegU32(&ctx, 31) == mokload::kOpeningPicture, "the wait should come back to the picture");
+            ctx.pc = mokload::kOpeningPicture; // the wait returns while the slide show is still marked as running
+            t.IsTrue(mokload::openingPictureMayLoad(first, rdram.data(), &ctx, &runtime) && s_waits == 2u && asCalled(ctx),
+                     "after the wait the picture loads, without a second wait");
+        });
+
+        tc.Run("the 989 Studios video plays once before the first still picture", [](TestCase &t)
+        {
+            PS2Runtime runtime;
+            std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);
+            static std::string s_played;
+            static bool s_late;
+            s_played.clear();
+            const auto movie = [](uint8_t *ram, R5900Context *ctx, PS2Runtime *) {
+                s_played += reinterpret_cast<const char *>(ram + mokstudio::kIntroName);
+                ctx->pc = s_late ? 0x2C7900u : getRegU32(ctx, 31); // late: the scheduler took over inside the movie
+            };
+            const auto back = [](uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->pc = getRegU32(ctx, 31); };
+            t.IsTrue(runtime.memory().initialize() && runtime.registerFunction(mokstudio::kShowIntroMovie, movie) &&
+                         runtime.registerFunction(mokstudio::kFirstScreen, back), "functions should register");
+            const auto name = [&] { return std::string(reinterpret_cast<const char *>(rdram.data() + mokstudio::kIntroName)); };
+            mokload::RunFirst video;
+            R5900Context ctx{};
+            const auto call = [&] {
+                ctx.pc = mokstudio::kFirstScreen;
+                setRegU32(ctx, 4, 0x1FFD000u);
+                setRegU32(ctx, 29, 0x1FFCF00u);
+                setRegU32(ctx, 31, 0x2D73F4u);
+                return mokstudio::pictureMayShow(video, rdram.data(), &ctx, &runtime);
+            };
+            const auto asCalled = [&] { return getRegU32(&ctx, 4) == 0x1FFD000u && getRegU32(&ctx, 31) == 0x2D73F4u; };
+            s_late = false;
+            t.IsTrue(call() && s_played.empty() && asCalled(), "with another name in memory nothing changes");
+            std::memcpy(rdram.data() + mokstudio::kIntroName, mokstudio::kIntro, sizeof mokstudio::kIntro);
+            t.IsTrue(call() && s_played == mokstudio::kStudio && name() == mokstudio::kIntro && asCalled(),
+                     "the video plays and the opening movie has its name back");
+            s_late = true;
+            s_played.clear();
+            t.IsFalse(call(), "the picture waits while the video runs");
+            ctx.pc = mokstudio::kFirstScreen;
+            t.IsTrue(mokstudio::pictureMayShow(video, rdram.data(), &ctx, &runtime) && s_played == mokstudio::kStudio &&
+                         name() == mokstudio::kIntro && asCalled(), "after it the picture shows, and the video is not played again");
         });
 
         tc.Run("quit to desktop: NO is preselected and NO or back returns", [](TestCase &t)

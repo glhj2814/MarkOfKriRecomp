@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.2-alpha (2026-12-31)
+
+- Fixed four levels that stopped after their loading pictures: the second and third village levels, the second island level and
+  the island exam. The game now waits for the loading pictures to end before it reads the picture that opens the level.
+- Fixed Rau falling through the boat at the start of the second island level. The game's test for moving objects under his feet
+  read a flag of the vector unit that was never updated.
+- The 989 Studios logo video from the disc now plays when the game starts. The original has it on the disc but never shows it.
+  Start skips it.
+- The FRAME RATE text in PC SETTINGS said that 30 is the original's rate; the original plays at 60.
+- Building the game: a rare false error at the end when everything goes into one file, resuming inside blocks that belong to a
+  larger function, and a reciprocal square root of the vector unit (not used by this game).
+
 ## 0.1.1-alpha (2026-12-30)
 
 ### Launcher

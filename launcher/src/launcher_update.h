@@ -12,7 +12,7 @@ namespace mokl
 {
 namespace fs = std::filesystem;
 
-constexpr const char *kLauncherVersion = "0.1.1-alpha"; // used when the game has no version.txt
+constexpr const char *kLauncherVersion = "0.1.2-alpha"; // used when the game has no version.txt
 constexpr const char *kReleasesPage = "https://github.com/glhj2814/MarkOfKriRecomp/releases";
 
 // First line of version.txt next to the game program, else kLauncherVersion.

@@ -1733,7 +1733,7 @@ namespace ps2recomp
                             }
 
                             std::lock_guard<std::mutex> finalLock(outputMutex);
-                            if (outstandingWork == 0 && nextFunction >= outputFunctions.size() && completedCode.empty())
+                            if (combinedOutputIsStuck(outstandingWork, nextFunction >= outputFunctions.size(), completedCode.empty(), readyCode.empty()))
                             {
                                 throw std::runtime_error("Internal error: combined output completion queue is missing index " + std::to_string(nextOutputIndex));
                             }
@@ -2210,6 +2210,12 @@ namespace ps2recomp
             return prefixMaxEnd[idx] > address;
         };
 
+        std::unordered_set<uint32_t> blockStarts; // functions and blocks that can be entered at their start already
+        for (const auto &function : m_functions)
+        {
+            blockStarts.insert(function.start);
+        }
+
         for (const auto &function : m_functions)
         {
             if (!function.isRecompiled || function.isStub || function.isSkipped)
@@ -2217,10 +2223,8 @@ namespace ps2recomp
                 continue;
             }
 
-            if (isEntryFunctionName(function.name) && nestedInRealFunction(function.start))
-            {
-                continue;
-            }
+            // A nested block has no resume points of its own, but where it branches out of itself its owner goes on.
+            const bool nestedBlock = isEntryFunctionName(function.name) && nestedInRealFunction(function.start);
 
             auto decodedIt = m_decodedFunctions.find(function.start);
             if (decodedIt == m_decodedFunctions.end())
@@ -2232,13 +2236,16 @@ namespace ps2recomp
             CodeGenerator::AnalysisResult analysisResult =
                 m_codeGenerator->collectInternalBranchTargets(function, instructions, &m_functions);
 
-            auto &ownerTargets = m_resumeEntryTargetsByOwner[function.start];
-            ownerTargets.insert(ownerTargets.end(),
-                                analysisResult.resumeEntryPoints.begin(),
-                                analysisResult.resumeEntryPoints.end());
-            ownerTargets.insert(ownerTargets.end(),
-                                analysisResult.indirectFallbackEntryPoints.begin(),
-                                analysisResult.indirectFallbackEntryPoints.end());
+            if (!nestedBlock)
+            {
+                auto &ownerTargets = m_resumeEntryTargetsByOwner[function.start];
+                ownerTargets.insert(ownerTargets.end(),
+                                    analysisResult.resumeEntryPoints.begin(),
+                                    analysisResult.resumeEntryPoints.end());
+                ownerTargets.insert(ownerTargets.end(),
+                                    analysisResult.indirectFallbackEntryPoints.begin(),
+                                    analysisResult.indirectFallbackEntryPoints.end());
+            }
 
             for (uint32_t target : analysisResult.externalEntryPoints)
             {
@@ -2248,7 +2255,7 @@ namespace ps2recomp
                     continue;
                 }
 
-                if (owner->start == target)
+                if (owner->start == target || (nestedBlock && blockStarts.count(target)))
                 {
                     continue;
                 }

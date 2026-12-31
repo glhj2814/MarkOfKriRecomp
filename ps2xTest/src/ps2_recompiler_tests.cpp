@@ -577,6 +577,62 @@ static bool writeMinimalMipsElfWithDelaySlotOnNextFunction(const std::filesystem
     return writer.save(elfPath.string());
 }
 
+static bool writeMinimalMipsElfWithNestedBlockBranchingOut(const std::filesystem::path &elfPath)
+{
+    ELFIO::elfio writer;
+    writer.create(ELFIO::ELFCLASS32, ELFIO::ELFDATA2LSB);
+    writer.set_os_abi(ELFIO::ELFOSABI_NONE);
+    writer.set_type(ELFIO::ET_EXEC);
+    writer.set_machine(ELFIO::EM_MIPS);
+    writer.set_entry(0x00100000u);
+
+    ELFIO::section *text = writer.sections.add(".text");
+    text->set_type(ELFIO::SHT_PROGBITS);
+    text->set_flags(ELFIO::SHF_ALLOC | ELFIO::SHF_EXECINSTR);
+    text->set_addr_align(4);
+    text->set_address(0x00100000u);
+
+    const std::array<uint32_t, 10> textWords = {
+        0x27BDFFF0u, // owner: addiu $sp, $sp, -0x10
+        0x00000000u, // nop
+        0x10000004u, // entry_00100008 (nested): b 0x0010001C
+        0x00000000u, // nop
+        0x03E00008u, // jr $ra
+        0x00000000u, // nop
+        0x27BD0010u, // addiu $sp, $sp, 0x10
+        0x27BD0010u, // 0x0010001C, not a block start by itself: addiu $sp, $sp, 0x10
+        0x03E00008u, // jr $ra
+        0x00000000u  // nop
+    };
+    text->set_data(reinterpret_cast<const char *>(textWords.data()),
+                   static_cast<ELFIO::Elf_Word>(textWords.size() * sizeof(uint32_t)));
+
+    ELFIO::section *strtab = writer.sections.add(".strtab");
+    strtab->set_type(ELFIO::SHT_STRTAB);
+    strtab->set_addr_align(1);
+
+    ELFIO::section *symtab = writer.sections.add(".symtab");
+    symtab->set_type(ELFIO::SHT_SYMTAB);
+    symtab->set_info(1);
+    symtab->set_link(strtab->get_index());
+    symtab->set_addr_align(4);
+    symtab->set_entry_size(writer.get_default_entry_size(ELFIO::SHT_SYMTAB));
+
+    ELFIO::symbol_section_accessor symbols(writer, symtab);
+    ELFIO::string_section_accessor strings(strtab);
+    symbols.add_symbol(strings, "", 0, 0, ELFIO::STB_LOCAL, ELFIO::STT_NOTYPE, 0, ELFIO::SHN_UNDEF);
+    symbols.add_symbol(strings, "owner", 0x00100000u, 0x28u, ELFIO::STB_GLOBAL, ELFIO::STT_FUNC, 0, text->get_index());
+    symbols.add_symbol(strings, "entry_00100008", 0x00100008u, 8u, ELFIO::STB_GLOBAL, ELFIO::STT_FUNC, 0, text->get_index());
+
+    ELFIO::segment *textSegment = writer.segments.add();
+    textSegment->set_type(ELFIO::PT_LOAD);
+    textSegment->set_flags(ELFIO::PF_R | ELFIO::PF_X);
+    textSegment->set_align(0x1000);
+    textSegment->add_section_index(text->get_index(), text->get_addr_align());
+
+    return writer.save(elfPath.string());
+}
+
 static bool writeMinimalMipsElfWithAddressTakenCallbacks(const std::filesystem::path &elfPath,
                                                          bool includePartialDwarf = false)
 {
@@ -1867,6 +1923,49 @@ void register_ps2_recompiler_tests()
 
             std::error_code removeError;
             std::filesystem::remove_all(tempRoot, removeError);
+        });
+
+        tc.Run("a nested entry_ block that branches out of itself can be resumed in its owner", [](TestCase &t) {
+            const std::string uniqueSuffix =
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+            const std::filesystem::path tempRoot =
+                std::filesystem::temp_directory_path() / ("ps2recomp-nested-branch-" + uniqueSuffix);
+            const std::filesystem::path elfPath = tempRoot / "nested-branch.elf";
+            const std::filesystem::path configPath = tempRoot / "nested-branch.toml";
+            const std::filesystem::path outputPath = tempRoot / "output";
+            std::filesystem::create_directories(tempRoot);
+
+            const bool elfWritten = writeMinimalMipsElfWithNestedBlockBranchingOut(elfPath);
+            const bool configWritten = writeRecompilerTestConfig(configPath, elfPath, outputPath, {});
+            t.IsTrue(elfWritten && configWritten,
+                     "nested block regression inputs should be generated");
+
+            if (elfWritten && configWritten)
+            {
+                PS2Recompiler recompiler(configPath.string());
+                t.IsTrue(recompiler.initialize(),
+                         "nested block config should initialize");
+                t.IsTrue(recompiler.recompile(),
+                         "nested block should recompile");
+                recompiler.generateOutput();
+
+                const std::filesystem::path registrationPath = outputPath / "register_functions.cpp";
+                std::ifstream registrationFile(registrationPath);
+                const std::string registration{
+                    std::istreambuf_iterator<char>(registrationFile),
+                    std::istreambuf_iterator<char>()};
+                t.IsTrue(registration.find("// 0x10001c") != std::string::npos,
+                         "the target outside the nested block should be a resume point of the owner");
+            }
+
+            std::error_code removeError;
+            std::filesystem::remove_all(tempRoot, removeError);
+        });
+
+        tc.Run("finished functions that are not collected yet are not missing", [](TestCase &t) {
+            t.IsFalse(combinedOutputIsStuck(0u, true, true, false), "a result is waiting to be collected");
+            t.IsFalse(combinedOutputIsStuck(1u, true, true, true), "a thread still works");
+            t.IsTrue(combinedOutputIsStuck(0u, true, true, true), "nothing will come any more");
         });
 
         tc.Run("a jump in a function's last word executes its delay slot even when the next function starts there", [](TestCase &t) {
