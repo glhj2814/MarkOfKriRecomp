@@ -14,59 +14,102 @@
 **Unofficial fan project. Bring your own copy of the game:** no game files are included. Not affiliated with or endorsed by
 Sony Interactive Entertainment or the developers of the game. All trademarks belong to their owners.
 
-The Mark of Kri for the PlayStation 2, running as a native Windows program with modern PC options. This is an alpha
-(0.1.3-alpha): the game has not been played through from start to finish, most of the new
-options are lightly tested, and bugs and crashes are to be expected.
+The Mark of Kri (PlayStation 2, 2002) as a native Windows program. The game's own code is recompiled for your PC, so there is no
+emulator to set up. It adds a sharper picture, higher frame rates, modern controls, a launcher and an installer.
+
+This is an alpha (0.1.3-alpha): the game has not been played through from start to finish, most of the new
+options are lightly tested, and bugs and crashes are to be expected. It runs on Windows for now; other systems are planned for later.
+
+<p align="center"><img src="docs/images/screenshots/sunset.jpg" alt="Rau running with his sword drawn at sunset" width="100%"></p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screenshots/xbox-buttons.jpg" alt="A fight by the sea, with Xbox buttons over the enemies"><br><sub>Xbox buttons over the enemies</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/bridge-fight.jpg" alt="Rau facing four enemies below a bridge with archers"><br><sub>A fight below the bridge</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/screenshots/temple-square.jpg" alt="Rau running across a temple square by the sea"><br><sub>The temple by the sea</sub></td>
+    <td><img src="docs/images/screenshots/snow.jpg" alt="Kuzo landing on Rau's arm in the snow"><br><sub>Kuzo comes back to Rau</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/screenshots/launcher.jpg" alt="The launcher, in the look of the game's menus"><br><sub>The launcher</sub></td>
+    <td><img src="docs/images/screenshots/pc-settings.jpg" alt="The PC settings inside the game's own menu"><br><sub>PC settings inside the game</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>The pictures from the game are unedited, taken at 4x render resolution with SMAA, on Vulkan.</sub></p>
 
 <p align="center"><img src="docs/images/divider.svg" alt="" width="640"></p>
 
-## What is new compared with the original game
+## The original and this port
 
-"Experimental" means it works in the places tried, on one NVIDIA graphics card, and is off unless you turn it on.
+| | PlayStation 2 | This port |
+|---|---|---|
+| Resolution | the console's | up to 4x, with 5x, 6x and 8x as untested options |
+| Shape of the picture | 4:3 | 16:9 or 4:3, ultrawide experimental |
+| Frame rate | 60 | 60, 90, 120 or 144; 240 and unlocked experimental |
+| Edges and textures | as they are | SMAA, SSAA, sharpening, anisotropic filtering |
+| Light | as it is | HDR, and experimental ray tracing |
+| Controls | DualShock 2 | Xbox and PlayStation pads, keyboard and mouse, all remappable |
+| Button pictures | PlayStation | Xbox, PlayStation or keyboard, whatever you play with |
+| Camera | the game's own | the game's own, or one you turn yourself |
+| Settings | the game's Options | a launcher, and PC settings inside the game's menus |
 
-### Highlights
+<p align="center"><img src="docs/images/divider.svg" alt="" width="640"></p>
 
-**Picture**
-- **HDR output**, with your own peak brightness and paper white (needs Windows HDR on)
-- **Built-in ray tracing**: soft shading, shadows and water reflections, with no extra download (experimental, Vulkan)
-- **Frame generation** from 60 to 120 with AMD FSR (experimental, Vulkan)
+## Everything that is new
+
+*Experimental* means it works in the places tried, on one NVIDIA graphics card, and is off unless you turn it on.
+
+### Picture
+- **HDR output**, with your own peak brightness, paper white and gamma (needs Windows HDR on)
+- **Ray tracing**, built in with no extra download: soft shading, shadows and water reflections, each with its own switch (*experimental*, Vulkan)
+- **Render resolution up to 4x** the original each way, and 5x, 6x and 8x as untested options for high-end graphics cards
 - **Anti-aliasing**: SMAA for a light touch, or SSAA for the cleanest edges
-- **Render resolution up to 4x the original**, and 5x, 6x and 8x as untested options for high-end graphics cards
+- **AMD CAS sharpening**, and **anisotropic filtering** for clear floors and walls at an angle
+- **Three ways to enlarge the picture**: smooth, sharp pixels or high quality
+- **16:9 widescreen** that shows more of the world, or the original 4:3. Ultrawide 21:9 and 32:9 is *experimental* and was never tried on such a screen
 - **Menus and HUD in their original shape** in widescreen, if you do not want them stretched
-- **Sharp textures**: AMD CAS sharpening, anisotropic filtering and a choice of upscaling filters
+- Movies fill the screen or keep their original 4:3, and black bars in cutscenes reach the edge of the screen
 
-**Modern controls**
+### Smoothness and speed
+- **90, 120 and 144 fps** with extra pictures between the game's own, while the game keeps its normal speed (Vulkan, with small dips)
+- **240 fps and unlocked** (*experimental*, Vulkan; does not hold in busy places)
+- **Frame generation** from 60 to 120 with AMD FSR (*experimental*, Vulkan)
+- **Automatic resolution** that steps down while the graphics card falls behind, then goes back up
+- **Graphics presets**: Low, Medium, High and Ultra, your own mix, or an automatic choice for your PC that says why it chose what it did
+- **Two renderers**: OpenGL with Direct3D 11, the better tested one, or Vulkan (*experimental*)
+- The work is spread over several processor cores, and the graphics work is done on your graphics card
+
+### Modern controls
 - **Xbox buttons in the game**: prompts, menus and the marks over enemies show A, B, X and Y on an Xbox pad, keys on a keyboard, or the
   original PlayStation icons. They change with the device you use. Some prompts may still show the old ones
-- **Modern camera** on the right stick or the mouse, off unless you turn it on (experimental)
-- **Everything can be remapped**: controller, keyboard and mouse, with settings for sensitivity, dead zone and inverted sticks
+- **Modern camera** on the right stick or the mouse (*experimental*)
+- **Everything can be remapped**: controller, keyboard and mouse
+- **Fine tuning**: dead zone, sensitivity, inverted and swapped sticks, trigger press point, and how far to tilt the stick for walking
 - **Vibration** on Xbox-type controllers
 
-**Performance**
-- **Automatic resolution** that steps down while the graphics card falls behind, then goes back up
-- **Graphics presets** from Low to Ultra, with an automatic choice for your PC
-- **Two renderers**: OpenGL with Direct3D 11, or Vulkan (experimental)
-
-**Made to feel like the game**
-- **PC settings inside the game's own menus**, in the game's own look
-- **A launcher styled after the game's menus**, with mist, scroll and lettering read from your own disc
+### Sound and movies
 - **Audio page**: master volume, movie volume, and silence while another window is in front
 - **The 989 Studios video** plays at the start. It is on the disc, but the original never shows it
+- **Start skips every movie**
 
-**Easy to set up**
-- **Installer and launcher in one download**: one setup program builds the game from your disc, then opens the launcher, where
-  you play, change settings and switch renderers
+### Launcher and menus
+- **A launcher in the look of the game's own menus**, with mist, scroll, lettering and sounds read from your own disc
+- **PC settings inside the game**, in its title and pause menus: Display, Graphics, Audio and Controls
 - **Updates from the launcher**: it downloads the new setup, checks it, and puts the old version back if the update does not finish
 - **Report a crash with one button**: the launcher shows the text, then opens GitHub with it filled in. Nothing is sent by itself
-- **Add-ons**: leave out the modern options you do not want, during setup or later in the launcher
+- **Windowed, borderless or exclusive fullscreen**, choice of monitor, VSync, and an FPS counter with details
+- **Quit to Desktop** in the title and pause menus, which waits for a running save
+- **A way back**: hold Shift at the start to reset the settings if one of them locks you out
 
-### Also new
+### Easy to set up
+- **Installer and launcher in one download**. The setup program checks your disc image and your PC, recommends a renderer and
+  builds the game. Nothing else has to be installed
+- **Add-ons**: 11 modern options to pick or leave out, during setup or later in the launcher
+- **Saves and settings stay** when you update or uninstall, unless you tick them for removal
 
-- 16:9 widescreen, or the original 4:3. Ultrawide (21:9, 32:9) is experimental and was never tried on such a screen
-- 90, 120 and 144 fps instead of the original's 60, with small dips (Vulkan)
-- 240 fps and unlocked (experimental, Vulkan; does not hold in busy places)
-- Borderless and exclusive fullscreen, choice of monitor, VSync, FPS counter
-- Quit to Desktop, skipping of all movies, and a crash report if something goes wrong
+The [changelog](CHANGELOG.md) has every change by version, and [docs/PLAYING.md](docs/PLAYING.md) says how well each feature has been tested.
 
 <p align="center"><img src="docs/images/divider.svg" alt="" width="640"></p>
 
@@ -86,7 +129,10 @@ Then:
    it contains code made from your copy.
 4. Press PLAY in the launcher. The first start prepares the graphics and takes longer than later ones.
 
-Saves and settings are kept when you update or uninstall, unless you tick them for removal.
+**Good to know:** a usual install leaves out HDR, ray tracing, more than 60 fps, frame generation, the modern camera and the FPS counter.
+Tick them in the setup program, or add them later in the launcher. Ray tracing, more than 60 fps and frame generation also need the Vulkan renderer.
+
+**Updating:** from 0.1.3-alpha on, the launcher can install new versions. From an older version, run the new setup program once over it.
 
 Keys, settings and known issues are in [docs/PLAYING.md](docs/PLAYING.md). To build the port from its source instead, see
 [BUILDING.md](BUILDING.md).
