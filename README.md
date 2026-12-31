@@ -26,21 +26,31 @@ options are lightly tested, and bugs and crashes are to be expected.
 
 ### Highlights
 
+**Picture**
 - **HDR output**, with your own peak brightness and paper white (needs Windows HDR on)
-- **Ray tracing**: soft shading, shadows and water reflections (experimental, Vulkan)
+- **Built-in ray tracing**: soft shading, shadows and water reflections, with no extra download (experimental, Vulkan)
 - **Frame generation** from 60 to 120 with AMD FSR (experimental, Vulkan)
-- **Clean edges and sharp textures**: SMAA and SSAA anti-aliasing, AMD CAS sharpening and anisotropic filtering
+- **Anti-aliasing**: SMAA for a light touch, or SSAA for the cleanest edges
+- **Sharp textures**: AMD CAS sharpening, anisotropic filtering and a choice of upscaling filters
+
+**Performance**
 - **Automatic resolution** that steps down while the graphics card falls behind, then goes back up
-- **Graphics presets**, with an automatic choice for your PC
+- **Graphics presets** from Low to Ultra, with an automatic choice for your PC
 - **Two renderers**: OpenGL with Direct3D 11, or Vulkan (experimental)
+
+**Made to feel like the game**
+- **PC settings inside the game's own menus**, in the game's own look
+- **A launcher styled after the game's menus**, with mist, scroll and lettering read from your own disc
+- **The 989 Studios video** plays at the start. It is on the disc, but the original never shows it
+
+**Easy to set up**
 - **Installer and launcher in one download**: one setup program builds the game from your disc, then opens the launcher, where
   you play, change settings and switch renderers
 - **Add-ons**: leave out the modern options you do not want, during setup or later in the launcher
-- **PC settings inside the game's own menus**, in the game's look like the launcher
 
 ### Also new
 
-- Render resolution up to 4x the original, with a choice of upscaling filters
+- Render resolution up to 4x the original
 - 16:9 widescreen, or the original 4:3. Ultrawide (21:9, 32:9) is experimental and was never tried on such a screen
 - 90, 120 and 144 fps instead of the original's 60, with small dips (Vulkan)
 - 240 fps and unlocked (experimental, Vulkan; does not hold in busy places)
