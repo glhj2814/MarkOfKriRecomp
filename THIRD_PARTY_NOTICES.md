@@ -1,6 +1,6 @@
 # Third-party notices
 
-The project as a whole is distributed under the GNU General Public License v3.0 (see LICENSE),
+The project as a whole is distributed under the GNU General Public License v3.0 (see [LICENSE.md](LICENSE.md)),
 inherited from PS2Recomp.
 
 | Component | Where | Licence | Notes |

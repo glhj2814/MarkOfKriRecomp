@@ -7,7 +7,7 @@
 <p align="center">
   <a href="CHANGELOG.md"><img src="docs/images/badge-version.svg" alt="Version 0.1.3-alpha" height="32"></a>
   <a href="#set-it-up"><img src="docs/images/badge-windows.svg" alt="Windows" height="32"></a>
-  <a href="LICENSE"><img src="docs/images/badge-license.svg" alt="Licence: GPL-3.0" height="32"></a>
+  <a href="LICENSE.md"><img src="docs/images/badge-license.svg" alt="Licence: GPL-3.0" height="32"></a>
   <a href="#set-it-up"><img src="docs/images/badge-own-copy.svg" alt="Bring your own copy" height="32"></a>
 </p>
 
@@ -136,3 +136,15 @@ Tick them in the setup program, or add them later in the launcher. Ray tracing, 
 
 Keys, settings and known issues are in [docs/PLAYING.md](docs/PLAYING.md). To build the port from its source instead, see
 [BUILDING.md](BUILDING.md).
+
+<p align="center"><img src="docs/images/divider.svg" alt="" width="640"></p>
+
+## License
+
+This port is free software under the **GNU General Public License v3.0**. The full text is in [LICENSE.md](LICENSE.md). You may use,
+change and share it. If you share a changed version, share its source under the same license.
+
+It is built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and contributors, under the same license. Other people's work in it
+is listed in [CREDITS.md](CREDITS.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The license covers the port only, not The Mark of Kri itself. The game belongs to its owners, and no game files are included.

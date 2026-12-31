@@ -245,7 +245,8 @@ def stage(repo, paths, out):
                 raise PackageError(f'{exe.name} needs {name}')
     copy(HERE / 'engine' / 'mokbuild.py', kit / 'mokbuild.py')
     copy(repo / 'launcher' / 'assets' / 'MarkOfKri.ico', out / 'MarkOfKri.ico')
-    for name in ('LICENSE', 'CREDITS.md', 'THIRD_PARTY_NOTICES.md'):
+    copy(repo / 'LICENSE.md', out / 'licenses' / 'LICENSE')
+    for name in ('CREDITS.md', 'THIRD_PARTY_NOTICES.md'):
         copy(repo / name, out / 'licenses' / name)
     shutil.copytree(repo / 'licenses', out / 'licenses' / 'texts')
     shutil.copytree(HERE / 'licenses', out / 'licenses' / 'installer', ignore=shutil.ignore_patterns('*.py'))
