@@ -94,7 +94,7 @@ never formatted automatically: the game asks and you decide. Keep `original` whe
 | 5x, 6x and 8x render resolution, never chosen automatically | **Untested option for high-end graphics cards.** Short runs in two levels on one RTX 3080: 5x and 6x held 60 fps, 8x did not always |
 | Master volume, movie volume, sound in the background | New, tested with recordings of the sound at the start of the game |
 | Menus and HUD in original shape | New, lightly tested |
-| Installing an update from the launcher | New. Tested with copies of an install; the download from GitHub not yet |
+| Installing an update from the launcher | New. Tested with copies of an install, once with the real download from GitHub. An update that has to rebuild the game is not tested yet |
 | PC SETTINGS pages inside the game's Options and pause menus | Working; new, lightly tested |
 | Launcher: disc check, all settings, shader preparation, update check (off by default), the look of the game's menus from your disc image | New, lightly tested |
 | 16:9 widescreen (default) and original 4:3 | Working |
