@@ -18,7 +18,28 @@ The Mark of Kri (PlayStation 2, 2002) as a native Windows program. The game's ow
 emulator to set up. It adds a sharper picture, higher frame rates, modern controls, a launcher and an installer.
 
 This is an alpha (0.1.3-alpha): the game has not been played through from start to finish, most of the new
-options are lightly tested, and bugs and crashes are to be expected. It runs on Windows for now; other systems are planned for later.
+options are lightly tested, and bugs and crashes are to be expected.
+
+**Coming in the future: Linux and Steam Deck.** The port runs on Windows for now.
+
+<p align="center"><img src="docs/images/screenshots/sunset.jpg" alt="Rau running with his sword drawn at sunset" width="100%"></p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screenshots/xbox-buttons.jpg" alt="A fight by the sea, with Xbox buttons over the enemies"><br><sub>Xbox buttons over the enemies</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/bridge-fight.jpg" alt="Rau facing several enemies in front of a bridge"><br><sub>A fight in front of the bridge</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/screenshots/temple-square.jpg" alt="Rau running across a temple square by the sea"><br><sub>The temple by the sea</sub></td>
+    <td><img src="docs/images/screenshots/snow.jpg" alt="Kuzo landing on Rau's arm in the snow"><br><sub>Kuzo comes back to Rau</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/screenshots/launcher.jpg" alt="The launcher, in the look of the game's menus"><br><sub>The launcher</sub></td>
+    <td><img src="docs/images/screenshots/pc-settings.jpg" alt="The PC settings inside the game's own menu"><br><sub>PC settings inside the game</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>The pictures from the game are unedited, taken at 4x render resolution with SMAA, on Vulkan.</sub></p>
 
 <p align="center"><img src="docs/images/divider.svg" alt="" width="640"></p>
 
