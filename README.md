@@ -33,6 +33,13 @@ options are lightly tested, and bugs and crashes are to be expected.
 - **Anti-aliasing**: SMAA for a light touch, or SSAA for the cleanest edges
 - **Sharp textures**: AMD CAS sharpening, anisotropic filtering and a choice of upscaling filters
 
+**Modern controls**
+- **Xbox buttons in the game**: prompts, menus and the marks over enemies show A, B, X and Y on an Xbox pad, keys on a keyboard, or the
+  original PlayStation icons. They change with the device you use. Some prompts may still show the old ones
+- **Modern camera** on the right stick or the mouse, off unless you turn it on (experimental)
+- **Everything can be remapped**: controller, keyboard and mouse, with settings for sensitivity, dead zone and inverted sticks
+- **Vibration** on Xbox-type controllers
+
 **Performance**
 - **Automatic resolution** that steps down while the graphics card falls behind, then goes back up
 - **Graphics presets** from Low to Ultra, with an automatic choice for your PC
@@ -54,10 +61,6 @@ options are lightly tested, and bugs and crashes are to be expected.
 - 16:9 widescreen, or the original 4:3. Ultrawide (21:9, 32:9) is experimental and was never tried on such a screen
 - 90, 120 and 144 fps instead of the original's 60, with small dips (Vulkan)
 - 240 fps and unlocked (experimental, Vulkan; does not hold in busy places)
-- Keyboard, mouse and controller, with every key and button changeable
-- Button icons in the game that match what you play with: Xbox, PlayStation or keyboard. Some prompts may still show the old ones
-- The game's vibration on Xbox-type controllers
-- Modern camera on the right stick or the mouse (experimental)
 - Borderless and exclusive fullscreen, choice of monitor, VSync, FPS counter
 - Quit to Desktop, skipping of all movies, and a crash report if something goes wrong
 
